@@ -12,12 +12,21 @@ using System.Windows.Markup;
 using System.ComponentModel;
 using System.Windows.Data;
 using System.Windows.Media.Effects;
+#if RUST_OVERVIEW_ENGINE
+using ShelfCalculator = WindowScatter.RustShelf;
+#else
+using ShelfCalculator = WindowScatter.MinimizedShelfGeometry;
+#endif
 
 namespace WindowScatter
 {
     internal sealed class MinimizedWindowStrip : Border
     {
         public IReadOnlyList<WindowThumb> Thumbs { get; }
+        private string ShelfName => $"Minimized ({Thumbs.Count})";
+#if RUST_HYBRID_UI
+        private PaintState surfaceState;
+#endif
         internal MinimizedShelfGeometry Geometry { get; }
         private readonly ScrollViewer scroll;
         private readonly WrapPanel wrap;
@@ -36,7 +45,7 @@ namespace WindowScatter
             this.effectsEnabled = effectsEnabled ?? (() => true);
             this.selectionBorderColor = selectionBorderColor;
             this.scale = scale;
-            Geometry = MinimizedShelfGeometry.Calculate(width, displayHeight, windows.Count, SystemParameters.VerticalScrollBarWidth);
+            Geometry = ShelfCalculator.Calculate(width, displayHeight, windows.Count, SystemParameters.VerticalScrollBarWidth);
             left = (width - Geometry.Width) / 2;
             top = Geometry.Top;
             Width = Geometry.Width;
@@ -48,12 +57,16 @@ namespace WindowScatter
             SetResourceReference(BackgroundProperty, "Shelf");
             CornerRadius = new CornerRadius(20);
             if (windows.Count == 0) Visibility = Visibility.Collapsed;
+#if RUST_HYBRID_UI
+            var dock = new DockPanel { Margin = new Thickness(12, 32, 12, 10) };
+#else
             var dock = new DockPanel { Margin = new Thickness(12, 10, 12, 10) };
             var header = new TextBlock { Text = $"Minimized ({windows.Count})", FontFamily = new("Segoe UI"), TextTrimming = TextTrimming.CharacterEllipsis,
                 FontSize = 12, Height = 16, LineHeight = 16, Margin = new Thickness(0, 0, 0, 6) };
             header.SetResourceReference(TextBlock.ForegroundProperty, "Secondary");
             DockPanel.SetDock(header, Dock.Top);
             dock.Children.Add(header);
+#endif
             wrap = new WrapPanel
             {
                 Width = Geometry.Columns * (Geometry.ItemWidth + 8),
@@ -67,10 +80,12 @@ namespace WindowScatter
             };
             dock.Children.Add(scroll);
             Child = dock;
+#if !RUST_HYBRID_UI
             var template = (ControlTemplate)XamlReader.Parse(ItemTemplate.Replace(
                 "ASSEMBLY", typeof(MinimizedWindowButton).Assembly.GetName().Name));
             var itemStyle = new Style(typeof(MinimizedWindowButton));
             itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("Text")));
+#endif
             var thumbs = new List<WindowThumb>();
             foreach (var window in windows)
             {
@@ -79,8 +94,9 @@ namespace WindowScatter
                     Text = window.Title, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 14,
                     FontFamily = new("Segoe UI"), LineHeight = 20, VerticalAlignment = VerticalAlignment.Center
                 };
-                var content = new DockPanel();
                 var source = (readIcon ?? ReadWindowIcon)(window.Handle);
+#if !RUST_HYBRID_UI
+                var content = new DockPanel();
                 FrameworkElement icon = source != null
                     ? new Image { Source = source, Width = 24, Height = 24 }
                     : new System.Windows.Shapes.Path { Width = 24, Height = 24, Stretch = Stretch.Uniform,
@@ -91,9 +107,15 @@ namespace WindowScatter
                 icon.IsHitTestVisible = false;
                 DockPanel.SetDock(icon, Dock.Left); content.Children.Add(icon);
                 content.Children.Add(title);
+#endif
                 var button = new MinimizedWindowButton(this, window.Handle)
                 {
-                    Content = content, Template = template, Style = itemStyle, IsTabStop = false,
+#if RUST_HYBRID_UI
+                    Content = title, ApplicationIcon = source, Template = null, ClipToBounds = true,
+#else
+                    Content = content, Template = template, Style = itemStyle,
+#endif
+                    IsTabStop = false,
                     Focusable = true,
                     ToolTip = $"{window.Title}\nMinimized. Press Enter to restore. Preview and moving are unavailable." +
                         (source == null ? "\nApplication icon unavailable." : "")
@@ -118,7 +140,7 @@ namespace WindowScatter
                 tile.MouseEnter += (_, _) => hovered(window.Handle);
                 button.Click += (_, e) =>
                 {
-                    if (tile.Visibility == Visibility.Visible) clicked(window.Handle);
+                    if (button.IsEnabled && tile.Visibility == Visibility.Visible) clicked(window.Handle);
                     e.Handled = true;
                 };
                 buttons.Add(button);
@@ -132,6 +154,11 @@ namespace WindowScatter
             Loaded += (_, _) => { ApplyPalette(SystemParameters.HighContrast); SystemParameters.StaticPropertyChanged += SystemPropertyChanged; };
             Unloaded += (_, _) => SystemParameters.StaticPropertyChanged -= SystemPropertyChanged;
         }
+
+#if RUST_HYBRID_UI
+        protected override void OnRender(DrawingContext dc) =>
+            RustOverviewPaint.Draw(dc, this, OverviewFace.Shelf, surfaceState, label: ShelfName);
+#endif
 
         protected override Size ArrangeOverride(Size finalSize)
         {
@@ -208,9 +235,14 @@ namespace WindowScatter
                 {
                     var bounds = new Rect(thumb.ClickBorder.TranslatePoint(new Point(), wrap), thumb.ClickBorder.RenderSize);
                     double offset = scroll.VerticalOffset;
+#if RUST_HYBRID_UI
+                    double next = RustOverviewModel.Reveal(offset, scroll.ViewportHeight, scroll.ExtentHeight, bounds.Top, bounds.Bottom);
+                    if (next != offset) scroll.ScrollToVerticalOffset(next);
+#else
                     if (bounds.Top < offset) scroll.ScrollToVerticalOffset(bounds.Top);
                     else if (bounds.Bottom > offset + scroll.ViewportHeight)
                         scroll.ScrollToVerticalOffset(bounds.Bottom - scroll.ViewportHeight);
+#endif
                 }
             }
             scroll.UpdateLayout();
@@ -239,6 +271,12 @@ namespace WindowScatter
             bool effects = !highContrast && SystemParameters.ClientAreaAnimation && effectsEnabled();
             Resources["Shelf"] = highContrast ? SystemColors.WindowBrush : effects ? SharedBrushes.Dock : SharedBrushes.Graphite;
             Effect = effects ? new DropShadowEffect { BlurRadius = 20, ShadowDepth = 4, Opacity = .24, Color = Colors.Black } : null;
+#if RUST_HYBRID_UI
+            surfaceState = effects ? PaintState.None : PaintState.OpaqueShelf;
+            if (highContrast) surfaceState |= PaintState.Contrast;
+            InvalidateVisual();
+            foreach (var button in buttons) button.InvalidateVisual();
+#else
             Resources["Item"] = highContrast ? SystemColors.WindowBrush : SharedBrushes.Raised;
             Resources["Hover"] = highContrast ? SystemColors.WindowBrush : Brush("#465B4C");
             Resources["Text"] = highContrast ? SystemColors.WindowTextBrush : SharedBrushes.Text;
@@ -247,6 +285,7 @@ namespace WindowScatter
             Resources["SelectedText"] = highContrast ? SystemColors.HighlightTextBrush : SharedBrushes.Text;
             Resources["Outline"] = highContrast ? SystemColors.HighlightTextBrush : Brushes.White;
             Resources["Focus"] = highContrast ? SystemColors.WindowTextBrush : Brushes.White;
+#endif
             var selectionBorder = highContrast ? SystemColors.HighlightBrush :
                 SharedBrushes.SelectionBorder(selectionBorderColor?.Invoke() ?? "White");
             foreach (var thumb in Thumbs) thumb.CloseButton?.ApplyPalette(highContrast, selectionBorder);
@@ -268,7 +307,7 @@ namespace WindowScatter
                 patternInterface == PatternInterface.Scroll ? CreatePeerForElement(owner.scroll).GetPattern(patternInterface) :
                 base.GetPattern(patternInterface);
             protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.List;
-            protected override string GetNameCore() => $"Minimized ({owner.Thumbs.Count})";
+            protected override string GetNameCore() => owner.ShelfName;
             protected override List<AutomationPeer> GetChildrenCore() => owner.Thumbs
                 .Select((thumb, index) => (thumb, button: owner.buttons[index]))
                 .Where(item => !item.thumb.IsFiltered)
@@ -277,6 +316,7 @@ namespace WindowScatter
                     : new[] { CreatePeerForElement(item.button) }).ToList();
         }
 
+#if !RUST_HYBRID_UI
         private const string ItemTemplate = """
             <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -317,6 +357,7 @@ namespace WindowScatter
               </ControlTemplate.Triggers>
             </ControlTemplate>
             """;
+#endif
 
         private static ImageSource? ReadWindowIcon(IntPtr window)
         {
@@ -369,6 +410,27 @@ namespace WindowScatter
         public bool SelectionOutlineVisible { get => (bool)GetValue(SelectionOutlineVisibleProperty); internal set => SetValue(SelectionOutlineVisibleProperty, value); }
         internal bool IsFiltered => Parent is Border { Visibility: Visibility.Hidden } or
             Grid { Parent: Border { Visibility: Visibility.Hidden } };
+
+#if RUST_HYBRID_UI
+        internal ImageSource? ApplicationIcon { get; init; }
+
+        protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+        {
+            base.OnPropertyChanged(e);
+            if (RustOverviewPaint.IsButtonState(e.Property) || e.Property == IsSelectedProperty ||
+                e.Property == KeyboardSelectedProperty || e.Property == SelectionOutlineVisibleProperty) InvalidateVisual();
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            var state = RustOverviewPaint.ButtonState(this);
+            if (IsSelected) state |= PaintState.Selected;
+            if (KeyboardSelected) state |= PaintState.Focus;
+            if (SelectionOutlineVisible) state |= PaintState.Outline;
+            if (ApplicationIcon != null) state |= PaintState.Icon;
+            RustOverviewPaint.Draw(dc, this, OverviewFace.ShelfItem, state, ((TextBlock)Content).Text, ApplicationIcon);
+        }
+#endif
 
         internal MinimizedWindowButton(MinimizedWindowStrip shelf, IntPtr handle)
         {
@@ -427,7 +489,7 @@ namespace WindowScatter
             }
             private void EnsureNotFiltered()
             {
-                if (owner.IsFiltered) throw new ElementNotEnabledException();
+                if (!owner.IsEnabled || owner.IsFiltered) throw new ElementNotEnabledException();
             }
             public override object? GetPattern(PatternInterface patternInterface) =>
                 patternInterface == PatternInterface.SelectionItem ? this : base.GetPattern(patternInterface);

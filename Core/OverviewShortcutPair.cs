@@ -6,6 +6,11 @@ namespace WindowScatter
         public const int Win = 8;
         public const int Tab = 0x09;
         public bool IsAltTab => Modifiers == 2 && Key == Tab;
+        public bool IsWinTab => Modifiers == Win && Key == Tab;
+        public bool IsWinTabChord => Key == Tab && (Modifiers & ~Shift) == Win;
+        public bool IsAltTabChord => Key == Tab && (Modifiers & ~Shift) == 2;
+        public bool IsSystemTab => IsAltTabChord || IsWinTabChord;
+        public bool HasShift => (Modifiers & Shift) != 0;
         public uint NativeModifiers => (uint)((Modifiers & 12) | ((Modifiers & 1) << 1) | ((Modifiers & 2) >> 1));
         public OverviewHotkey WithShift => this with { Modifiers = Modifiers | Shift };
 
@@ -41,7 +46,7 @@ namespace WindowScatter
         {
             var normal = OverviewHotkey.Parse(normalText);
             if (appExposeText == null)
-                return new(normal, !normal.IsAltTab && (normal.Modifiers & OverviewHotkey.Shift) == 0 ? normal.WithShift : null);
+                return new(normal, normal.HasShift ? null : normal.WithShift);
             var app = OverviewHotkey.Parse(appExposeText);
             if ((app.Modifiers & 0x0B) == 0)
                 throw new ArgumentException("Include Ctrl, Alt or Win in the App Expose shortcut.");
@@ -72,13 +77,14 @@ namespace WindowScatter
             warning = "";
             if (!TryParse(normalText, appExposeText, out var pair, out error)) return false;
             var widgets = new OverviewHotkey(8, 'W');
-            warning = pair.Normal.IsAltTab
-                ? "Replaces the Windows switcher (left Alt+Tab) while Amon View is running."
-                : pair.Normal == widgets
-                ? "Opens Amon View instead of Widgets while Amon View is running."
-                : pair.AppExpose == widgets
-                    ? "Opens App Expose instead of Widgets while Amon View is running."
-                    : "Uses this shortcut for Amon View while it is running.";
+            warning = pair.Normal switch
+            {
+                { IsAltTab: true } => "Replaces the Windows switcher (left Alt+Tab) while Amon View is running.",
+                { IsWinTab: true } => "Replaces Task View while Amon View is running.",
+                _ when pair.Normal == widgets => "Opens Amon View instead of Widgets while Amon View is running.",
+                _ when pair.AppExpose == widgets => "Opens App Expose instead of Widgets while Amon View is running.",
+                _ => "Uses this shortcut for Amon View while it is running."
+            };
             return true;
         }
     }

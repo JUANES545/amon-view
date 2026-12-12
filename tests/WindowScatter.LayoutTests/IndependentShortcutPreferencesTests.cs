@@ -13,6 +13,7 @@ public sealed class IndependentShortcutPreferencesTests : IDisposable
     [InlineData("Win+W", 0x57, 12)]
     [InlineData("Win+F12", 0x7B, 12)]
     [InlineData("Win+Shift+F12", 0, 0)]
+    [InlineData("Win+Tab", 0x09, 12)]
     public void MissingIndependentFieldMigratesWithoutChangingLegacyBindingsOrOriginalBytes(string normal, int key, int modifiers)
     {
         Directory.CreateDirectory(root);
@@ -33,10 +34,10 @@ public sealed class IndependentShortcutPreferencesTests : IDisposable
     [Fact]
     public void DefaultAndExplicitNullPreserveFactoryDerivationWithoutReadingARealProfile()
     {
-        var factory = new AppSettings();
-        Assert.Equal("Win+W", factory.Hotkey);
+        var factory = Store.Load();
+        Assert.Equal("Win+Tab", factory.Hotkey);
         Assert.Null(factory.AppExposeHotkey);
-        Directory.CreateDirectory(root);
+        Assert.Equal(factory.Hotkey, Store.Load().Hotkey);
         const string json = """{"Hotkey":"Win+F12","AppExposeHotkey":null}""";
         File.WriteAllText(Current, json);
         var loaded = Store.Load();
@@ -46,9 +47,21 @@ public sealed class IndependentShortcutPreferencesTests : IDisposable
     }
 
     [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"Hotkey":"Win+W"}""")]
+    public void ExistingProfileKeepsWidgetsShortcutWithoutRewritingItsBytes(string json)
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Current, json);
+        Assert.Equal("Win+W", Store.Load().Hotkey);
+        Assert.Equal(json, File.ReadAllText(Current));
+    }
+
+    [Theory]
     [InlineData("Win+F12", "Ctrl+Alt+E", (int)'E')]
     [InlineData("Win+F13", "Ctrl+Alt+F24", 0x87)]
     [InlineData("Alt+Tab", "Ctrl+Alt+F24", 0x87)]
+    [InlineData("Win+Tab", "Ctrl+Alt+F24", 0x87)]
     public void IndependentBindingPersistsCopiesAndChangesOverviewWithoutReDeriving(string normal, string app, int appKey)
     {
         var settings = new AppSettings { Hotkey = normal, AppExposeHotkey = app, AnimationSpeed = 0.63 };
@@ -109,11 +122,11 @@ public sealed class IndependentShortcutPreferencesTests : IDisposable
             () => throw new Exception("Persistence must fail before external settings change."),
             () =>
             {
-                if (!bindings.TryApply(settings.Hotkey, settings.AppExposeHotkey, false, out var error))
+                if (!bindings.TryApply(settings.Hotkey, settings.AppExposeHotkey, out var error))
                     throw new InvalidOperationException(error);
             }, errors.Add, () =>
             {
-                if (!bindings.TryApply(candidate.Hotkey, candidate.AppExposeHotkey, false, out var error))
+                if (!bindings.TryApply(candidate.Hotkey, candidate.AppExposeHotkey, out var error))
                     throw new InvalidOperationException(error);
             }));
         Assert.Single(errors);
@@ -161,11 +174,11 @@ public sealed class IndependentShortcutPreferencesTests : IDisposable
             () => externalApplied++,
             () =>
             {
-                if (!hotkeys.TryApply(settings.Hotkey, settings.AppExposeHotkey, false, out var error))
+                if (!hotkeys.TryApply(settings.Hotkey, settings.AppExposeHotkey, out var error))
                     throw new InvalidOperationException(error);
             }, errors.Add, () =>
             {
-                if (!hotkeys.TryApply(candidate.Hotkey, candidate.AppExposeHotkey, false, out var error))
+                if (!hotkeys.TryApply(candidate.Hotkey, candidate.AppExposeHotkey, out var error))
                     throw new InvalidOperationException(error);
             }));
         Assert.Equal("Win+F12", settings.Hotkey);

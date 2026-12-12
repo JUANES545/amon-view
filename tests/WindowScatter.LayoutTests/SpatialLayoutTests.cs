@@ -5,6 +5,25 @@ using static WindowScatter.Win32Interop;
 
 public class SpatialLayoutTests(ITestOutputHelper output)
 {
+    [Fact]
+    public void CrowdedDisplayDropsOptionalToolbarInsteadOfAbortingOverview()
+    {
+        const double width = 480, height = 848, dpi = 2;
+        var windows = Enumerable.Range(1, 12).Select(i => Win(i, 0, 0, (int)width, (int)height)).ToList();
+        var shelf = MinimizedShelfGeometry.Calculate(width / dpi, height / dpi, 8, 17);
+        double contentHeight = height - shelf.ReservedHeight * dpi;
+        var calculator = new WindowLayoutCalculator();
+
+        Assert.ThrowsAny<InvalidOperationException>(() =>
+            calculator.CalculateLayouts(windows, width, contentHeight, dpi, toolbarHeight: 232));
+        var layouts = calculator.CalculateLayoutsWithOptionalToolbar(windows, width, contentHeight, dpi, "Standard",
+            232, out bool usedBand);
+
+        Assert.False(usedBand);
+        Assert.Equal(windows.Count, layouts.Count);
+        Assert.All(layouts, layout => Assert.InRange(layout.Y + layout.Height, 1, contentHeight));
+    }
+
     [Theory]
     [InlineData(5120, 1440, 1)]
     [InlineData(2560, 1440, 1.5)]
@@ -255,6 +274,52 @@ public class SpatialLayoutTests(ITestOutputHelper output)
         Assert.Equal(new WindowLayoutCalculator().CalculateLayouts([windows[1]], 5120, 1440).Select(Geometry),
             rediscovered.Select(Geometry));
         AssertSafe(next, 5120, 1440, 1);
+    }
+
+    [Theory]
+    [InlineData(5120, 1920, true)]
+    [InlineData(1920, 5120, true)]
+    [InlineData(5120, 1800, false)]
+    public void NewlyDiscoveredPreviewPrefersItsSideOfRetainedNeighbors(int width, int height, bool orderPreservingSlot)
+    {
+        bool vertical = height > width;
+        WindowInfo Window(int id, int x, int w) => vertical
+            ? IdentifiedWin(id, 0, x, 1400, w)
+            : IdentifiedWin(id, x, 0, w, 1400);
+        double Center(WindowLayout l) => vertical ? l.Y + l.Height / 2 : l.X + l.Width / 2;
+        var calculator = new WindowLayoutCalculator();
+        var farLeft = Window(1, 1350, 600);
+        var right = Window(2, 2025, 350);
+        var left = Window(3, 1700, 600);
+        var initial = calculator.CalculateLayouts([right, farLeft], width, height);
+        var next = calculator.CalculateLayouts([right, left, farLeft], width, height);
+        if (orderPreservingSlot)
+        {
+            double center = Center(next.Single(l => l.Window == left));
+            Assert.InRange(center, Center(next.Single(l => l.Window == farLeft)), Center(next.Single(l => l.Window == right)));
+        }
+        Assert.Equal(initial.Select(Geometry), next.Where(l => l.Window != left).Select(Geometry));
+        Assert.All(next, l => Assert.Equal(.5, l.Width / l.OrigWidth));
+        AssertSafe(next, width, height, 1);
+        calculator.KeepRegisteredIdentities([farLeft.Identity, left.Identity, right.Identity]);
+        Assert.Equal(next.Select(Geometry), calculator.CalculateLayouts([farLeft, left, right], width, height).Select(Geometry));
+    }
+
+    [Fact]
+    public void ColdCompactGroupStaysBetweenItsIndependentNeighbors()
+    {
+        var farLeft = Win(1, 1650, 0, 300, 2000);
+        var right = Win(2, 2080, 0, 200, 2000);
+        var first = Win(3, 1850, 0, 300, 2000);
+        var second = Win(4, 1850, 0, 300, 2000);
+        var layouts = new WindowLayoutCalculator().CalculateLayouts([second, right, first, farLeft], 5120, 2300);
+        double Center(WindowLayout l) => l.X + l.Width / 2;
+        var group = layouts.Where(l => l.Window == first || l.Window == second).ToArray();
+        Assert.All(group, l => Assert.InRange(Center(l),
+            Center(layouts.Single(n => n.Window == farLeft)), Center(layouts.Single(n => n.Window == right))));
+        AssertCompact(group, 1);
+        Assert.All(layouts, l => Assert.Equal(.5, l.Width / l.OrigWidth));
+        AssertSafe(layouts, 5120, 2300, 1);
     }
 
     [Fact]

@@ -23,12 +23,18 @@
     <Compile Include="../../Presentation/Wpf/Updates/UpdatePanel.cs" Link="UpdatePanel.cs" />
     <Compile Include="../../Infrastructure/Updates/UpdateService.cs" Link="UpdateService.cs" />
     <Compile Include="../../Infrastructure/Windows/UpdateInstaller.cs" Link="UpdateInstaller.cs" />
+    <Compile Include="../../Infrastructure/Windows/SettingsActivation.cs" Link="SettingsActivation.cs" />
     <EmbeddedResource Include="../../Presentation/Wpf/Overview/MainWindow.xaml" LogicalName="MainWindow.xaml" />
     <EmbeddedResource Include="../../assets/branding/MissionView.ico" LogicalName="MissionView.TrayIcon.ico" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <Compile Include="../../Presentation/Wpf/Overview/OverviewChromeWindow.cs" Link="OverviewChromeWindow.cs" />
+    <Compile Include="../../Presentation/Wpf/Overview/VirtualDesktopStrip.cs" Link="VirtualDesktopStrip.cs" />
+    <Compile Include="../../Presentation/Wpf/Overview/DesktopRailFace.cs" Link="DesktopRailFace.cs" />
+    <Compile Include="../../Presentation/Wpf/Overview/DesktopRailPlacement.cs" Link="DesktopRailPlacement.cs" />
+    <Page Include="../../Presentation/Wpf/Overview/DesktopLandscapes.xaml" Link="Presentation/Wpf/Overview/DesktopLandscapes.xaml" />
+    <Compile Include="../../Presentation/Wpf/Rendering/DesktopWallpaperImages.cs" Link="DesktopWallpaperImages.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/OverviewThumbnailCanvas.cs" Link="OverviewThumbnailCanvas.cs" />
     <Compile Include="../../Infrastructure/Windows/Win32Interop.cs" Link="Win32Interop.cs" />
     <Compile Include="../../Presentation/Wpf/Rendering/ThumbnailManager.cs" Link="ThumbnailManager.cs" />
@@ -52,5 +58,6 @@
     <Compile Include="../../Presentation/Wpf/Overview/MainWindow.FileDrag.cs" Link="MainWindow.FileDrag.cs" />
     <Compile Include="../../Infrastructure/Windows/DwmDragPreview.cs" Link="DwmDragPreview.cs" />
     <Compile Include="../../Infrastructure/Windows/MonitorHelper.cs" Link="MonitorHelper.cs" />
+    <Compile Include="../../Infrastructure/Windows/HotCornerManager.cs" Link="HotCornerManager.cs" />
   </ItemGroup>
 </Project>

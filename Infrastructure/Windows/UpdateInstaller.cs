@@ -33,6 +33,7 @@ internal static class UpdateInstaller
         string.Equals(Path.GetFileName(executable), "MissionView.exe", StringComparison.OrdinalIgnoreCase) &&
         string.Equals(executable, displayIcon, StringComparison.OrdinalIgnoreCase);
 
+#if !AMON_PRODUCTION
     internal static bool Start(string path) => Start(path, "");
 
     internal static bool StartAndRestart(string path)
@@ -51,4 +52,5 @@ internal static class UpdateInstaller
         });
         return process is not null;
     }
+#endif
 }

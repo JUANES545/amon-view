@@ -106,7 +106,11 @@ namespace WindowScatter
                 Canvas.SetLeft(clickBorder, targetX);
                 Canvas.SetTop(clickBorder, targetY);
 
+#if RUST_HYBRID_UI
+                Border highlightBorder = new RustSelectionFrame
+#else
                 var highlightBorder = new Border
+#endif
                 {
                     Width = targetW + 10,
                     Height = targetH + 10,
@@ -115,12 +119,14 @@ namespace WindowScatter
                     CornerRadius = new System.Windows.CornerRadius(8),
                     Opacity = 0,
                     IsHitTestVisible = false,
+#if !RUST_HYBRID_UI
                     Child = new Border
                     {
                         BorderBrush = Brushes.Black,
                         BorderThickness = new System.Windows.Thickness(2),
                         CornerRadius = new System.Windows.CornerRadius(5)
                     }
+#endif
                 };
 
                 Canvas.SetLeft(highlightBorder, targetX - 5);

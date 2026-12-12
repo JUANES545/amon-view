@@ -8,7 +8,6 @@ namespace WindowScatter
         private readonly Func<bool> canIntercept;
         private readonly Dictionary<int, OverviewHotkey> registered = new();
         private Dictionary<int, OverviewHotkey> intercepted = new();
-        private OverviewHotkey? inheritedShiftShortcut;
         public OverviewHotkey? Normal { get; private set; }
         public OverviewHotkey? AppExpose { get; private set; }
         public bool IsFaulted { get; private set; }
@@ -26,34 +25,27 @@ namespace WindowScatter
         public bool TryInitialize(string text, out string error) => TryInitialize(text, null, out error);
 
         public bool TryInitialize(string text, string? appExposeText, out string error)
-            => TryApply(text, appExposeText, preserveExistingShiftShortcut: true, out error);
+            => TryApply(text, appExposeText, out error);
 
         public bool MatchesNormal(int key, int modifiers) => Normal is { } normal && normal.Key == key && normal.Modifiers == modifiers;
         public bool MatchesAppExpose(int key, int modifiers) => AppExpose is { } app && app.Key == key && app.Modifiers == modifiers;
 
-        public bool TryApply(string text, bool preserveExistingShiftShortcut, out string error) =>
-            TryApply(text, null, preserveExistingShiftShortcut, out error);
+        public bool TryApply(string text, out string error) => TryApply(text, null, out error);
 
-        public bool TryApply(string text, string? appExposeText, bool preserveExistingShiftShortcut, out string error)
+        public bool TryApply(string text, string? appExposeText, out string error)
         {
             if (!OverviewShortcutPair.TryParse(text, appExposeText, out var pair, out error)) return false;
             var normal = pair.Normal;
-            bool shiftConflict = pair.AppExpose == null && !normal.IsAltTab;
-            if (shiftConflict && !preserveExistingShiftShortcut && inheritedShiftShortcut != normal)
-            {
-                error = "This shortcut already includes Shift. Choose one without Shift to enable both overview shortcuts. The previous shortcut is unchanged.";
-                return false;
-            }
             var desired = new Dictionary<int, OverviewHotkey>();
-            if (!normal.IsAltTab) desired.Add(NormalId, normal);
-            if (pair.AppExpose is { } app) desired.Add(AppExposeId, app);
             var nextIntercepted = new Dictionary<int, OverviewHotkey>();
-            if ((normal.IsAltTab || intercepted.Count != 0) && !canIntercept())
+            (normal.IsSystemTab ? nextIntercepted : desired).Add(NormalId, normal);
+            if (pair.AppExpose is { } app)
+                (app.IsSystemTab ? nextIntercepted : desired).Add(AppExposeId, app);
+            if ((nextIntercepted.Count != 0 || intercepted.Count != 0) && !canIntercept())
             {
                 error = "The overview keyboard handler is unavailable. The previous shortcuts are unchanged.";
                 return false;
             }
-            if (normal.IsAltTab) nextIntercepted.Add(NormalId, normal);
             var previous = new Dictionary<int, OverviewHotkey>(registered);
             var removed = new List<KeyValuePair<int, OverviewHotkey>>();
             var added = new List<int>();
@@ -87,11 +79,6 @@ namespace WindowScatter
             intercepted = nextIntercepted;
             Revision++;
             IsFaulted = false;
-            if (shiftConflict)
-            {
-                inheritedShiftShortcut = normal;
-                error = "Your existing shortcut includes Shift and still opens the general overview. App Expose is unavailable until you choose a shortcut without Shift.";
-            }
             return true;
         }
 

@@ -1,0 +1,21 @@
+[package]
+name = "amon_engine"
+version = "1.2.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["production"]
+production = ["tray", "overview", "settings", "windows", "lifecycle"]
+tray = []
+overview = []
+settings = []
+windows = []
+lifecycle = []
+
+[profile.release]
+panic = "abort"

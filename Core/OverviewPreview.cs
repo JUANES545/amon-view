@@ -2,6 +2,12 @@ namespace WindowScatter
 {
     internal sealed class HeldPreviewState
     {
+#if RUST_HYBRID_UI
+        private int held;
+        public bool IsHeld => held != 0;
+        public bool Press(bool isRepeat) => RustOverviewModel.Preview(ref held, true, isRepeat);
+        public bool Release() => RustOverviewModel.Preview(ref held, false, false);
+#else
         public bool IsHeld { get; private set; }
         public bool Press(bool isRepeat)
         {
@@ -15,6 +21,7 @@ namespace WindowScatter
             IsHeld = false;
             return held;
         }
+#endif
     }
 
     internal readonly record struct PreviewBounds(double X, double Y, double Width, double Height)

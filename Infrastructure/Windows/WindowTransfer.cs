@@ -11,13 +11,17 @@ namespace WindowScatter
     internal sealed class WindowTransfer
     {
         private readonly Func<IntPtr, WindowMoveSnapshot> read;
-        private readonly Action<IntPtr, RECT> position;
-        private readonly Action<IntPtr, WINDOWPLACEMENT> placement;
+        private readonly Action<WindowMoveSnapshot, RECT, CancellationToken> position;
+        private readonly Action<WindowMoveSnapshot, WINDOWPLACEMENT, CancellationToken> placement;
 
+#if RUST_HYBRID_UI
+        public WindowTransfer() { read = RustWindowActions.ReadMove; position = RustWindowActions.Position; placement = RustWindowActions.Place; }
+#else
         public WindowTransfer() : this(ReadNative, PositionNative, PlaceNative) { }
+#endif
         internal WindowTransfer(Func<IntPtr, WindowMoveSnapshot> read, Action<IntPtr, RECT> position,
             Action<IntPtr, WINDOWPLACEMENT> placement)
-        { this.read = read; this.position = position; this.placement = placement; }
+        { this.read = read; this.position = (s, r, _) => position(s.Identity.Handle, r); this.placement = (s, p, _) => placement(s.Identity.Handle, p); }
 
         public void Move(WindowActivationTarget target, MonitorBounds source, MonitorBounds destination,
             IReadOnlyList<MonitorBounds> topology, CancellationToken cancellation = default)
@@ -45,17 +49,18 @@ namespace WindowScatter
                 p.showCmd = 8;
                 p.flags = 0;
                 cancellation.ThrowIfCancellationRequested();
-                placement(target.Handle, p);
+                placement(before, p, cancellation);
                 cancellation.ThrowIfCancellationRequested();
                 var placed = read(target.Handle);
                 ValidateIdentity(target, placed);
                 if (placed.Placement.showCmd != SW_SHOWMAXIMIZED)
                     throw new InvalidOperationException("Windows did not preserve the maximized window state.");
                 desired = destination.WorkArea;
+                before = placed;
             }
             else desired = Map(before.Outer, source.WorkArea, destination.WorkArea);
             cancellation.ThrowIfCancellationRequested();
-            position(target.Handle, desired);
+            position(before, desired, cancellation);
             cancellation.ThrowIfCancellationRequested();
             var after = read(target.Handle);
             ValidateIdentity(target, after);
@@ -75,6 +80,9 @@ namespace WindowScatter
 
         internal static RECT Map(RECT frame, RECT from, RECT to)
         {
+#if RUST_HYBRID_UI
+            return RustWindowActions.Map(frame, from, to);
+#else
             int width = Math.Min(frame.Right - frame.Left, to.Right - to.Left);
             int height = Math.Min(frame.Bottom - frame.Top, to.Bottom - to.Top);
             if (width <= 0 || height <= 0 || from.Right <= from.Left || from.Bottom <= from.Top)
@@ -86,6 +94,7 @@ namespace WindowScatter
             int top = (int)Math.Clamp(Math.Round(to.Top + cy * (to.Bottom - to.Top) - height / 2d),
                 to.Top, to.Bottom - height);
             return new RECT { Left = left, Top = top, Right = left + width, Bottom = top + height };
+#endif
         }
 
         private static int WorkspaceOffsetX(MonitorBounds m, uint style) =>

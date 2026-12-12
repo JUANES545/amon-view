@@ -10,7 +10,7 @@ namespace WindowScatter
         internal const double BottomInset = 36;
         internal const double ToolbarHeight = 64;
         private readonly Dictionary<WindowActivationTarget, (PhysicalWindowRect Source, double X, double Y)> previous = new();
-        private (double Width, double Height, double Dpi, string Size) previousContext;
+        private (double Width, double Height, double Dpi, string Size, double Toolbar) previousContext;
         private double previousScale;
 
         internal void KeepRegisteredIdentities(IEnumerable<WindowActivationTarget> identities)
@@ -18,10 +18,31 @@ namespace WindowScatter
             var registered = identities.ToHashSet();
             foreach (var identity in previous.Keys.Where(i => !registered.Contains(i)).ToArray()) previous.Remove(identity);
         }
-        public List<WindowLayout> CalculateLayouts(List<WindowInfo> windows, double screenW, double screenH,
-            double dpiScale = 1, string thumbnailSize = "Standard")
+
+        internal List<WindowLayout> CalculateLayoutsWithOptionalToolbar(List<WindowInfo> windows, double screenW,
+            double screenH, double dpiScale, string thumbnailSize, double optionalToolbarHeight, out bool usedOptionalToolbar)
         {
-            if (!double.IsFinite(screenW + screenH + dpiScale) || screenW <= 0 || screenH <= 0 || dpiScale <= 0)
+            try
+            {
+                var layouts = CalculateLayouts(windows, screenW, screenH, dpiScale, thumbnailSize, optionalToolbarHeight);
+                usedOptionalToolbar = true;
+                return layouts;
+            }
+            catch (InsufficientLayoutSpaceException)
+            {
+                usedOptionalToolbar = false;
+                return CalculateLayouts(windows, screenW, screenH, dpiScale, thumbnailSize);
+            }
+        }
+
+        private sealed class InsufficientLayoutSpaceException() : InvalidOperationException(
+            "The monitor cannot fit the overview controls and window labels.");
+
+        public List<WindowLayout> CalculateLayouts(List<WindowInfo> windows, double screenW, double screenH,
+            double dpiScale = 1, string thumbnailSize = "Standard", double toolbarHeight = ToolbarHeight)
+        {
+            if (!double.IsFinite(screenW + screenH + dpiScale + toolbarHeight) ||
+                screenW <= 0 || screenH <= 0 || dpiScale <= 0 || toolbarHeight < 0)
                 throw new ArgumentOutOfRangeException(nameof(screenW), "Screen dimensions and DPI must be finite and positive.");
             double maximumScale = thumbnailSize switch
             {
@@ -30,7 +51,7 @@ namespace WindowScatter
                 "Large" => .75,
                 _ => throw new ArgumentException("Unsupported thumbnail size.", nameof(thumbnailSize))
             };
-            var context = (screenW, screenH, dpiScale, thumbnailSize);
+            var context = (screenW, screenH, dpiScale, thumbnailSize, toolbarHeight);
             if (previousContext != context) previous.Clear();
             if (windows.Count == 0) { previous.Clear(); return new(); }
             if (windows.Any(w => Width(w) <= 0 || Height(w) <= 0))
@@ -39,7 +60,7 @@ namespace WindowScatter
             double padding = Math.Min(16 * dpiScale, Math.Min(screenW, screenH) * .025);
             double side = SideInset * dpiScale + 1;
             double bottom = BottomInset * dpiScale + 1;
-            double left = padding + side, top = ToolbarHeight * dpiScale + side;
+            double left = padding + side, top = toolbarHeight * dpiScale + side;
             double availableW = screenW - padding - side - left;
             double availableH = screenH - padding - bottom - top;
             // Compact rows supply only a feasible fallback and lower retry bound.
@@ -83,7 +104,7 @@ namespace WindowScatter
                 }
             }
             if (bestColumns == 0)
-                throw new InvalidOperationException("The monitor cannot fit the overview controls and window labels.");
+                throw new InsufficientLayoutSpaceException();
 
             var searchOrder = windows.OrderByDescending(w => Width(w) * Height(w))
                 .ThenBy(w => w.OriginalRect.Left + Width(w) / 2)
@@ -117,7 +138,7 @@ namespace WindowScatter
         }
 
         private List<WindowLayout> Remember(List<WindowLayout> layouts,
-            (double Width, double Height, double Dpi, string Size) context, double scale)
+            (double Width, double Height, double Dpi, string Size, double Toolbar) context, double scale)
         {
             previous.Clear();
             foreach (var layout in layouts)
@@ -162,7 +183,8 @@ namespace WindowScatter
                 }
             // Reserve independent anchors before moving colliding windows into free slots.
             foreach (var anchor in anchors)
-                if (!placed.Contains(anchor) && !OverlapsAny(anchor.X, anchor.Y, anchor, anchors, side, bottom))
+                if (!placed.Contains(anchor) && !OverlapsAny(anchor.X, anchor.Y, anchor, anchors, side, bottom) &&
+                    CountOrderReversals(anchor, anchor.X, anchor.Y, placed) == 0)
                     placed.Add(anchor);
             if (placed.Count == anchors.Count) return anchors;
             var originals = anchors.Select(a => (a.X, a.Y)).ToArray();
@@ -193,6 +215,7 @@ namespace WindowScatter
                     xs.AddRange(new[] { other.X - layout.Width - 2 * side, other.X + other.Width + 2 * side });
                     ys.AddRange(new[] { other.Y - layout.Height - side - bottom, other.Y + other.Height + side + bottom });
                 }
+                int bestReversals = int.MaxValue;
                 double bestDistance = double.PositiveInfinity;
                 bool found = false;
                 var candidateXs = xs.Select(x => Math.Clamp(x, left, maxX)).Distinct().OrderBy(x => x).ToArray();
@@ -201,7 +224,11 @@ namespace WindowScatter
                 foreach (double y in candidateYs)
                 {
                     double distance = (x - anchorX) * (x - anchorX) + (y - anchorY) * (y - anchorY);
-                    if (distance >= bestDistance || OverlapsAny(x, y, layout, placed, side, bottom)) continue;
+                    if (bestReversals == 0 && distance >= bestDistance) continue;
+                    if (OverlapsAny(x, y, layout, placed, side, bottom)) continue;
+                    int reversals = CountOrderReversals(layout, x, y, placed);
+                    if (reversals > bestReversals || (reversals == bestReversals && distance >= bestDistance)) continue;
+                    bestReversals = reversals;
                     bestDistance = distance;
                     layout.X = x; layout.Y = y;
                     found = true;
@@ -232,6 +259,7 @@ namespace WindowScatter
                 group = group.OrderBy(a => a.Window.OriginalRect.Top + a.OrigHeight / 2)
                     .ThenBy(a => a.Window.OriginalRect.Left + a.OrigWidth / 2)
                     .ThenBy(a => a.Window.Handle.ToInt64()).ToList();
+                int bestReversals = int.MaxValue;
                 double bestDistance = double.PositiveInfinity;
                 (Dictionary<WindowLayout, (double X, double Y)> Offsets, double X, double Y)? best = null;
                 // Bounded compact row shapes; an unfittable envelope keeps the existing fallback.
@@ -256,6 +284,16 @@ namespace WindowScatter
                         }
                         rowY += rowH + side + bottom;
                     }
+                    int internalReversals = 0;
+                    for (int i = 0; i < group.Count; i++)
+                    for (int j = 0; j < i; j++)
+                    {
+                        var a = group[i];
+                        var b = group[j];
+                        if (ReversesOrder(a, offsets[a].X, offsets[a].Y, b, offsets[b].X, offsets[b].Y))
+                            internalReversals++;
+                    }
+                    if (internalReversals > bestReversals) continue;
                     double anchorX = group.Average(a => a.X - offsets[a].X);
                     double anchorY = group.Average(a => a.Y - offsets[a].Y);
                     double maxX = Math.Max(left, left + availableW - groupW);
@@ -274,13 +312,16 @@ namespace WindowScatter
                     foreach (double y in candidateYs)
                     {
                         if (OverlapsAny(x, y, envelope, placed, side, bottom)) continue;
+                        int reversals = internalReversals;
                         double distance = 0;
                         foreach (var a in group)
                         {
                             var offset = offsets[a];
+                            reversals += CountOrderReversals(a, x + offset.X, y + offset.Y, placed);
                             distance += Math.Pow(x + offset.X - a.X, 2) + Math.Pow(y + offset.Y - a.Y, 2);
                         }
-                        if (distance >= bestDistance) continue;
+                        if (reversals > bestReversals || (reversals == bestReversals && distance >= bestDistance)) continue;
+                        bestReversals = reversals;
                         bestDistance = distance;
                         best = (offsets, x, y);
                     }
@@ -291,7 +332,11 @@ namespace WindowScatter
                     var offset = placement.Offsets[a];
                     var position = (X: placement.X + offset.X, Y: placement.Y + offset.Y);
                     positions[a] = position;
-                    placed.Add(new WindowLayout { X = position.X, Y = position.Y, Width = a.Width, Height = a.Height });
+                    placed.Add(new WindowLayout
+                    {
+                        Window = a.Window, OrigWidth = a.OrigWidth, OrigHeight = a.OrigHeight,
+                        X = position.X, Y = position.Y, Width = a.Width, Height = a.Height
+                    });
                 }
             }
             foreach (var (layout, position) in positions)
@@ -301,6 +346,26 @@ namespace WindowScatter
                 independent.Add(layout);
             }
             return independent.Count == anchors.Count ? anchors : null;
+        }
+
+        private static int CountOrderReversals(WindowLayout layout, double x, double y, List<WindowLayout> placed)
+        {
+            int count = 0;
+            foreach (var other in placed)
+                if (ReversesOrder(layout, x, y, other, other.X, other.Y)) count++;
+            return count;
+        }
+
+        private static bool ReversesOrder(WindowLayout a, double x, double y, WindowLayout b, double bx, double by)
+        {
+            double dx = (a.Window.OriginalRect.Left + a.OrigWidth / 2 - b.Window.OriginalRect.Left - b.OrigWidth / 2)
+                / Math.Min(a.OrigWidth, b.OrigWidth);
+            double dy = (a.Window.OriginalRect.Top + a.OrigHeight / 2 - b.Window.OriginalRect.Top - b.OrigHeight / 2)
+                / Math.Min(a.OrigHeight, b.OrigHeight);
+            // Ignore small offsets in a stack; use the dominant axis once the centers are clearly separated.
+            if (Math.Abs(dx) >= Math.Abs(dy))
+                return Math.Abs(dx) >= .5 && dx * (x + a.Width / 2 - bx - b.Width / 2) < -1e-7;
+            return Math.Abs(dy) >= .5 && dy * (y + a.Height / 2 - by - b.Height / 2) < -1e-7;
         }
 
         private static bool OverlapsAny(double x, double y, WindowLayout layout, List<WindowLayout> others,

@@ -25,9 +25,15 @@ internal static class SettingsControlStyles
         resources["FieldSelection"] = highContrast ? SystemColors.HighlightBrush : Brush("#465B4C");
         resources["FieldSelectionText"] = highContrast ? SystemColors.HighlightTextBrush : Brushes.White;
         resources["FieldError"] = highContrast ? SystemColors.WindowTextBrush : Brush("#FFB4AB");
-        resources["ScrollThumb"] = highContrast ? SystemColors.WindowTextBrush : SharedBrushes.Secondary;
         resources["LinkForeground"] = highContrast ? SystemColors.HotTrackBrush : SharedBrushes.Mint;
-        if (resources.Contains(typeof(TextBox)))
+        ApplyScrollBar(resources, highContrast);
+        if (!resources.Contains(typeof(TextBox))) AddFieldStyles(resources);
+    }
+
+    internal static void ApplyScrollBar(ResourceDictionary resources, bool highContrast)
+    {
+        resources["ScrollThumb"] = highContrast ? SystemColors.WindowTextBrush : SharedBrushes.Secondary;
+        if (resources.Contains("SettingsScrollBarStyle"))
         {
             resources[typeof(ScrollBar)] = highContrast ? new Style(typeof(ScrollBar)) : resources["SettingsScrollBarStyle"];
             return;
@@ -118,6 +124,18 @@ internal static class SettingsControlStyles
                   </Setter.Value>
                 </Setter>
               </Style>
+            </ResourceDictionary>
+            """);
+        foreach (object key in styles.Keys) resources[key] = styles[key];
+        resources["SettingsScrollBarStyle"] = resources[typeof(ScrollBar)];
+        if (highContrast) resources[typeof(ScrollBar)] = new Style(typeof(ScrollBar));
+    }
+
+    private static void AddFieldStyles(ResourceDictionary resources)
+    {
+        var styles = (ResourceDictionary)XamlReader.Parse("""
+            <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
               <Style TargetType="CheckBox">
                 <Setter Property="Foreground" Value="{DynamicResource FieldForeground}"/>
                 <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -292,8 +310,6 @@ internal static class SettingsControlStyles
             </ResourceDictionary>
             """);
         foreach (object key in styles.Keys) resources[key] = styles[key];
-        resources["SettingsScrollBarStyle"] = resources[typeof(ScrollBar)];
-        if (highContrast) resources[typeof(ScrollBar)] = new Style(typeof(ScrollBar));
     }
 
     private static SolidColorBrush Brush(string color) => new((Color)ColorConverter.ConvertFromString(color));

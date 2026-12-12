@@ -7,18 +7,30 @@ namespace WindowScatter;
 internal sealed class WindowClose
 {
     private readonly Func<IntPtr, WindowActivationTarget> identify;
-    private readonly Func<IntPtr, (bool Queued, int Error)> post;
+    private readonly Func<WindowActivationTarget, (bool Queued, int Error)> post;
     private readonly Func<IntPtr, CloseWindowSurface> readSurface;
     private readonly Func<IntPtr, IntPtr> lastPopup;
     private readonly Func<IntPtr> foreground;
     private readonly HashSet<WindowActivationTarget> requested = [];
     private WindowActivationTarget? latestRequest;
 
-    internal WindowClose() : this(new WindowActivation().Capture, handle =>
+    internal WindowClose()
     {
-        bool queued = PostMessage(handle, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-        return (queued, queued ? 0 : Marshal.GetLastWin32Error());
-    }, ReadSurface, GetLastActivePopup, GetForegroundWindow) { }
+        identify = new WindowActivation().Capture;
+#if RUST_HYBRID_UI
+        post = RustWindowActions.QueueClose;
+        readSurface = RustWindowActions.ReadCloseSurface;
+#else
+        post = target =>
+        {
+            bool queued = PostMessage(target.Handle, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            return (queued, queued ? 0 : Marshal.GetLastWin32Error());
+        };
+        readSurface = ReadSurface;
+#endif
+        lastPopup = GetLastActivePopup;
+        foreground = GetForegroundWindow;
+    }
 
     internal WindowClose(Func<IntPtr, WindowActivationTarget> identify,
         Func<IntPtr, (bool Queued, int Error)> post,
@@ -26,7 +38,7 @@ internal sealed class WindowClose
         Func<IntPtr, IntPtr>? lastPopup = null, Func<IntPtr>? foreground = null)
     {
         this.identify = identify;
-        this.post = post;
+        this.post = target => post(target.Handle);
         this.readSurface = readSurface ?? (handle => new(identify(handle), IntPtr.Zero, true, true));
         this.lastPopup = lastPopup ?? (_ => IntPtr.Zero);
         this.foreground = foreground ?? (() => IntPtr.Zero);
@@ -104,7 +116,7 @@ internal sealed class WindowClose
             throw new InvalidOperationException("A close request for this window is still unconfirmed. Press Escape to check the application.");
         try
         {
-            var result = post(target.Handle);
+            var result = post(target);
             if (!result.Queued)
                 throw new Win32Exception(result.Error, result.Error == 5
                     ? "Windows blocked the close request. The application may be running with higher privileges."

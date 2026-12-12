@@ -5,13 +5,13 @@ using WindowScatter;
 using Xunit;
 using Forms = System.Windows.Forms;
 
-public class TrayOverviewTests
+public class TraySettingsTests
 {
     [Theory]
     [InlineData(Forms.MouseButtons.Left, 1)]
     [InlineData(Forms.MouseButtons.Right, 0)]
     [InlineData(Forms.MouseButtons.Middle, 0)]
-    public void ActualNotifyIconEventsOpenOverviewOnlyForLeftDoubleClick(Forms.MouseButtons button, int expected)
+    public void OnlyTheSingleClickInANotificationAreaGestureOpensSettings(Forms.MouseButtons button, int expected)
         => Sta(() =>
         {
             using var icon = new Forms.NotifyIcon();
@@ -22,9 +22,12 @@ public class TrayOverviewTests
             CancelEventHandler cancelOpening = (_, e) => { opening++; e.Cancel = true; };
             menu.Opening += cancelOpening;
             icon.ContextMenuStrip = menu;
-            MainWindow.BindTrayOverview(icon, () => { calls++; return Task.CompletedTask; });
+            MainWindow.BindTraySettings(icon, () => calls++);
 
             Assert.False(icon.Visible);
+            Raise(icon, "OnClick", EventArgs.Empty);
+            Raise(icon, "OnMouseClick", new Forms.MouseEventArgs(button, 1, 0, 0, 0));
+            Assert.Equal(expected, calls);
             // NotifyIcon raises the button-agnostic event and then the mouse event for a double click.
             Raise(icon, "OnDoubleClick", EventArgs.Empty);
             Raise(icon, "OnMouseDoubleClick", new Forms.MouseEventArgs(button, 2, 0, 0, 0));

@@ -6,21 +6,27 @@ namespace WindowScatter
     internal sealed class WindowActivation
     {
         private readonly Func<IntPtr, (uint Thread, uint Process)> identify;
-        private readonly Action<IntPtr, int> show;
-        private readonly Func<IntPtr, bool> activate;
+        private readonly Func<WindowActivationTarget, bool, IntPtr, bool> restoreWindow;
+        private readonly Func<WindowActivationTarget, IntPtr, bool> activate;
         private readonly Func<IntPtr> foreground;
         private readonly Func<IntPtr, bool> isMinimized;
 
         public WindowActivation() : this(IdentifyWindow,
-            (handle, command) => ShowWindow(handle, command), SetForegroundWindow, GetForegroundWindow, IsIconic) { }
+            (handle, command) => ShowWindow(handle, command), SetForegroundWindow, GetForegroundWindow, IsIconic)
+        {
+#if RUST_HYBRID_UI
+            restoreWindow = RustWindowActions.Restore;
+            activate = RustWindowActions.Activate;
+#endif
+        }
 
         internal WindowActivation(Func<IntPtr, (uint Thread, uint Process)> identify,
             Action<IntPtr, int> show, Func<IntPtr, bool> activate, Func<IntPtr> foreground,
             Func<IntPtr, bool>? isMinimized = null)
         {
             this.identify = identify;
-            this.show = show;
-            this.activate = activate;
+            restoreWindow = (target, maximized, _) => { show(target.Handle, maximized ? SW_SHOWMAXIMIZED : SW_RESTORE); return true; };
+            this.activate = (target, _) => activate(target.Handle);
             this.foreground = foreground;
             this.isMinimized = isMinimized ?? (_ => true);
         }
@@ -62,15 +68,19 @@ namespace WindowScatter
                 return false;
             }
 
-            if (foreground() == target.Handle) return true;
+            IntPtr observed = foreground();
+            if (observed == target.Handle) return true;
             if (!ownedForeground)
             {
                 Trace.TraceWarning("Scatter did not reactivate its target because another window took focus.");
                 return false;
             }
 
-            if (restore && isMinimized(target.Handle))
-                show(target.Handle, wasMaximized ? SW_SHOWMAXIMIZED : SW_RESTORE);
+            if (restore && isMinimized(target.Handle) && !restoreWindow(target, wasMaximized, observed))
+            {
+                Trace.TraceWarning("Scatter target changed before restoration.");
+                return false;
+            }
 
             if (identify(target.Handle) != (target.ThreadId, target.ProcessId) || stillValid?.Invoke() == false)
             {
@@ -78,8 +88,11 @@ namespace WindowScatter
                 return false;
             }
 
-            bool accepted = activate(target.Handle);
+            bool accepted = activate(target, observed);
             bool active = foreground() == target.Handle;
+#if RUST_HYBRID_UI
+            active = active && accepted && identify(target.Handle) == (target.ThreadId, target.ProcessId);
+#endif
             if (!active)
                 Trace.TraceWarning($"Windows did not foreground the scatter target (SetForegroundWindow returned {accepted}).");
             return active;
@@ -118,9 +131,14 @@ namespace WindowScatter
 
         private static (uint Thread, uint Process) IdentifyWindow(IntPtr handle)
         {
+#if RUST_HYBRID_UI
+            var id = RustWindowActions.amon_window_identity(handle);
+            return (id.ThreadId, id.ProcessId);
+#else
             if (!IsWindow(handle)) return default;
             uint thread = GetWindowThreadProcessId(handle, out uint process);
             return (thread, process);
+#endif
         }
     }
 }

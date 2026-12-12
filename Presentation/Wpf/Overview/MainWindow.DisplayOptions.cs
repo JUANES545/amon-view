@@ -1,15 +1,29 @@
 namespace WindowScatter;
 
+#if RUST_OVERVIEW_ENGINE
+using DisplayLayout = RustLayout;
+#else
+using DisplayLayout = WindowLayoutCalculator;
+#endif
+
 public partial class MainWindow
 {
-    private readonly Dictionary<IntPtr, WindowLayoutCalculator> layoutCalculators = new();
+    private readonly Dictionary<IntPtr, DisplayLayout> layoutCalculators = new();
     private List<MonitorHelper.MonitorBounds> layoutTopology = new();
     private IntPtr[] layoutDisplays = [];
     private string? layoutScope;
     private ApplicationIdentity? layoutApplication;
     private bool layoutIncludesMinimized;
 
-    private WindowLayoutCalculator LayoutCalculatorForDisplay()
+    private void ClearLayoutCalculators()
+    {
+#if RUST_OVERVIEW_ENGINE
+        foreach (var calculator in layoutCalculators.Values) calculator.Dispose();
+#endif
+        layoutCalculators.Clear();
+    }
+
+    private DisplayLayout LayoutCalculatorForDisplay()
     {
         if (!coordinator.layoutCalculators.TryGetValue(monitor.Handle, out var calculator))
             coordinator.layoutCalculators.Add(monitor.Handle, calculator = new());
@@ -22,6 +36,9 @@ public partial class MainWindow
         animationManager?.SetMotionEnabled(motion);
         thumbnailManager?.ApplyPalette(highContrast, motion);
         minimizedStrip?.ApplyPalette(highContrast);
+#if RUST_HYBRID_UI
+        foreach (var frame in SearchPanel.Children.OfType<RustSearchFrame>()) frame.InvalidateVisual();
+#endif
         DimOverlay.Background = highContrast ? System.Windows.SystemColors.WindowBrush
             : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(
                 (byte)Math.Round(settings.BackgroundDimming * 255 / 100), 32, 37, 34));
@@ -38,7 +55,7 @@ public partial class MainWindow
         if (!MonitorHelper.SameTopology(layoutTopology, monitors) || !layoutDisplays.SequenceEqual(displays) ||
             layoutScope != settings.OverviewMonitorScope || layoutIncludesMinimized != includeMinimized ||
             (layoutApplication == null ? application != null : application == null || !layoutApplication.Matches(application)))
-            layoutCalculators.Clear();
+            ClearLayoutCalculators();
         layoutTopology = monitors.Select(m => new MonitorHelper.MonitorBounds
         {
             Handle = m.Handle, Left = m.Left, Top = m.Top, Width = m.Width, Height = m.Height,

@@ -20,10 +20,16 @@ namespace WindowScatter
         private readonly DispatcherTimer timer;
         private readonly Action onHotCornerTriggered;
         private readonly AppSettings settings;
+        private bool monitorUnavailable;
+        private (IntPtr Handle, int Left, int Top, int Width, int Height) lastMonitor;
+#if RUST_HYBRID_UI
+        private RustWindowActions.Dwell dwell;
+#else
         private DateTime? cornerEnteredTime = null;
         private bool isInCorner = false;
         private const int CORNER_THRESHOLD = 5;
         private bool isOnCooldown = false;
+#endif
 
         public HotCornerManager(AppSettings settings, Action onTriggered)
         {
@@ -46,8 +52,17 @@ namespace WindowScatter
         public void Stop()
         {
             timer.Stop();
+            ResetDwell();
+        }
+
+        private void ResetDwell()
+        {
+#if RUST_HYBRID_UI
+            dwell.Phase = 0;
+#else
             cornerEnteredTime = null;
             isInCorner = false;
+#endif
         }
 
         private void Timer_Tick(object? sender, EventArgs e)
@@ -57,14 +72,50 @@ namespace WindowScatter
 
             POINT cursorPos;
             if (!GetCursorPos(out cursorPos))
+            {
+                ResetDwell();
                 return;
+            }
 
+            Sample(cursorPos.X, cursorPos.Y, MonitorHelper.GetMonitorFromPoint);
+        }
+
+        internal void Sample(int x, int y, Func<int, int, MonitorHelper.MonitorBounds> readMonitor)
+        {
             // Per-monitor detection: with a secondary monitor on the left,
             // cursor X is negative there, so testing against the primary
             // screen size would fire along the whole top edge (#13).
-            var monitor = MonitorHelper.GetMonitorFromPoint(cursorPos.X, cursorPos.Y);
+            MonitorHelper.MonitorBounds monitor;
+            try { monitor = readMonitor(x, y); }
+            catch (System.ComponentModel.Win32Exception error)
+            {
+                // This sample has no trustworthy bounds (e.g. unplug between lookup and GetMonitorInfo).
+                if (!monitorUnavailable)
+                    System.Diagnostics.Trace.TraceWarning($"Skipped hot-corner monitor sample (Win32 {error.NativeErrorCode}).");
+                monitorUnavailable = true;
+                ResetDwell();
+                return;
+            }
+            monitorUnavailable = false;
 
-            bool inCornerNow = IsInHotCorner(cursorPos, monitor);
+            // MonitorFromPoint can return the nearest monitor even when the point is in a gap.
+            if (x < monitor.Left || x >= monitor.Right || y < monitor.Top || y >= monitor.Bottom)
+            {
+                ResetDwell();
+                return;
+            }
+
+            var context = (monitor.Handle, monitor.Left, monitor.Top, monitor.Width, monitor.Height);
+            if (lastMonitor != context)
+            {
+                ResetDwell();
+                lastMonitor = context;
+            }
+
+#if RUST_HYBRID_UI
+            if (RustWindowActions.Tick(ref dwell, monitor, x, y, settings)) onHotCornerTriggered();
+#else
+            bool inCornerNow = IsInHotCorner(new POINT { X = x, Y = y }, monitor);
 
             if (inCornerNow && !isInCorner)
             {
@@ -103,8 +154,10 @@ namespace WindowScatter
                 isInCorner = false;
                 cornerEnteredTime = null;
             }
+#endif
         }
 
+#if !RUST_HYBRID_UI
         private bool IsInHotCorner(POINT cursor, MonitorHelper.MonitorBounds monitor)
         {
             switch (settings.HotCornerPosition.ToLower())
@@ -125,5 +178,6 @@ namespace WindowScatter
                     return false;
             }
         }
+#endif
     }
 }

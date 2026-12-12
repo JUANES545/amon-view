@@ -8,6 +8,111 @@ using Xunit;
 public class PreviewAnimationTests
 {
     [Fact]
+    public void BackdropOpeningNeverWaitsAndInvalidatedResultsDoNotGetApplied()
+    {
+        using var release = new ManualResetEventSlim();
+        int calls = 0;
+        var cache = new BackdropCache<int>(() =>
+        {
+            int call = Interlocked.Increment(ref calls);
+            if (call == 1 && !release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+            return call;
+        });
+        cache.Warm();
+        try
+        {
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref calls) == 1, TimeSpan.FromSeconds(5)));
+            Assert.False(cache.TryGet(out _));
+            cache.Invalidate();
+            cache.Warm();
+            Assert.False(cache.TryGet(out _));
+        }
+        finally { release.Set(); }
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            cache.Warm();
+            return cache.TryGet(out int value) && value == 2;
+        }, TimeSpan.FromSeconds(5)));
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public void FailedCompositorFlushStillPacesScatter()
+        => RunSta(() =>
+        {
+            var ticks = new List<long>();
+            var manager = new WindowAnimationManager([], () =>
+            {
+                ticks.Add(System.Diagnostics.Stopwatch.GetTimestamp());
+                return unchecked((int)0x80004005);
+            });
+            manager.SetMotionEnabled(true);
+            var frame = new DispatcherFrame();
+            manager.OnScatterComplete = () => frame.Continue = false;
+            try
+            {
+                manager.StartScatterAnimation();
+                Pump(frame, manager);
+                Assert.True(ticks.Count > 1);
+                Assert.All(ticks.Zip(ticks.Skip(1)), pair =>
+                    Assert.True(System.Diagnostics.Stopwatch.GetElapsedTime(pair.First, pair.Second).TotalMilliseconds >= 8));
+            }
+            finally { manager.StopAllAnimations(); }
+        });
+
+    [Fact]
+    public void ReducedMotionStillWaitsForEachCompositorBeforeShowingSelectionOutlines()
+        => RunSta(() =>
+        {
+            WindowThumb[] thumbs = [Thumb(), Thumb()];
+            foreach (var thumb in thumbs)
+            {
+                thumb.ClickBorder = new OverviewThumbnail("Document");
+                thumb.HighlightBorder = new Border();
+            }
+            var managers = thumbs.Select(thumb => new ThumbnailManager(new Canvas(), [thumb], IntPtr.Zero,
+                _ => { }, _ => { })).ToArray();
+            using var releaseSecond = new ManualResetEventSlim();
+            var animations = new[]
+            {
+                new WindowAnimationManager([thumbs[0]], () => { Thread.Sleep(1); return 0; }),
+                new WindowAnimationManager([thumbs[1]], () => { releaseSecond.Wait(TimeSpan.FromSeconds(5)); return 0; })
+            };
+            var frame = new DispatcherFrame();
+            var group = new OverviewReturnGroup(2, () => true, () =>
+            {
+                for (int i = 0; i < thumbs.Length; i++)
+                    managers[i].CompleteTransition(1, thumbs[i].WindowHandle);
+                frame.Continue = false;
+            });
+            animations[0].OnScatterComplete = () =>
+            {
+                group.Returned(0);
+                Assert.All(thumbs, thumb => Assert.NotEqual(Visibility.Visible, thumb.HighlightBorder!.Visibility));
+                releaseSecond.Set();
+            };
+            animations[1].OnScatterComplete = () => group.Returned(1);
+            try
+            {
+                for (int i = 0; i < animations.Length; i++)
+                {
+                    animations[i].SetMotionEnabled(false);
+                    managers[i].BeginTransition(animations[i].StartScatterAnimation);
+                    managers[i].SetSelectedWindow(thumbs[i].WindowHandle);
+                }
+                Pump(frame, animations[0]);
+                Assert.All(thumbs, thumb => Assert.Equal(Visibility.Visible, thumb.HighlightBorder!.Visibility));
+                foreach (var manager in managers) manager.BeginTransition(() => { });
+                Assert.All(thumbs, thumb => Assert.NotEqual(Visibility.Visible, thumb.HighlightBorder!.Visibility));
+            }
+            finally
+            {
+                releaseSecond.Set();
+                foreach (var animation in animations) animation.StopAllAnimations();
+            }
+        });
+
+    [Fact]
     public void SlowRegistrationBatchDoesNotConsumeTheNewThumbnailFade()
         => RunSta(() =>
         {

@@ -23,8 +23,8 @@ namespace WindowScatter
         private IEnumerable<WindowThumb> AllThumbs() => OrderedViews().SelectMany(v => v.ViewThumbs);
         private MainWindow? ViewFor(IntPtr handle) => views.FirstOrDefault(v => v.ViewThumbs.Any(t => t.WindowHandle == handle));
 
-        private async System.Threading.Tasks.Task PrepareViewAsync(IReadOnlyList<IntPtr> sourceOrder, IntPtr desktopSource,
-            List<WindowInfo> windows)
+        private void PrepareView(IReadOnlyList<IntPtr> sourceOrder, IntPtr desktopSource,
+            System.Windows.Media.Imaging.BitmapSource? wallpaper, List<WindowInfo> windows, bool desktopsEligible)
         {
             currentDpiScale = monitor.DpiScale;
             monitorPixelWidth = monitor.Width;
@@ -32,6 +32,8 @@ namespace WindowScatter
             WindowState = WindowState.Normal;
             Width = monitor.Width / currentDpiScale;
             Height = monitor.Height / currentDpiScale;
+            desktopBandEligible = desktopsEligible && VirtualDesktopStrip.FitsDisplay(Width, Height);
+            reserveDesktopBand = desktopBandEligible;
             Left = monitor.Left / currentDpiScale;
             Top = monitor.Top / currentDpiScale;
             LayoutSearchPanel(Width, Height);
@@ -39,18 +41,9 @@ namespace WindowScatter
             Canvas.SetLeft(EmptyMessage, (Width - EmptyMessage.Width) / 2);
             Canvas.SetTop(EmptyMessage, Height / 2 - 30);
             desktopCaptureManager.SetMonitorBounds(monitor.Left, monitor.Top, monitor.Width, monitor.Height);
-            int generation = scatterInteraction.Generation;
-            if (useDesktopCapture)
-            {
-                bool captured = desktopSource != IntPtr.Zero && await desktopCaptureManager.CaptureDesktopAsync(desktopSource);
-                if (isClosing || !scatterInteraction.IsOpen || generation != scatterInteraction.Generation) return;
-                if (!captured)
-                {
-                    useDesktopCapture = false;
-                    wallpaperManager.SetWallpaperBackground();
-                }
-            }
-            else wallpaperManager.SetWallpaperBackground();
+            bool captured = desktopCaptureManager.TryCaptureDesktop(desktopSource);
+            wallpaperManager.SetWallpaperBackground(captured ? null : wallpaper);
+            if (desktopSource != IntPtr.Zero && !captured) coordinator.desktopBackdrop.Invalidate();
             RebuildThumbnails(sourceOrder, windows, settled: false);
         }
 
@@ -66,7 +59,6 @@ namespace WindowScatter
 
         private void HideAllViews()
         {
-            services.Desktops.Close();
             foreach (var view in views) view.RenderVirtualDesktopStrip();
             HideSearchForTransition();
             StopWindowObservation();
@@ -81,6 +73,7 @@ namespace WindowScatter
 
         private void CleanupView()
         {
+            desktopCardSurface.Dispose();
             overviewSources.Clear();
             InvalidateNavigation();
             RefreshSearchPresentation();
@@ -215,7 +208,13 @@ namespace WindowScatter
                         else if (!desktop.OverStrip && !ReferenceEquals(result.Destination, result.Source))
                             await coordinator.MoveWindowAsync(result.Target, result.Source, result.Destination!);
                     }
+#if RUST_HYBRID_UI
+                    else if (ReferenceEquals(thumb, ViewThumbs.FirstOrDefault(t => t.Identity == result.Target && !t.IsFiltered)) &&
+                        windowActivation.Capture(result.Target.Handle) == result.Target)
+                        OnWindowClicked(result.Target.Handle);
+#else
                     else OnWindowClicked(result.Target.Handle);
+#endif
                 }
                 catch (Exception ex) { coordinator.CancelDrag(); ReportMoveError(ex); }
             };
@@ -291,6 +290,28 @@ namespace WindowScatter
                 menu.Items.Add(item);
             }
             AddVirtualDesktopMoveMenu(menu, thumb);
+#if RUST_HYBRID_UI
+            bool CanHandOff() => scatterInteraction.IsOpen && generation == scatterInteraction.Generation && !coordinator.isClosing &&
+                !coordinator.isTransitioning && !coordinator.isScatterActive && !coordinator.AnyAnimating && !coordinator.movingWindow &&
+                !coordinator.drag.IsPressed && coordinator.fileDrag is null && !coordinator.windowClose.HasPending && !services.Desktops.Pending;
+            var manage = new MenuItem { Header = "Manage desktops in Windows", InputGestureText = "then Win+Tab",
+                ToolTip = "Close Overview, then press Win+Tab within 10 seconds to use Windows Task View." };
+            AutomationProperties.SetHelpText(manage, (string)manage.ToolTip);
+            menu.Opened += (_, _) => manage.IsEnabled = CanHandOff();
+            manage.Click += (_, _) =>
+            {
+                if (!CanHandOff()) return;
+                menu.IsOpen = false;
+                coordinator.CancelSessionImmediately(reactivatePrevious: false);
+                if (!scatterInteraction.IsOpen)
+                {
+                    coordinator.taskViewPass.Arm(scatterInteraction.Generation, Environment.TickCount64);
+                    coordinator.trayIcon?.ShowBalloonTip(3000, "Manage desktops in Windows",
+                        "Press Win+Tab within 10 seconds to open Task View.", System.Windows.Forms.ToolTipIcon.Info);
+                }
+            };
+            menu.Items.Add(manage);
+#endif
             if (menu.Items.Count > 0) menu.Items.Add(new Separator());
             menu.Items.Add(closeItem);
             return menu;
@@ -339,7 +360,7 @@ namespace WindowScatter
                 var zOrder = WindowStacking.Capture();
                 var windows = EnumerateOverviewWindows();
                 foreach (var view in views) view.RebuildThumbnails(zOrder, windows[view.monitor.Handle], settled: true);
-                session.Select(IntPtr.Zero);
+                session.Select(default);
                 if (IsSearching) RefreshSearchResults(target.Handle);
                 else SelectWindow(AllThumbs().Any(t => t.WindowHandle == target.Handle) ? target.Handle :
                     AllThumbs().FirstOrDefault()?.WindowHandle ?? IntPtr.Zero);
@@ -355,10 +376,10 @@ namespace WindowScatter
             if (failure != null) ReportMoveError(failure);
         }
 
-        private void ReportMoveError(Exception error)
+        private void ReportMoveError(Exception error, bool desktopAction = false)
         {
-            if (!IsCoordinator) { coordinator.ReportMoveError(error); return; }
-            System.Diagnostics.Trace.TraceError($"Window transfer failed: {error}");
+            if (!IsCoordinator) { coordinator.ReportMoveError(error, desktopAction); return; }
+            System.Diagnostics.Trace.TraceError($"Overview action failed: {error}");
             if (reportingMoveError) return;
             bool wasMoving = movingWindow;
             reportingMoveError = movingWindow = true;
@@ -367,8 +388,8 @@ namespace WindowScatter
             try
             {
                 foreach (var view in disabled) view.chromeWindow.IsEnabled = false;
-                MessageBox.Show(this, $"Windows could not confirm the requested move.\n{error.Message}",
-                    "Amon View", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, desktopAction ? error.Message : $"Windows could not confirm the requested move.\n{error.Message}",
+                    desktopAction ? "Amon View: Virtual desktops" : "Amon View", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
             {
@@ -410,7 +431,7 @@ namespace WindowScatter
 
         private void CancelForTopologyChange()
         {
-            layoutCalculators.Clear();
+            ClearLayoutCalculators();
             if (scatterInteraction.IsOpen) CancelSessionImmediately();
             else if (IsVisible)
             {
@@ -426,7 +447,7 @@ namespace WindowScatter
                 "Display settings changed. Open the overview again.", System.Windows.Forms.ToolTipIcon.Info);
         }
 
-        private void CancelSessionImmediately()
+        private void CancelSessionImmediately(bool reactivatePrevious = true)
         {
             if (!scatterInteraction.TryBeginClose(null, out var previous)) return;
             isTransitioning = true;
@@ -434,7 +455,13 @@ namespace WindowScatter
             moveCancellation?.Cancel();
             CloseMoveMenus();
             CancelDrag();
-            OnSwitchComplete(previous, restore: false, wasMaximized: false);
+            if (reactivatePrevious)
+                OnSwitchComplete(previous, restore: false, wasMaximized: false);
+            else
+            {
+                HideAllViews();
+                QueueOverviewCleanup();
+            }
         }
     }
 }

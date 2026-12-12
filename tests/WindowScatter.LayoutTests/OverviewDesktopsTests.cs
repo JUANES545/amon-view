@@ -4,14 +4,501 @@ using Xunit;
 public class OverviewDesktopsTests
 {
     [Fact]
-    public async Task ProductionFallbackDoesNotSupplySyntheticDesktops()
+    public void PartialCardRegistrationKeepsHealthyThumbnailsUntilEligibilityOrOrderChanges()
+    {
+        var bounds = new PhysicalWindowRect { Right = 100, Bottom = 80 };
+        (WindowActivationTarget Window, PhysicalWindowRect Rect)[] eligible = [(new(1, 2, 3), bounds), (new(2, 2, 4), bounds)];
+        Assert.Null(DesktopCardRequest.AfterRegistration(bounds, eligible, registered: 0));
+        var partial = DesktopCardRequest.AfterRegistration(bounds, eligible, registered: 1)!;
+        Assert.True(partial.Matches(bounds, [.. eligible]));
+        Assert.False(partial.Matches(bounds, [eligible[1]])); // affinity revoked on the first source
+        Assert.False(partial.Matches(bounds, [eligible[1], eligible[0]]));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1.5)]
+    [InlineData(2)]
+    public void VisibleRailConsumesTheDropIndependentlyOfDesktopCapability(double dpi)
+    {
+        Guid active = Guid.NewGuid(), other = Guid.NewGuid();
+        var snapshot = new DesktopSnapshot([active, other], active, "epoch");
+        const int left = -2000, top = -500;
+        (bool OverStrip, Guid? Target) Hit(double physicalX, double physicalY, DesktopSnapshot? permission, Func<Guid?> getId) =>
+            DesktopRailDrop.At((physicalX - left) / dpi, (physicalY - top) / dpi, 600, 80, () => permission, getId);
+        Guid? MustNotHit() => throw new InvalidOperationException("Hit-tested an ineligible desktop.");
+
+        Assert.Equal((true, (Guid?)null), Hit(left, top, null, MustNotHit)); // read-only or pending, even on another display
+        foreach (Guid? id in new Guid?[] { null, active, Guid.NewGuid() }) // + / whitespace, current, stale
+            Assert.Equal((true, (Guid?)null), Hit(left + 15 * dpi, top + 8 * dpi, snapshot, () => id));
+        Assert.Equal((true, (Guid?)other), Hit(left, top, snapshot, () => other));
+        Assert.False(Hit(left, top + 80 * dpi, snapshot, MustNotHit).OverStrip); // physical move still eligible below
+        Assert.False(Hit(left + 600 * dpi, top, snapshot, MustNotHit).OverStrip);
+    }
+
+    [Fact]
+    public void ClippedAndUnusableCardsRequireNoStackingReadAndDoNotSpendDisplayBudget()
+    {
+        var aperture = DesktopCardGeometry.PixelBounds(-99.8, 10.1, 100.9, 111.9);
+        Assert.Equal(new PhysicalWindowRect { Left = -99, Top = 11, Right = 100, Bottom = 111 }, aperture);
+        Assert.Null(DesktopCardGeometry.PixelBounds(0.1, 0, 0.9, 8));
+        var one = new WindowInfo { Handle = 1, Identity = new(1, 4, 5), OriginalRect = new() { Right = 1000, Bottom = 500 } };
+        var two = new WindowInfo { Handle = 2, Identity = new(2, 4, 5), OriginalRect = one.OriginalRect };
+        int reads = 0;
+        IEnumerable<WindowInfo> Stack(WindowInfo[] windows) { reads++; return windows.Reverse(); }
+        Assert.Empty(DesktopCardGeometry.SelectSources(null, 1920, 1080, [one, two], 6, Stack));
+        Assert.Empty(DesktopCardGeometry.SelectSources(aperture, 1920, 1080, [one, two], 0, Stack));
+        two.WasMinimized = true;
+        Assert.Empty(DesktopCardGeometry.SelectSources(aperture, 1920, 1080, [two], 6, Stack));
+        Assert.Equal(one.Identity, Assert.Single(DesktopCardGeometry.SelectSources(aperture, 1920, 1080, [one, two], 6, Stack)).Window);
+        Assert.Equal(0, reads);
+        two.WasMinimized = false;
+        Assert.Equal(one.Identity, Assert.Single(DesktopCardGeometry.SelectSources(aperture, 1920, 1080, [one, two], 1, Stack)).Window);
+        Assert.Equal(1, reads);
+    }
+
+    [Theory]
+    [InlineData(true, false, false, 0, 0, 0)]
+    [InlineData(false, true, false, 1, 0, 0)]
+    [InlineData(false, false, true, 1, 1, 0)]
+    [InlineData(false, false, false, 1, 0, 1)]
+    public async Task CardReadbackRechecksViewportAfterEachWait(bool scrollDuringVerification, bool scrollDuringRead,
+        bool desktopChanged, int expectedReads, int expectedInvalidations, int expectedShows)
+    {
+        var id = Guid.NewGuid();
+        var snap = new DesktopSnapshot([id], id, "original");
+        var membership = new TaskCompletionSource<HashSet<WindowActivationTarget>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observation = new TaskCompletionSource<DesktopRead>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int viewport = 0, reads = 0, invalidations = 0, shows = 0;
+        var run = DesktopCardReadback.ConfirmAsync(membership.Task, _ => Volatile.Read(ref viewport) == 0,
+            () => { reads++; reading.SetResult(); return observation.Task; }, snap, () => invalidations++, _ => shows++);
+        if (scrollDuringVerification) Interlocked.Increment(ref viewport);
+        membership.SetResult([new(1, 2, 3)]);
+        if (!scrollDuringVerification)
+        {
+            await reading.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            if (scrollDuringRead) Interlocked.Increment(ref viewport);
+        }
+        observation.SetResult(new(desktopChanged ? snap with { Epoch = "changed" } : snap, null));
+        await run.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal((expectedReads, expectedInvalidations, expectedShows), (reads, invalidations, shows));
+    }
+
+    [Fact]
+    public void DesktopCardProjectionPreservesAspectAndRefusesUnclippedOrTinySources()
+    {
+        var source = new PhysicalWindowRect { Left = 960, Top = 0, Right = 1920, Bottom = 540 };
+        Assert.Equal(new PhysicalWindowRect { Left = 72, Top = 0, Right = 144, Bottom = 40 },
+            DesktopCardGeometry.Project(source, 1920, 1080, 144, 81));
+        source.Right++;
+        Assert.Null(DesktopCardGeometry.Project(source, 1920, 1080, 144, 81));
+        Assert.Null(DesktopCardGeometry.Project(new() { Right = 1, Bottom = 1 }, 1920, 1080, 144, 81));
+        Assert.False(new AppSettings().ShowLiveDesktopCardPreviews);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreatingADesktopSendsOneChordAndRequiresExactlyOneNewId(bool concurrentCreation)
+    {
+        var metadata = new TestProvider();
+        var before = (await metadata.ReadAsync()).Snapshot!;
+        IntPtr owned = new(7);
+        Guid added = Guid.NewGuid();
+        int calls = 0;
+        var provider = new ShortcutDesktopSwitch(metadata, () => owned, _ => 0, (count, keys, _) =>
+        {
+            calls++;
+            Assert.Equal(6u, count);
+            Assert.Equal(0x44, keys[2].data.keyboard.virtualKey);
+            Assert.Equal(Win32Interop.KEYEVENTF_KEYUP, keys[3].data.keyboard.flags);
+            Guid[] order = concurrentCreation ? [.. before.Ordered, added, Guid.NewGuid()] : [.. before.Ordered, added];
+            metadata.Read = Task.FromResult(new DesktopRead(new(order, added, "after"), null));
+            return count;
+        });
+        provider.SetEnabled(true);
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        Assert.Equal(concurrentCreation ? DesktopChange.Unconfirmed : DesktopChange.Confirmed,
+            await state.CreateAsync(state.Snapshot!, owned));
+        Assert.Equal(1, calls);
+        if (concurrentCreation) Assert.Null(state.Snapshot);
+        else Assert.Equal(added, state.Snapshot!.Active);
+    }
+
+    [Fact]
+    public void CreationReadbackRejectsReorderedOrReplacedExistingDesktops()
+    {
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid(), added = Guid.NewGuid();
+        var before = new DesktopSnapshot([a, b], a, "before");
+        Assert.True(before.ConfirmsCreation(new([a, b, added], added, "after")));
+        Assert.False(before.ConfirmsCreation(new([b, a, added], added, "after")));
+        Assert.False(before.ConfirmsCreation(new([a, Guid.NewGuid(), added], added, "after")));
+        Assert.False(before.ConfirmsCreation(new([a, b, added], b, "after")));
+    }
+
+    [Fact]
+    public async Task ConfirmedSwitchCanFollowAnEmptyDesktopAfterATransientMissingRead()
+    {
+        var provider = new TestProvider();
+        var desktops = new OverviewDesktopState(provider);
+        await desktops.OpenAsync();
+        var source = desktops.Snapshot!;
+        var change = desktops.ChangeAsync(provider.Target, null, source, 1);
+        var destination = source with { Active = provider.Target, Epoch = "desktop 2" };
+        provider.Read = Task.FromResult(new DesktopRead(destination, null));
+        provider.Completion.SetResult(DesktopChange.Confirmed);
+        Assert.Equal(DesktopChange.Confirmed, await change);
+        int placements = 0, reads = 0;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        var followed = await DesktopSurfacePlacement.FollowAsync(destination.Active, (id, _) =>
+        {
+            placements++;
+            Assert.Equal(destination.Active, id);
+            return Task.FromResult(true);
+        }, () => ++reads switch {
+            1 => Task.FromResult(new DesktopRead(null, "transition")),
+            2 => Task.FromResult(new DesktopRead(source, null)),
+            _ => desktops.ObserveAsync()
+        },
+            () => true, deadline.Token);
+        Assert.True(destination.Matches(Assert.IsType<DesktopSnapshot>(followed)));
+        Assert.Equal((1, 3, 1), (placements, reads, provider.Actions));
+        var resumed = new OverviewDesktopState(provider);
+        Assert.True(resumed.UpdateObservation(followed!));
+        Assert.True(resumed.CanSwitchTo(resumed.Snapshot!, source.Active));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task HandoffNeverReopensOnUnverifiedPlacementOrAnObsoleteTicket(bool cancel, bool superseded)
+    {
+        Guid target = Guid.NewGuid(), other = Guid.NewGuid();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        int placements = 0;
+        bool current = true;
+        var read = new TaskCompletionSource<DesktopRead>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var follow = DesktopSurfacePlacement.FollowAsync(target, (_, _) =>
+        {
+            placements++;
+            return Task.FromResult(cancel || superseded);
+        }, () => read.Task, () => current, deadline.Token);
+        if (cancel) deadline.Cancel();
+        if (superseded) current = false;
+        read.SetResult(new(new([target, other], superseded ? other : target, "late"), null));
+        if (cancel) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => follow);
+        else Assert.Null(await follow);
+        Assert.Equal(1, placements);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HandoffCanRetargetOwnedSurfacesOnlyOnce(bool stable)
+    {
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid();
+        List<Guid> placed = [];
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        var result = await DesktopSurfacePlacement.FollowAsync(a, (id, _) =>
+        {
+            placed.Add(id);
+            return Task.FromResult(true);
+        }, () => Task.FromResult(new DesktopRead(new([a, b], placed.Count == 1 || stable ? b : a, "observed"), null)),
+            () => true, deadline.Token);
+        Assert.Equal(new[] { a, b }, placed);
+        Assert.Equal(stable ? b : (Guid?)null, result?.Active);
+    }
+
+    [Fact]
+    public async Task ObsoleteHandoffCannotPlaceOrReadEvenOnAnEmptyDesktop()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        Assert.Null(await DesktopSurfacePlacement.FollowAsync(Guid.NewGuid(),
+            (_, _) => throw new InvalidOperationException("Unexpected placement"),
+            () => throw new InvalidOperationException("Unexpected observation"), () => false, deadline.Token));
+    }
+
+    [Fact]
+    public void EmptyAndShelfOnlyDisplaysDoNotDependOnAChangingGlobalStack()
+    {
+        int captures = 0;
+        List<IntPtr> Capture() { captures++; return [9]; }
+        List<WindowInfo> empty = [], shelf = [new() { WasMinimized = true }];
+        Assert.Empty(WindowStacking.ForOverview([empty, empty], Capture));
+        Assert.Empty(WindowStacking.ForOverview([empty, shelf], Capture));
+        Assert.Equal(0, captures);
+        Assert.Equal(new IntPtr(9), Assert.Single(WindowStacking.ForOverview([shelf, [new()]], Capture)));
+        Assert.Equal(1, captures);
+    }
+
+    [Fact]
+    public async Task CancelledPlacementWaitDoesNotPermitReuseUntilNativeWorkDrains()
+    {
+        var placement = new DesktopSurfacePlacement();
+        using var cancellation = new CancellationTokenSource();
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wait = placement.PlaceAsync(() =>
+        {
+            entered.SetResult();
+            return release.Wait(TimeSpan.FromSeconds(5));
+        }, cancellation.Token);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => wait);
+            Assert.True(placement.IsInFlight);
+            Assert.False(await placement.PlaceAsync(() => throw new InvalidOperationException("Unexpected second dispatch."),
+                CancellationToken.None));
+        }
+        finally
+        {
+            release.Set();
+            Assert.True(SpinWait.SpinUntil(() => !placement.IsInFlight, TimeSpan.FromSeconds(5)));
+        }
+        Assert.True(await placement.PlaceAsync(() => true, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ObservationOnlyReplacesChangedMetadataAndCannotOverridePendingSwitch()
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var original = state.Snapshot!;
+        Assert.False(state.UpdateObservation((await state.ObserveAsync()).Snapshot!));
+        Assert.Same(original, state.Snapshot);
+
+        var change = state.ChangeAsync(provider.Target, null, original);
+        var external = original with { Active = provider.Target };
+        Assert.True(state.Pending);
+        Assert.Equal(provider.Target, state.PendingRailAction);
+        Assert.False(state.UpdateObservation(external));
+        Assert.Same(original, state.Snapshot);
+        state.Close();
+        provider.Completion.SetResult(DesktopChange.Confirmed);
+        Assert.Null(await change);
+        Assert.Null(state.PendingRailAction);
+        Assert.True(state.UpdateObservation(external));
+        Assert.Equal(provider.Target, state.Snapshot!.Active);
+    }
+
+    [Fact]
+    public async Task RejectionKeepsTheRetryTargetAndAccessibleFeedbackUntilAnotherActionOrChangedReadback()
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var baseline = state.Snapshot!;
+        var first = state.ChangeAsync(provider.Target, null, baseline);
+        provider.Completion.SetResult(DesktopChange.Rejected);
+        Assert.Equal(DesktopChange.Rejected, await first);
+        Assert.Same(baseline, state.Snapshot);
+        string notice = Assert.IsType<string>(state.ActionNotice);
+        Assert.False(state.UpdateObservation(baseline with { Ordered = [.. baseline.Ordered] }));
+        Assert.Equal(notice, state.ActionNotice);
+        provider.Completion = new();
+        var retry = state.ChangeAsync(provider.Target, null, baseline);
+        Assert.True(state.Pending);
+        Assert.Null(state.ActionNotice);
+        provider.Completion.SetResult(DesktopChange.Rejected);
+        await retry;
+        Assert.True(state.UpdateObservation(baseline with { Active = provider.Target, Epoch = "changed" }));
+        Assert.Null(state.ActionNotice);
+        Assert.Equal(2, provider.Actions);
+    }
+
+    [Fact]
+    public async Task MissingPollBlocksOldActionsAndResumesOnlyTheMatchingSnapshotCache()
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var original = state.Snapshot!;
+        Assert.True(state.SuspendObservation());
+        Assert.Null(state.Snapshot);
+        Assert.Null(await state.ChangeAsync(provider.Target, null, original));
+        Assert.Equal(0, provider.Actions);
+        Assert.True(state.UpdateObservation(original with { Ordered = [.. original.Ordered] }, out bool resumed));
+        Assert.True(resumed);
+        Assert.Same(original, state.Snapshot);
+        Assert.True(state.SuspendObservation());
+        var changed = original with { Active = provider.Target };
+        Assert.True(state.UpdateObservation(changed, out resumed));
+        Assert.False(resumed);
+        Assert.Same(changed, state.Snapshot);
+    }
+
+    [Fact]
+    public async Task UnconfirmedCreationDoesNotReenablePlusOnAnIdenticalPoll()
+    {
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Create };
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var baseline = state.Snapshot!;
+        var create = state.CreateAsync(baseline, 1);
+        provider.Completion.SetResult(DesktopChange.Unconfirmed);
+        Assert.Equal(DesktopChange.Unconfirmed, await create);
+        Assert.False(state.UpdateObservation(baseline));
+        Assert.Null(state.Snapshot);
+        Assert.Contains("check the list", state.Unavailable);
+        Assert.Null(await state.CreateAsync(baseline, 1));
+        Guid added = Guid.NewGuid();
+        Assert.True(state.UpdateObservation(baseline with { Ordered = [.. baseline.Ordered, added], Active = added }));
+        Assert.Null(state.Unavailable);
+        Assert.Equal(1, provider.Actions);
+    }
+
+    [Fact]
+    public async Task ReadOnlyProviderShowsAListButDoesNotDispatchActions()
     {
         Assert.False(new AppSettings().EnableVirtualDesktopStrip);
-        var state = new OverviewDesktopState(new UnavailableOverviewDesktops());
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List };
+        var state = new OverviewDesktopState(provider);
         await state.OpenAsync();
+        Assert.Equal(provider.Source, state.Snapshot!.Active);
+        Assert.Null(await state.ChangeAsync(provider.Target, null, state.Snapshot));
+        Assert.Null(await state.ChangeAsync(provider.Target, new WindowActivationTarget(new IntPtr(7), 8, 9)));
+        Assert.Equal(0, provider.Actions);
+    }
+
+    [Fact]
+    public void ExplorerMetadataPreservesOrderAndUsesTheReportedActiveDesktop()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        byte[] ids = [.. first.ToByteArray(), .. second.ToByteArray()];
+        var read = ExplorerDesktopMetadata.ReadStable(() => ids, second.ToByteArray);
+        Assert.Equal(new[] { first, second }, read.Snapshot!.Ordered);
+        Assert.Equal(second, read.Snapshot.Active);
+    }
+
+    [Theory]
+    [InlineData("missing-active")]
+    [InlineData("unknown-active")]
+    [InlineData("moving-active")]
+    [InlineData("moving-list")]
+    [InlineData("duplicate")]
+    [InlineData("empty-id")]
+    [InlineData("truncated")]
+    [InlineData("oversized")]
+    public void ExplorerMetadataRejectsInconsistentSnapshots(string scenario)
+    {
+        var first = Guid.NewGuid().ToByteArray();
+        var second = Guid.NewGuid().ToByteArray();
+        byte[]? active = scenario switch { "missing-active" => null, "unknown-active" => Guid.NewGuid().ToByteArray(), _ => first };
+        byte[] ids = scenario switch
+        {
+            "duplicate" => [.. first, .. first],
+            "empty-id" => [.. first, .. Guid.Empty.ToByteArray()],
+            "truncated" => [.. first, 0],
+            "oversized" => new byte[129 * 16],
+            _ => [.. first, .. second]
+        };
+        int listReads = 0, activeReads = 0;
+        var result = ExplorerDesktopMetadata.ReadStable(
+            () => ++listReads == 2 && scenario == "moving-list" ? [.. second, .. first] : ids,
+            () => ++activeReads == 2 && scenario == "moving-active" ? second : active);
+        Assert.Null(result.Snapshot);
+        Assert.Equal(ExplorerDesktopMetadata.Unavailable, result.Unavailable);
+    }
+
+    [Fact]
+    public async Task EarlierOpeningReadCannotRearmCreationAfterANewerUnconfirmedRequest()
+    {
+        var earlier = new TaskCompletionSource<DesktopRead>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new TestProvider { Read = earlier.Task, Capabilities = DesktopCapabilities.List | DesktopCapabilities.Create };
+        var state = new OverviewDesktopState(provider);
+        var opening = state.OpenAsync();
+        provider.Read = null;
+        var observed = (await state.ObserveAsync()).Snapshot!;
+        Assert.True(state.UpdateObservation(observed));
+        var creation = state.CreateAsync(state.Snapshot!, 1);
+        provider.Completion.SetResult(DesktopChange.Unconfirmed);
+        Assert.Equal(DesktopChange.Unconfirmed, await creation);
+
+        earlier.SetResult(new(observed, null));
+        await opening;
         Assert.Null(state.Snapshot);
-        Assert.Equal(UnavailableOverviewDesktops.Reason, state.Unavailable);
-        Assert.Null(await state.ChangeAsync(Guid.NewGuid(), null));
+        Assert.Contains("did not confirm creation", state.Unavailable);
+        Assert.False(state.UpdateObservation(observed));
+        Assert.Null(await state.CreateAsync(observed, 1));
+        Assert.Equal(1, provider.Actions);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OpeningReadCannotUndoALaterDesktopPoll(bool available)
+    {
+        var earlier = new TaskCompletionSource<DesktopRead>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new TestProvider { Read = earlier.Task };
+        var state = new OverviewDesktopState(provider);
+        var opening = state.OpenAsync();
+        provider.Read = available ? null : Task.FromResult(new DesktopRead(null, "Unavailable"));
+        var poll = await state.ObserveAsync();
+        if (poll.Snapshot is { } current) Assert.True(state.UpdateObservation(current));
+        else Assert.False(state.SuspendObservation());
+
+        earlier.SetResult(new(new DesktopSnapshot([provider.Target], provider.Target, "earlier"), null));
+        await opening;
+        Assert.Same(poll.Snapshot, state.Snapshot);
+    }
+
+    [Fact]
+    public async Task LateReadCannotRepopulateAClosedOverview()
+    {
+        var read = new TaskCompletionSource<DesktopRead>();
+        var provider = new TestProvider { Read = read.Task };
+        var state = new OverviewDesktopState(provider);
+        var opening = state.OpenAsync();
+        state.Close();
+        read.SetResult(new(new DesktopSnapshot([provider.Source], provider.Source, "late"), null));
+        await opening;
+        Assert.Null(state.Snapshot);
+        Assert.Null(state.Unavailable);
+    }
+
+    [Fact]
+    public async Task ShortcutReadinessAndDesktopReadCompletionAreIndependent()
+    {
+        var slowRead = new TaskCompletionSource<DesktopRead>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new TestProvider { Read = slowRead.Task };
+        var state = new OverviewDesktopState(provider);
+        var interaction = new ScatterInteraction();
+        var input = new OverviewShortcutInput(interaction, () => default, () => default);
+        var bindings = new OverviewHotkeys((_, _) => throw new InvalidOperationException("Unexpected native registration."),
+            _ => true, () => true);
+        Assert.True(bindings.TryInitialize("Win+Tab", out var error), error);
+        bool overviewReady = false;
+        OverviewShortcutEvent Key(int key, bool down = true) => input.Process(key, down, false, bindings,
+            canUseSystemTab: (_, _) => overviewReady, maskWinTab: () => true);
+
+        Key(ModifierKeyCodes.VK_LWIN);
+        Assert.False(Key(OverviewHotkey.Tab).Suppress);
+        Assert.False(Key(OverviewHotkey.Tab, false).Suppress);
+        overviewReady = true;
+        var opening = Key(OverviewHotkey.Tab);
+        Assert.True(opening is { Activate: true, Suppress: true, WinTab: true });
+        interaction.BeginSession(opening.Foreground);
+        var firstOpening = state.OpenAsync();
+        Assert.True(interaction.IsOpen);
+        Assert.False(firstOpening.IsCompleted);
+
+        state.Close();
+        Assert.True(interaction.TryBeginClose(null, out _));
+        interaction.BeginSession(default);
+        provider.Read = null;
+        await state.OpenAsync();
+        var currentSnapshot = state.Snapshot;
+        slowRead.SetResult(new(new DesktopSnapshot([provider.Target], provider.Target, "old"), null));
+        await firstOpening;
+        Assert.Same(currentSnapshot, state.Snapshot);
+        Assert.Equal(provider.Source, state.Snapshot!.Active);
     }
 
     [Fact]
@@ -23,33 +510,349 @@ public class OverviewDesktopsTests
         var window = new WindowActivationTarget(new IntPtr(7), 8, 9);
         var move = state.ChangeAsync(provider.Target, window);
         Assert.Equal(window, provider.Window);
-        Assert.Null(await state.ChangeAsync(provider.Target, null));
+        Assert.True(state.Pending);
+        Assert.Null(state.PendingRailAction);
+        Assert.Null(await state.ChangeAsync(provider.Target, null, state.Snapshot));
         provider.Completion.SetResult(DesktopChange.Confirmed);
         Assert.Equal(DesktopChange.Confirmed, await move);
         Assert.Equal(provider.Source, state.Snapshot!.Active);
 
         provider.Completion = new();
-        var change = state.ChangeAsync(provider.Target, null);
+        var displayed = state.Snapshot;
+        var change = state.ChangeAsync(provider.Target, null, displayed);
         provider.Completion.SetResult(DesktopChange.Unconfirmed);
         Assert.Equal(DesktopChange.Unconfirmed, await change);
         Assert.Null(state.Snapshot);
-        Assert.Null(await state.ChangeAsync(provider.Target, null));
+        Assert.Null(await state.ChangeAsync(provider.Target, null, displayed));
     }
 
-    [Fact]
-    public async Task ClosedOverviewDiscardsLateConfirmationAndPreventsDuplicateDispatch()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClosedOverviewDiscardsLateConfirmationAndPreventsDuplicateDispatch(bool create)
     {
-        var provider = new TestProvider();
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Switch | DesktopCapabilities.Create };
         var state = new OverviewDesktopState(provider);
         await state.OpenAsync();
-        var change = state.ChangeAsync(provider.Target, null);
+        var change = create ? state.CreateAsync(state.Snapshot!, 1) : state.ChangeAsync(provider.Target, null, state.Snapshot);
         state.Close();
         await state.OpenAsync();
-        Assert.Null(await state.ChangeAsync(provider.Target, null));
+        Assert.Null(await state.ChangeAsync(provider.Target, null, state.Snapshot));
         provider.Completion.SetResult(DesktopChange.Confirmed);
         Assert.Null(await change);
         Assert.Equal(provider.Source, state.Snapshot!.Active);
         Assert.False(state.Pending);
+        Assert.Null(state.ActionNotice);
+        Assert.Equal(1, provider.Actions);
+    }
+
+    [Fact]
+    public async Task SelectingTheCurrentDesktopOrAnOldCardDoesNotDispatch()
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var old = state.Snapshot;
+        Assert.Null(await state.ChangeAsync(provider.Source, null, old));
+        await state.OpenAsync();
+        Assert.Null(await state.ChangeAsync(provider.Target, null, old));
+        Assert.Equal(0, provider.Actions);
+    }
+
+    [Theory]
+    [InlineData("removed")]
+    [InlineData("reordered")]
+    [InlineData("externally switched")]
+    [InlineData("epoch changed")]
+    public async Task ChangedWindowsStateRefreshesTheStripWithoutDispatching(string change)
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var displayed = state.Snapshot!;
+        var updated = change switch
+        {
+            "removed" => displayed with { Ordered = [provider.Source] },
+            "reordered" => displayed with { Ordered = [provider.Target, provider.Source] },
+            "externally switched" => displayed with { Active = provider.Target },
+            _ => displayed with { Epoch = "new-shell" }
+        };
+        provider.Read = Task.FromResult(new DesktopRead(updated, null));
+        Assert.Equal(DesktopChange.StaleSelection, await state.ChangeAsync(provider.Target, null, displayed));
+        Assert.NotNull(state.ActionNotice);
+        Assert.Equal(0, provider.Actions);
+        Assert.Equal(updated.Ordered, state.Snapshot!.Ordered);
+        Assert.Equal(updated.Active, state.Snapshot.Active);
+        Assert.Equal(updated.Epoch, state.Snapshot.Epoch);
+    }
+
+    [Fact]
+    public async Task ConfirmedSwitchWaitsForReadbackAndIgnoresDoubleClicks()
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var displayed = state.Snapshot!;
+        var switchTask = state.ChangeAsync(provider.Target, null, displayed);
+        var readback = new TaskCompletionSource<DesktopRead>();
+        provider.Read = readback.Task;
+        provider.Completion.SetResult(DesktopChange.Confirmed);
+        Assert.True(state.Pending);
+        Assert.False(switchTask.IsCompleted);
+        Assert.Same(displayed, state.Snapshot);
+        Assert.Null(await state.ChangeAsync(provider.Target, null, displayed));
+        Assert.Equal(1, provider.Actions);
+        Assert.Equal(provider.Target, provider.SwitchTarget);
+
+        readback.SetResult(new(displayed with { Active = provider.Target, Epoch = "new-active" }, null));
+        Assert.Equal(DesktopChange.Confirmed, await switchTask);
+        Assert.Equal(provider.Target, state.Snapshot!.Active);
+        Assert.Equal("new-active", state.Snapshot.Epoch);
+        Assert.Null(await state.ChangeAsync(provider.Target, null, state.Snapshot));
+        Assert.Equal(1, provider.Actions);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("wrong active")]
+    [InlineData("read fault")]
+    [InlineData("uncertain dispatch")]
+    public async Task UncertainSwitchClearsTheSnapshotAndIsNeverReplayed(string result)
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var displayed = state.Snapshot!;
+        var switchTask = state.ChangeAsync(provider.Target, null, displayed);
+        provider.Read = result switch
+        {
+            "missing" => Task.FromResult(new DesktopRead(null, "Unavailable")),
+            "read fault" => Task.FromException<DesktopRead>(new TimeoutException("Readback timed out")),
+            "uncertain dispatch" => Task.FromResult(new DesktopRead(displayed with { Active = provider.Target }, null)),
+            _ => Task.FromResult(new DesktopRead(displayed, null))
+        };
+        provider.Completion.SetResult(result == "uncertain dispatch" ? DesktopChange.Unconfirmed : DesktopChange.Confirmed);
+        Assert.Equal(DesktopChange.Unconfirmed, await switchTask);
+        Assert.Null(state.Snapshot);
+        Assert.Contains("did not confirm", state.Unavailable);
+        Assert.Null(await state.ChangeAsync(provider.Target, null, displayed));
+        Assert.Equal(1, provider.Actions);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task AcceptedExitRevokesDesktopPreflightBeforeReturnSettles(bool create, bool selectWindow)
+    {
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Switch | DesktopCapabilities.Create };
+        var overview = new OverviewSession();
+        overview.Interaction.BeginSession(default);
+        var state = new OverviewDesktopState(provider);
+        overview.Interaction.SessionEnded += state.Close;
+        await state.OpenAsync();
+        var displayed = state.Snapshot!;
+        var pendingRead = new TaskCompletionSource<DesktopRead>();
+        provider.Read = pendingRead.Task;
+        var change = create ? state.CreateAsync(displayed, 1) : state.ChangeAsync(provider.Target, null, displayed);
+        Assert.True(overview.TryBeginClose(selectWindow ? new WindowActivationTarget(13, 2, 1) : null, false, out _));
+        Assert.True(overview.Transitioning);
+        Assert.True(state.Pending);
+        pendingRead.SetResult(new(displayed, null));
+        Assert.Null(await change);
+        Assert.Equal(0, provider.Actions);
+    }
+
+    [Fact]
+    public void AdjacentShortcutPlanRefusesStaleMissingOrNonAdjacentDestinations()
+    {
+        Guid[] ids = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+        var displayed = new DesktopSnapshot(ids, ids[1], "shell");
+        Assert.Equal(DesktopHopDirection.Left, AdjacentDesktopHop.Plan(displayed, displayed, ids[0]));
+        Assert.Equal(DesktopHopDirection.Right, AdjacentDesktopHop.Plan(displayed, displayed, ids[2]));
+        Assert.Null(AdjacentDesktopHop.Plan(displayed, displayed, ids[1]));
+        Assert.Null(AdjacentDesktopHop.Plan(displayed, displayed, ids[3]));
+        Assert.Null(AdjacentDesktopHop.Plan(displayed, displayed, Guid.NewGuid()));
+        Assert.Null(AdjacentDesktopHop.Plan(displayed, displayed with { Ordered = [ids[1], ids[0], ids[2], ids[3]] }, ids[0]));
+        Assert.Null(AdjacentDesktopHop.Plan(displayed, displayed with { Active = ids[0] }, ids[2]));
+    }
+
+    [Fact]
+    public void AdjacentShortcutReadbackRequiresTheTargetAndUnchangedOrder()
+    {
+        Guid[] ids = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+        var before = new DesktopSnapshot(ids, ids[0], "before");
+        var after = before with { Active = ids[1], Epoch = "after" };
+        Assert.Equal(DesktopChange.Confirmed, AdjacentDesktopHop.Confirm(before, ids[1], after));
+        Assert.Equal(DesktopChange.Unconfirmed, AdjacentDesktopHop.Confirm(before, ids[1], null));
+        Assert.Equal(DesktopChange.Unconfirmed, AdjacentDesktopHop.Confirm(before, ids[1], before));
+        Assert.Equal(DesktopChange.Unconfirmed, AdjacentDesktopHop.Confirm(before, ids[2], after with { Active = ids[2] }));
+        Assert.Equal(DesktopChange.Unconfirmed, AdjacentDesktopHop.Confirm(before, ids[1], after with { Ordered = [ids[1], ids[0], ids[2]] }));
+        Assert.Equal(DesktopChange.Unconfirmed, AdjacentDesktopHop.Confirm(before, ids[1], before with { Ordered = [ids[0], ids[2]] }));
+    }
+
+    [Theory]
+    [InlineData(false, 0x27)]
+    [InlineData(true, 0x25)]
+    public async Task ExperimentalProviderSendsOneAdjacentChordAndConfirmsByReadback(bool reverse, int arrow)
+    {
+        var metadata = new TestProvider();
+        Guid[] ids = [metadata.Source, metadata.Target];
+        var before = new DesktopSnapshot(ids, ids[reverse ? 1 : 0], "before");
+        Guid target = ids[reverse ? 0 : 1];
+        metadata.Read = Task.FromResult(new DesktopRead(before, null));
+        IntPtr owned = new(7);
+        int calls = 0;
+        var provider = new ShortcutDesktopSwitch(metadata, () => owned, _ => 0, (count, chord, _) =>
+        {
+            calls++;
+            Assert.Equal(6u, count);
+            Assert.Equal(arrow, chord[2].data.keyboard.virtualKey);
+            metadata.Read = Task.FromResult(new DesktopRead(before with { Active = target, Epoch = "after" }, null));
+            return count;
+        });
+        provider.SetEnabled(true);
+        Assert.Equal(DesktopChange.Confirmed, await provider.SwitchAsync(before, target, default, owned));
+        Assert.Equal(1, calls);
+    }
+
+    [Theory]
+    [InlineData(0u, 0)]
+    [InlineData(1u, 1)]
+    [InlineData(2u, 2)]
+    [InlineData(3u, 3)]
+    [InlineData(4u, 2)]
+    [InlineData(5u, 1)]
+    public async Task ExperimentalProviderDoesNotRepeatPartialInput(uint accepted, int expectedReleases)
+    {
+        var metadata = new TestProvider();
+        var before = (await metadata.ReadAsync()).Snapshot!;
+        IntPtr owned = new(7);
+        var calls = new List<Win32Interop.INPUT[]>();
+        var provider = new ShortcutDesktopSwitch(metadata, () => owned, _ => 0, (count, keys, _) =>
+        {
+            calls.Add(keys);
+            return calls.Count == 1 ? accepted : count;
+        });
+        provider.SetEnabled(true);
+        Assert.Equal(accepted == 0 ? DesktopChange.Rejected : DesktopChange.Unconfirmed,
+            await provider.SwitchAsync(before, metadata.Target, default, owned));
+        Assert.Equal(expectedReleases == 0 ? 1 : 2, calls.Count);
+        if (expectedReleases > 0)
+        {
+            var releases = calls[1];
+            Assert.Equal(expectedReleases, releases.Length);
+            Assert.Equal(calls[0].Take(expectedReleases).Reverse().Select(key => key.data.keyboard.virtualKey),
+                releases.Select(key => key.data.keyboard.virtualKey));
+            Assert.All(releases, key => Assert.NotEqual(0u, key.data.keyboard.flags & Win32Interop.KEYEVENTF_KEYUP));
+        }
+    }
+
+    [Theory]
+    [InlineData("held key")]
+    [InlineData("focus changed")]
+    [InlineData("desktop changed")]
+    public async Task ExperimentalProviderRefusesStaleContextBeforeInput(string scenario)
+    {
+        var metadata = new TestProvider();
+        var before = (await metadata.ReadAsync()).Snapshot!;
+        IntPtr owned = new(7);
+        int focusReads = 0;
+        if (scenario == "desktop changed")
+            metadata.Read = Task.FromResult(new DesktopRead(before with { Active = metadata.Target }, null));
+        var provider = new ShortcutDesktopSwitch(metadata,
+            () => ++focusReads == 2 && scenario == "focus changed" ? new IntPtr(8) : owned,
+            key => key == Win32Interop.VK_LCONTROL && scenario == "held key" ? short.MinValue : (short)0,
+            (_, _, _) => throw new InvalidOperationException("Unexpected input dispatch."));
+        provider.SetEnabled(true);
+        Assert.Equal(scenario == "desktop changed" ? DesktopChange.StaleSelection : DesktopChange.Rejected,
+            await provider.SwitchAsync(before, metadata.Target, default, owned));
+    }
+
+    [Fact]
+    public async Task ExperimentalProviderDoesNotConfirmAfterConcurrentReorder()
+    {
+        var metadata = new TestProvider();
+        var before = (await metadata.ReadAsync()).Snapshot!;
+        IntPtr owned = new(7);
+        int calls = 0;
+        var provider = new ShortcutDesktopSwitch(metadata, () => owned, _ => 0, (count, _, _) =>
+        {
+            calls++;
+            metadata.Read = Task.FromResult(new DesktopRead(before with
+            {
+                Active = metadata.Target, Ordered = [metadata.Target, metadata.Source]
+            }, null));
+            return count;
+        });
+        provider.SetEnabled(true);
+        Assert.Equal(DesktopChange.Unconfirmed, await provider.SwitchAsync(before, metadata.Target, default, owned));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task FailedKeyCleanupDisablesFurtherExperimentalSwitches()
+    {
+        var metadata = new TestProvider();
+        var before = (await metadata.ReadAsync()).Snapshot!;
+        IntPtr owned = new(7);
+        int calls = 0;
+        var provider = new ShortcutDesktopSwitch(metadata, () => owned, _ => 0, (_, _, _) =>
+            ++calls == 1 ? 2u : 0u);
+        provider.SetEnabled(true);
+        Assert.Equal(DesktopChange.Unconfirmed, await provider.SwitchAsync(before, metadata.Target, default, owned));
+        Assert.False(provider.CanSwitchTo(before, metadata.Target));
+        Assert.Equal(DesktopChange.Rejected, await provider.SwitchAsync(before, metadata.Target, default, owned));
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task DisablingDuringPreflightPreventsDispatchAndKeepsDesktopMetadata()
+    {
+        var metadata = new TestProvider();
+        var before = (await metadata.ReadAsync()).Snapshot!;
+        IntPtr owned = new(7);
+        int sends = 0;
+        var providerReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releasePreflight = new ManualResetEventSlim();
+        var provider = new ShortcutDesktopSwitch(metadata, () => owned, _ =>
+        {
+            if (providerReady.TrySetResult() && !releasePreflight.Wait(TimeSpan.FromSeconds(5)))
+                throw new TimeoutException("Test did not release preflight.");
+            return 0;
+        }, (_, _, _) => { sends++; return 0; });
+        Assert.False(provider.CanSwitchTo(before, metadata.Target));
+        provider.SetEnabled(true);
+        var operation = provider.SwitchAsync(before, metadata.Target, default, owned);
+        try
+        {
+            await providerReady.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            provider.SetEnabled(false);
+        }
+        finally { releasePreflight.Set(); }
+        Assert.Equal(DesktopChange.Rejected, await operation);
+        Assert.Equal(0, sends);
+        Assert.Equal(DesktopCapabilities.List, provider.Capabilities);
+        Assert.Equal(before.Active, (await provider.ReadAsync()).Snapshot!.Active);
+    }
+
+    [Fact]
+    public async Task DisablingDoesNotCommitWhileTheNativeBatchOwnsDispatch()
+    {
+        var metadata = new TestProvider();
+        var before = (await metadata.ReadAsync()).Snapshot!;
+        IntPtr owned = new(7);
+        ShortcutDesktopSwitch? provider = null;
+        provider = new ShortcutDesktopSwitch(metadata, () => owned, _ => 0, (_, _, _) =>
+        {
+            Assert.Throws<InvalidOperationException>(() => provider!.SetEnabled(false));
+            return 0;
+        });
+        provider.SetEnabled(true);
+        Assert.Equal(DesktopChange.Rejected, await provider.SwitchAsync(before, metadata.Target, default, owned));
+        provider.SetEnabled(false);
+        Assert.False(provider.CanSwitchTo(before, metadata.Target));
     }
 
     private sealed class TestProvider : IOverviewDesktops
@@ -58,13 +861,31 @@ public class OverviewDesktopsTests
         internal readonly Guid Target = Guid.NewGuid();
         internal TaskCompletionSource<DesktopChange> Completion = new();
         internal WindowActivationTarget? Window;
+        internal Guid? SwitchTarget;
+        internal int Actions;
+        internal Task<DesktopRead>? Read;
+        public DesktopCapabilities Capabilities { get; init; } =
+            DesktopCapabilities.List | DesktopCapabilities.Move | DesktopCapabilities.Switch;
 
         public Task<DesktopRead> ReadAsync() =>
-            Task.FromResult(new DesktopRead(new DesktopSnapshot([Source, Target], Source, "test-epoch"), null));
-        public Task<DesktopChange> SwitchAsync(DesktopSnapshot snapshot, Guid target) => Completion.Task;
+            Read ?? Task.FromResult(new DesktopRead(new DesktopSnapshot([Source, Target], Source, "test-epoch"), null));
+        public Task<DesktopChange> SwitchAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation,
+            IntPtr expectedForeground = default)
+        {
+            SwitchTarget = target;
+            Actions++;
+            return Completion.Task;
+        }
         public Task<DesktopChange> MoveAsync(DesktopSnapshot snapshot, WindowActivationTarget window, Guid target)
         {
             Window = window;
+            Actions++;
+            return Completion.Task;
+        }
+        public Task<DesktopChange> CreateAsync(DesktopSnapshot snapshot, CancellationToken cancellation,
+            IntPtr expectedForeground = default)
+        {
+            Actions++;
             return Completion.Task;
         }
     }

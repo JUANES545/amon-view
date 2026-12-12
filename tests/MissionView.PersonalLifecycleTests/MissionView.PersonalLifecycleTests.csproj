@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RustPersonalPreview Condition="'$(TestProductionProfile)' != 'true'">true</RustPersonalPreview>
+    <RuntimeIdentifier Condition="'$(TestProductionProfile)' == 'true'">win-x64</RuntimeIdentifier>
+    <DefineConstants>$(DefineConstants);RUST_HYBRID_UI</DefineConstants>
+    <DefineConstants Condition="'$(TestProductionProfile)' == 'true'">$(DefineConstants);AMON_PRODUCTION</DefineConstants>
+    <DefineConstants Condition="'$(TestProductionProfile)' != 'true'">$(DefineConstants);RUST_PERSONAL_PREVIEW</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="PersonalPreferencesTests.cs" Condition="'$(TestProductionProfile)' == 'true'" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <Compile Include="..\..\Core\AppSettings.cs;..\..\Core\OverviewShortcutPair.cs;..\..\Core\HotkeyParser.cs" />
+    <Compile Include="..\..\Infrastructure\Preferences\JsonSettingsStore.cs;..\..\Infrastructure\Windows\SettingsActivation.cs" />
+    <Compile Include="..\..\Infrastructure\RustOverview\RustSettingsActivation.cs;..\..\Infrastructure\RustOverview\RustOverviewLibrary.cs" />
+    <Compile Include="..\WindowScatter.WpfTests\SettingsActivationTests.cs" />
+  </ItemGroup>
+  <Import Project="..\..\Infrastructure\RustOverview\RustOverview.targets" Condition="'$(TestProductionProfile)' != 'true'" />
+  <Import Project="..\..\Infrastructure\AmonEngine\Production.targets" Condition="'$(TestProductionProfile)' == 'true'" />
+</Project>

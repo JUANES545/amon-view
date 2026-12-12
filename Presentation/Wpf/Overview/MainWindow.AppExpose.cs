@@ -22,8 +22,13 @@ namespace WindowScatter
                 return;
             }
             overviewHotkeys = new OverviewHotkeys(
+#if RUST_HYBRID_UI
+                (id, key) => RustWindowActions.Register(handle, id, key),
+                id => RustWindowActions.Unregister(handle, id),
+#else
                 (id, key) => RegisterHotKey(handle, id, key.NativeModifiers | 0x4000, (uint)key.Key),
                 id => UnregisterHotKey(handle, id),
+#endif
                 () => hookID != IntPtr.Zero && !isClosing);
             if (!overviewHotkeys.TryInitialize(settings.Hotkey, settings.AppExposeHotkey, out string error) ||
                 error.Length != 0)
@@ -43,9 +48,7 @@ namespace WindowScatter
                 System.Diagnostics.Trace.TraceError(error);
                 return false;
             }
-            if (!overviewHotkeys.TryApply(hotkey, appExposeHotkey,
-                preserveExistingShiftShortcut: false,
-                out error))
+            if (!overviewHotkeys.TryApply(hotkey, appExposeHotkey, out error))
             {
                 System.Diagnostics.Trace.TraceError(error);
                 return false;
@@ -62,7 +65,7 @@ namespace WindowScatter
         }
 
         private async System.Threading.Tasks.Task ToggleAppExposeAsync(WindowActivationTarget foreground,
-            WindowActivationTarget applicationWindow, string? captureError)
+            WindowActivationTarget applicationWindow, string? captureError, WindowActivationTarget? systemTabOrigin)
         {
             if (animationManager == null || isTransitioning || movingWindow) return;
             if (scatterInteraction.IsOpen || isScatterActive || IsVisible)
@@ -82,7 +85,7 @@ namespace WindowScatter
                 var request = AppExposeRequest.Capture(() => applicationWindow,
                     target => scatterInteraction.IsOwnWindow(target.Handle) || target.ProcessId == (uint)Environment.ProcessId,
                     ApplicationIdentityReader.Read, foreground);
-                await StartScatterAsync(request);
+                StartScatter(request, systemTabOrigin: systemTabOrigin);
             }
             catch (Exception ex) when (ex is ExternalException || ex is InvalidOperationException ||
                 ex is UnauthorizedAccessException || ex is ArgumentException)

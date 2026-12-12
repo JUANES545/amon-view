@@ -4,27 +4,92 @@ using System.Windows.Input;
 
 namespace WindowScatter
 {
+    internal sealed class RailEnterStroke
+    {
+        private Button? armed;
+        internal bool IsHeld { get; private set; }
+
+        internal void Arm(Button? button)
+        {
+            if (IsHeld || button == null) return;
+            IsHeld = true;
+            armed = button;
+            button.LostKeyboardFocus += LostFocus;
+            button.IsEnabledChanged += AvailabilityChanged;
+            button.IsVisibleChanged += AvailabilityChanged;
+            button.Unloaded += Unloaded;
+        }
+
+        private void LostFocus(object sender, KeyboardFocusChangedEventArgs e) => Disarm();
+        private void Unloaded(object sender, RoutedEventArgs e) => Disarm();
+        private void AvailabilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (e.NewValue is false) Disarm();
+        }
+
+        internal Button? Take(IInputElement? focus)
+        {
+            var button = armed;
+            Disarm();
+            IsHeld = false;
+            return button is { IsEnabled: true } && ReferenceEquals(button, focus) ? button : null;
+        }
+
+        internal void Reconcile(bool enterDown)
+        {
+            if (!enterDown) Take(null);
+        }
+
+        // Losing the target cancels the action, not ownership of the physical key.
+        internal void Disarm()
+        {
+            if (armed == null) return;
+            armed.LostKeyboardFocus -= LostFocus;
+            armed.IsEnabledChanged -= AvailabilityChanged;
+            armed.IsVisibleChanged -= AvailabilityChanged;
+            armed.Unloaded -= Unloaded;
+            armed = null;
+        }
+    }
+
     public partial class MainWindow
     {
         private bool navigationPending => session.NavigationPending;
+        private readonly RailEnterStroke desktopEnter;
 
+#if RUST_HYBRID_UI
+        private void Window_KeyDown(object sender, KeyEventArgs e) => RoutePersonalKey(e, true);
+        private void Window_KeyUp(object sender, KeyEventArgs e) => RoutePersonalKey(e, false);
+#else
         private void Window_KeyDown(object sender, KeyEventArgs e)
         {
+            if (RouteAliasKey(e, true)) return;
+            if (desktopEnter.IsHeld && (e.Key == Key.Return || e.SystemKey == Key.Return)) { e.Handled = true; return; }
+            if (e.Key == Key.Space || e.SystemKey == Key.Space)
+            {
+                if (previewKey.IsHeld) { e.Handled = true; return; }
+                if (e.SystemKey == Key.Space || (Keyboard.Modifiers & ModifierKeys.Alt) != 0) return;
+            }
             if (Keyboard.FocusedElement is MenuItem) return;
             if (e.Key == Key.F6 && Keyboard.Modifiers == ModifierKeys.None && !coordinator.drag.IsPressed &&
-                !composingSearchText && CanChangeDesktop &&
-                virtualDesktopButtons.Children.OfType<Button>().FirstOrDefault(b => b.IsEnabled) is { } desktop)
+                !composingSearchText && CanChangeDesktop(DesktopCapabilities.List) && FirstDesktopAction is { } desktop)
             {
                 desktop.Focus();
                 e.Handled = true;
                 return;
             }
-            if (virtualDesktopButtons.IsKeyboardFocusWithin &&
+            if (DesktopActionHasFocus &&
                 e.Key is Key.Return or Key.Space or Key.Tab or Key.Left or Key.Right)
             {
-                if (e.Key is Key.Left or Key.Right && Keyboard.FocusedElement is UIElement element)
+                if (e.Key == Key.Return)
                 {
-                    element.MoveFocus(new TraversalRequest(e.Key == Key.Left ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next));
+                    if (!e.IsRepeat) desktopEnter.Arm(FocusedDesktopAction);
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key is Key.Left or Key.Right)
+                {
+                    FocusAdjacentDesktopAction(e.Key == Key.Left);
                     e.Handled = true;
                 }
                 return;
@@ -50,7 +115,7 @@ namespace WindowScatter
                 if (OverviewMoveShortcut.Matches(e.Key, e.SystemKey, Keyboard.Modifiers))
                 {
                     bool moveKey = (e.Key == Key.System ? e.SystemKey : e.Key) == Key.M;
-                    if (!moveKey || views.Count > 1 || CanChangeDesktop) coordinator.ShowMoveMenu();
+                    if (!moveKey || views.Count > 1 || CanChangeDesktop(DesktopCapabilities.Move)) coordinator.ShowMoveMenu();
                     e.Handled = true;
                     return;
                 }
@@ -84,14 +149,25 @@ namespace WindowScatter
 
         private void Window_KeyUp(object sender, KeyEventArgs e)
         {
-            if (virtualDesktopButtons.IsKeyboardFocusWithin && e.Key == Key.Space) return;
-            if (Keyboard.FocusedElement is OverviewCloseButton && e.Key == Key.Space) return;
-            if (e.Key != Key.Space) return;
-            if (!previewKey.IsHeld && (IsSearching || composingSearchText)) return;
-            if (previewKey.Release() && scatterInteraction.IsOpen && !isTransitioning && !coordinator.navigationPending)
+            if (RouteAliasKey(e, false)) return;
+            if (desktopEnter.IsHeld && (e.Key == Key.Return || e.SystemKey == Key.Return))
+            {
+                if (desktopEnter.Take(e.Key == Key.Return ? FocusedDesktopAction : null) is { } desktop)
+                    desktop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, desktop));
+                e.Handled = true;
+                return;
+            }
+            if ((e.Key == Key.Space || e.SystemKey == Key.Space) && ReleaseHeldPreview()) e.Handled = true;
+        }
+
+#endif
+        private bool ReleaseHeldPreview()
+        {
+            if (!previewKey.Release()) return false;
+            if (scatterInteraction.IsOpen && !isTransitioning && !coordinator.navigationPending)
                 foreach (var view in views.Where(v => v.previewExpanded || v.animationManager.IsPreviewAnimating))
                     view.AnimatePreview(IntPtr.Zero, default);
-            e.Handled = true;
+            return true;
         }
 
         private void OnWindowHovered(IntPtr windowHandle)
@@ -127,12 +203,25 @@ namespace WindowScatter
                 (v.minimizedStrip?.NavigationTargets(visibleOnly: true) ?? []).Select(t => t with
                 { Bounds = t.Bounds with { X = t.Bounds.X + v.monitor.Left, Y = t.Bounds.Y + v.monitor.Top } }).ToArray())).ToArray();
 
-        private void ApplyNavigationSelection(OverviewSelection selection) =>
+        private void ApplyNavigationSelection(OverviewSelection selection)
+        {
+#if RUST_HYBRID_UI
+            if (selection.Handle != IntPtr.Zero && !AllThumbs().Any(t => t.Identity == selection.Identity && !t.IsFiltered))
+            {
+                InvalidateNavigation();
+                return;
+            }
+#endif
             SelectWindow(selection.Handle, selection.Keyboard, selection.RevealMinimized);
+        }
 
         private void SelectNextWindow(int direction)
         {
+#if RUST_HYBRID_UI
+            ApplyNavigationSelection(session.Model.CachedTab(direction) ?? session.SelectTab(NavigationSnapshot(), direction));
+#else
             ApplyNavigationSelection(session.SelectTab(NavigationSnapshot(), direction));
+#endif
         }
 
         private void SelectWindowInDirection(int dx, int dy)
@@ -154,7 +243,11 @@ namespace WindowScatter
         {
             if (key == Key.Return)
             {
+#if RUST_HYBRID_UI
+                ConfirmPersonalSelection();
+#else
                 if (selectedWindowHandle != IntPtr.Zero) OnWindowClicked(selectedWindowHandle);
+#endif
                 return true;
             }
             if (key is not (Key.Tab or Key.Left or Key.Right or Key.Up or Key.Down)) return false;
@@ -184,9 +277,16 @@ namespace WindowScatter
         private void SelectWindow(IntPtr windowHandle, bool keyboard = false, bool revealMinimized = false)
         {
             if (!IsCoordinator) { coordinator.SelectWindow(windowHandle, keyboard, revealMinimized); return; }
+#if RUST_HYBRID_UI
+            var target = windowHandle == IntPtr.Zero ? default : AllThumbs()
+                .FirstOrDefault(t => t.WindowHandle == windowHandle && !t.IsFiltered)?.Identity
+                ?? throw new InvalidOperationException("The selected window is no longer available in this overview.");
+            bool changed = session.Select(target);
+#else
             if (windowHandle != IntPtr.Zero && ViewFor(windowHandle) == null)
                 throw new InvalidOperationException("The selected window is no longer available in this overview.");
             bool changed = session.Select(windowHandle);
+#endif
             foreach (var view in views) view.thumbnailManager?.SetAutomationSelection(windowHandle);
             if (!changed)
             {
@@ -234,8 +334,8 @@ namespace WindowScatter
             if (thumb == null) return;
             animationManager.StopAllAnimations();
             var bounds = OverviewPreview.Fit(thumb.StartWidth, thumb.StartHeight, monitorPixelWidth,
-                OverviewContentHeight, Math.Min(WindowLayoutCalculator.ToolbarHeight * currentDpiScale,
-                    monitorPixelHeight * .4), currentDpiScale);
+                OverviewContentHeight, reserveDesktopBand ? Math.Ceiling(OverviewToolbarHeight * currentDpiScale) :
+                    Math.Min(OverviewToolbarHeight * currentDpiScale, monitorPixelHeight * .4), currentDpiScale);
             if (!thumbnailManager.BringThumbnailToFront(thumb.WindowHandle, animationManager))
             {
                 AbortOverview(new InvalidOperationException("DWM could not raise the live preview."));

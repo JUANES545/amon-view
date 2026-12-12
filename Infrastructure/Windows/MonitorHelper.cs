@@ -71,10 +71,10 @@ namespace WindowScatter
 
         public static MonitorBounds GetMonitorFromPoint(int x, int y)
         {
-            POINT pt = new POINT { X = x, Y = y };
-            IntPtr hMonitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-            return GetMonitorBounds(hMonitor);
+            return GetMonitorBounds(NearestHandle(x, y));
         }
+
+        internal static IntPtr NearestHandle(int x, int y) => MonitorFromPoint(new POINT { X = x, Y = y }, MONITOR_DEFAULTTONEAREST);
 
         public static MonitorBounds GetPrimaryMonitor()
         {
@@ -97,6 +97,9 @@ namespace WindowScatter
 
         public static double GetDpiScaleAtPoint(int x, int y)
         {
+#if RUST_HYBRID_UI
+            return RustDiscovery.DpiScaleAt(x, y);
+#else
             try
             {
                 POINT pt = new POINT { X = x, Y = y };
@@ -111,10 +114,14 @@ namespace WindowScatter
             catch { }
 
             return 1.0;
+#endif
         }
 
         private static MonitorBounds GetMonitorBounds(IntPtr hMonitor)
         {
+#if RUST_HYBRID_UI
+            return RustDiscovery.Bounds(hMonitor);
+#else
             MONITORINFO info = new MONITORINFO();
             info.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
 
@@ -137,16 +144,21 @@ namespace WindowScatter
 
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),
                 "Could not read monitor geometry.");
+#endif
         }
 
         public static List<MonitorBounds> GetMonitors()
         {
+#if RUST_HYBRID_UI
+            return RustDiscovery.Monitors();
+#else
             var handles = new List<IntPtr>();
             if (!EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero,
                 (IntPtr h, IntPtr dc, ref RECT rect, IntPtr data) => { handles.Add(h); return true; }, IntPtr.Zero))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Could not enumerate monitors.");
             if (handles.Count == 0) throw new InvalidOperationException("No display monitors were reported.");
             return handles.Select(GetMonitorBounds).ToList();
+#endif
         }
 
         internal static IReadOnlyList<MonitorBounds> OverviewMonitors(

@@ -1,15 +1,68 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using static WindowScatter.Win32Interop;
 
 namespace WindowScatter
 {
     public sealed class OverviewDesktopButton : Button
     {
+        internal Func<int?>? ActionGeneration { get; set; }
+        internal int? AvailableGeneration => IsVisible && IsEnabled ? ActionGeneration?.Invoke() : null;
+        private int? pointerGeneration;
+        private bool staleRelease;
+
+        protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+        {
+            pointerGeneration = AvailableGeneration;
+            if (pointerGeneration is null) { e.Handled = true; return; }
+            base.OnMouseLeftButtonDown(e);
+        }
+
+        protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+        {
+            staleRelease = pointerGeneration is not { } generation || AvailableGeneration != generation;
+            pointerGeneration = null;
+            try { base.OnMouseLeftButtonUp(e); }
+            finally { staleRelease = false; }
+        }
+
+        protected override void OnLostMouseCapture(MouseEventArgs e)
+        {
+            pointerGeneration = null;
+            base.OnLostMouseCapture(e);
+        }
+
+        protected override void OnClick()
+        {
+            if (!staleRelease && AvailableGeneration.HasValue) base.OnClick();
+        }
+
+        protected override AutomationPeer OnCreateAutomationPeer() => new DesktopActionPeer(this);
+
+        private sealed class DesktopActionPeer(OverviewDesktopButton owner) : ButtonAutomationPeer(owner), IInvokeProvider
+        {
+            protected override bool IsEnabledCore() => owner.AvailableGeneration.HasValue;
+            public override object? GetPattern(PatternInterface patternInterface) =>
+                patternInterface == PatternInterface.Invoke ? this : base.GetPattern(patternInterface);
+
+            public void Invoke() => owner.Dispatcher.Invoke(() =>
+            {
+                if (owner.AvailableGeneration is not { } generation) throw new ElementNotEnabledException();
+                owner.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+                {
+                    if (owner.AvailableGeneration == generation) owner.OnClick();
+                }));
+            });
+        }
+
         // Space belongs to overview preview, including stale key routes to this control.
         protected override void OnKeyDown(KeyEventArgs e)
         {

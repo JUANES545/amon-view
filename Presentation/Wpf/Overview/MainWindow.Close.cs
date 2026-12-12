@@ -19,7 +19,7 @@ public partial class MainWindow
     private bool CanCloseWindow(WindowThumb thumb, int generation) =>
         scatterInteraction.IsOpen && generation == scatterInteraction.Generation &&
         !isClosing && !isScatterActive && !AnyAnimating && !views.Any(v => v.animationManager.IsPreviewAnimating) && !isTransitioning &&
-        !coordinator.movingWindow && !coordinator.navigationPending && !coordinator.drag.IsPressed &&
+        !coordinator.movingWindow && !coordinator.navigationPending && !coordinator.drag.IsPressed && !BlocksThumbnailInput &&
         !thumb.IsFiltered && ViewThumbs.Contains(thumb) && !coordinator.windowClose.IsPending(thumb.Identity);
 
     private void ConfigureCloseInput(WindowThumb thumb)
@@ -65,7 +65,7 @@ public partial class MainWindow
         if (windowObservationTimer == null)
         {
             windowObservationTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
-            windowObservationTimer.Tick += (_, _) => ObserveOverviewWindows();
+            windowObservationTimer.Tick += async (_, _) => await ObserveOverviewWindowsAsync();
         }
         windowObservationTimer.Interval = TimeSpan.FromMilliseconds(windowClose.HasPending ? 250 : 500);
         windowObservationTimer.Start();
@@ -76,12 +76,13 @@ public partial class MainWindow
         !navigationPending && fileDrag == null && !services.Desktops.Pending &&
         !views.Any(v => v.animationManager.IsPreviewAnimating || v.openMoveMenus.Count != 0);
 
-    private void ObserveOverviewWindows()
+    private async Task ObserveOverviewWindowsAsync()
     {
         if (!scatterInteraction.IsOpen || isClosing) { StopWindowObservation(); return; }
         if (windowRefreshQueued || !CanReconcileOverviewWindows) return;
         try
         {
+            if (!await ObserveDesktopAsync()) return;
             bool confirmed = windowClose.ConfirmClosed().Count != 0;
             if (confirmed)
             {
@@ -111,7 +112,7 @@ public partial class MainWindow
             int generation = scatterInteraction.Generation;
             windowRefreshQueued = true;
             // Let WPF submit the hidden contour before enumerating or moving any survivors.
-            Dispatcher.BeginInvoke(new Action(() =>
+            _ = Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (generation != scatterInteraction.Generation) return;
                 windowRefreshQueued = false;
@@ -128,18 +129,22 @@ public partial class MainWindow
             var previousDiagnostics = (appExposeRequest?.UnidentifiedWindows, appExposeRequest?.WindowsOverLimit);
             var names = views.SelectMany(v => v.overviewSources).ToDictionary(w => w.Identity, w => w.ApplicationName);
             var windows = EnumerateOverviewWindows(names);
-            var changedViews = views.Where(v => !WindowInfo.SameOverviewSources(v.overviewSources,
-                windows[v.monitor.Handle])).ToArray();
+            if (!windowEnumerator.LastScanComplete)
+                foreach (var view in views.Where(v => v.verifiedCard && v.overviewSources.Count == 0)) view.ClearDesktopCard();
+            var changedViews = views.Where(v => Math.Abs(v.PlannedDesktopBand() - v.attemptedDesktopBand) > 1 ||
+                !WindowInfo.SameOverviewSources(v.overviewSources, windows[v.monitor.Handle])).ToArray();
             if (changedViews.Length != 0)
             {
+                InvalidateDesktopCards();
                 if (!EnsureTopology()) return;
                 var selection = AllThumbs().FirstOrDefault(t => t.WindowHandle == selectedWindowHandle)?.Identity;
-                var sourceOrder = WindowStacking.Capture();
+                var sourceOrder = WindowStacking.ForOverview(changedViews.Select(v => windows[v.monitor.Handle]), WindowStacking.Capture);
                 foreach (var view in changedViews)
                 {
                     if (view.previewExpanded) view.ResetPreview();
                     if (confirmedCloseAwaitingRefresh) TraceClosePhase("view-rebuild-begin", views.IndexOf(view));
                     view.RebuildThumbnails(sourceOrder, windows[view.monitor.Handle], settled: true, retainExisting: true);
+                    view.RenderVirtualDesktopStrip();
                     if (confirmedCloseAwaitingRefresh) TraceClosePhase("view-rebuild-end", views.IndexOf(view));
                 }
                 var retained = selection is { } target && AllThumbs().Any(t => t.Identity == target)

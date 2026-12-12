@@ -1,0 +1,48 @@
+#if AMON_PRODUCTION
+using System.Text;
+using System.Text.Json;
+using WindowScatter;
+using Xunit;
+
+public sealed class ProductionPreferencesTests : IDisposable
+{
+    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("AmonProfileFixture-");
+    private string Canonical => Path.Combine(root.FullName, "MissionView", "settings.json");
+    private string Old => Path.Combine(root.FullName, "MissionView", "RustPersonalPreview", "settings.json");
+    private JsonSettingsStore Store => new(root.FullName);
+
+    [Fact]
+    public void ImportKeepsTheOldFileAndDoesNotTransferPermissionForSystemActions()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Old)!);
+        File.WriteAllText(Old, """{"Hotkey":"Ctrl+F12","RunOnStartup":true,"InstallUpdatesAutomatically":true}""", Encoding.Unicode);
+        byte[] before = File.ReadAllBytes(Old);
+        var imported = Store.Load();
+        Assert.Equal("Ctrl+F12", imported.Hotkey);
+        Assert.False(imported.RunOnStartup);
+        Assert.False(imported.InstallUpdatesAutomatically);
+        Assert.Equal(before, File.ReadAllBytes(Old));
+        File.WriteAllText(Old, "{");
+        Assert.Equal(imported.Hotkey, Store.Load().Hotkey);
+    }
+
+    [Fact]
+    public void ExistingCanonicalProfileWinsWithoutRewriteAndCorruptionDoesNotCauseFallback()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Old)!);
+        File.WriteAllText(Old, "{}");
+        File.WriteAllText(Canonical, """{"Hotkey":"Win+F12","RunOnStartup":true}""", Encoding.Unicode);
+        byte[] before = File.ReadAllBytes(Canonical);
+        var current = Store.Load();
+        Assert.True(current.RunOnStartup);
+        Assert.Equal("Win+F12", current.Hotkey);
+        Assert.Equal(before, File.ReadAllBytes(Canonical));
+        File.WriteAllText(Canonical, "{");
+        Assert.ThrowsAny<JsonException>(() => Store.Load());
+        Assert.Equal("{", File.ReadAllText(Canonical));
+        Assert.Equal("{}", File.ReadAllText(Old));
+    }
+
+    public void Dispose() => root.Delete(true);
+}
+#endif

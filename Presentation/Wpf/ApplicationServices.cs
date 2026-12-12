@@ -8,7 +8,8 @@ internal sealed class ApplicationServices
     public AppSettings Settings { get; }
     public PreferencesService Preferences { get; }
     public OverviewSession Overview { get; } = new();
-    public OverviewDesktopState Desktops { get; } = new(new UnavailableOverviewDesktops());
+    public OverviewDesktopState Desktops { get; }
+    internal ShortcutDesktopSwitch DesktopSwitch { get; }
     public WindowActivation Activation { get; } = new();
     public DesktopToggle Desktop { get; } = new();
     public WindowTransfer Transfer { get; } = new();
@@ -18,11 +19,16 @@ internal sealed class ApplicationServices
     internal ApplicationServices(JsonSettingsStore store)
     {
         Settings = store.Load();
+        DesktopSwitch = new ShortcutDesktopSwitch(new ExplorerDesktopMetadata());
+        DesktopSwitch.SetEnabled(Settings.EnableVirtualDesktopStrip);
+        Desktops = new(DesktopSwitch);
+        Overview.Interaction.SessionEnded += Desktops.Close;
         Preferences = new(Settings, store.Save);
         Shortcut = new(Overview.Interaction,
             () => Activation.Capture(Win32Interop.GetForegroundWindow()), Activation.CaptureUnderPointer);
     }
 
+#if !RUST_HYBRID_UI
     internal UpdateController CreateUpdates(Action shutdown, Dispatcher dispatcher)
     {
         var version = typeof(ApplicationServices).Assembly.GetName().Version
@@ -32,4 +38,5 @@ internal sealed class ApplicationServices
         return new(new UpdateService(isInstalled: UpdateInstaller.IsInstalled), current, shutdown, UpdateInstaller.Start,
             new DispatcherSynchronizationContext(dispatcher), UpdateInstaller.IsSupported, UpdateInstaller.StartAndRestart);
     }
+#endif
 }

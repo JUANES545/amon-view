@@ -94,9 +94,9 @@ public class OverviewFeatureTests
     {
         var desktop = new DesktopToggle();
         int requests = 0;
-        Assert.True(desktop.TryToggle(() => requests++));
+        Assert.True(desktop.TryToggle(() => requests++, restoring: false));
         Assert.True(desktop.RestorePending);
-        Assert.True(desktop.TryToggle(() => requests++));
+        Assert.True(desktop.TryToggle(() => requests++, restoring: true));
         Assert.False(desktop.RestorePending);
         Assert.Equal(2, requests);
     }
@@ -105,10 +105,10 @@ public class OverviewFeatureTests
     public void FailedShellRequestDoesNotPretendToChangeDesktopState()
     {
         var desktop = new DesktopToggle();
-        Assert.False(desktop.TryToggle(() => throw new COMException("denied")));
+        Assert.False(desktop.TryToggle(() => throw new COMException("denied"), restoring: false));
         Assert.False(desktop.RestorePending);
-        Assert.True(desktop.TryToggle(() => { }));
-        Assert.False(desktop.TryToggle(() => throw new COMException("denied")));
+        Assert.True(desktop.TryToggle(() => { }, restoring: false));
+        Assert.False(desktop.TryToggle(() => throw new COMException("denied"), restoring: true));
         Assert.True(desktop.RestorePending);
     }
 }

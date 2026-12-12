@@ -1,0 +1,55 @@
+<Project>
+  <PropertyGroup>
+    <_RustProject>$(MSBuildThisFileDirectory)</_RustProject>
+    <_RustStage>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'native-overview'))</_RustStage>
+    <_RustDll>$(_RustStage)amon_navigation.dll</_RustDll>
+    <_RustFingerprint>$(_RustStage)sha256.txt</_RustFingerprint>
+    <_RustFeatures Condition="'$(RustPersonalPreview)' == 'true'">--features personal-tray,personal-overview,personal-settings,personal-windows,personal-lifecycle</_RustFeatures>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(_RustFingerprint)" LogicalName="RustOverview.Sha256" />
+    <None Include="$(_RustDll)" Link="amon_navigation.dll" CopyToOutputDirectory="Always" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
+  <Target Name="BuildRustOverview" BeforeTargets="PrepareForBuild" Condition="!$(MSBuildProjectName.EndsWith('_wpftmp'))">
+    <Error Condition="'$(OS)' != 'Windows_NT' or '$(PlatformTarget)' != 'x64' or ('$(RuntimeIdentifier)' != '' and '$(RuntimeIdentifier)' != 'win-x64')"
+           Text="The Rust overview engine requires a Windows x64 build." />
+    <PropertyGroup>
+      <_ExpectedOut>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)','bin','RustOverview','$(Configuration)','$(TargetFramework)','win-x64'))</_ExpectedOut>
+      <_ExpectedOut Condition="'$(RustPersonalPreview)' == 'true'">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)','obj','rp','$(RustPreviewBuildId)','b','$(Configuration)','$(TargetFramework)','win-x64'))</_ExpectedOut>
+      <_ActualOut>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)','$(OutDir)'))</_ActualOut>
+    </PropertyGroup>
+    <Error Condition="'$(MSBuildProjectName)' == 'WindowScatter' and '$(_ActualOut)' != '$(_ExpectedOut)'"
+           Text="Build the Rust WPF variant in its isolated output folder $(_ExpectedOut). Remove output path overrides." />
+    <Exec Command="rustc --print host-tuple" ConsoleToMSBuild="true" StandardOutputImportance="Low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_RustHost" />
+    </Exec>
+    <Error Condition="'$(_RustHost)' != 'x86_64-pc-windows-gnu' and '$(_RustHost)' != 'x86_64-pc-windows-msvc'"
+           Text="Install or select an x64 Windows Rust toolchain before building the opt-in engine (found '$(_RustHost)')." />
+    <!-- A copied or timestamp-preserved DLL must not become the trusted input to a new app fingerprint. -->
+    <Exec WorkingDirectory="$(_RustProject)"
+          Command="cargo clean --locked --offline --release -p amon_navigation --target $(_RustHost) --target-dir &quot;$(_RustStage)cargo&quot;" />
+    <Exec WorkingDirectory="$(_RustProject)"
+          Command="cargo build --locked --offline --release $(_RustFeatures) --target $(_RustHost) --target-dir &quot;$(_RustStage)cargo&quot;" />
+    <PropertyGroup>
+      <_CargoDll>$(_RustStage)cargo\$(_RustHost)\release\amon_navigation.dll</_CargoDll>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_CargoDll)')" Text="Cargo did not produce the expected overview DLL: $(_CargoDll)" />
+    <Copy SourceFiles="$(_CargoDll)" DestinationFiles="$(_RustDll)" />
+    <GetFileHash Files="$(_CargoDll)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_RustHash" />
+    </GetFileHash>
+    <WriteLinesToFile File="$(_RustFingerprint)" Lines="$(_RustHash)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="VerifyRustOverviewCopy" AfterTargets="Build" Condition="!$(MSBuildProjectName.EndsWith('_wpftmp'))">
+    <Error Condition="!Exists('$(TargetDir)amon_navigation.dll')" Text="Missing Rust overview DLL beside $(TargetPath)." />
+    <GetFileHash Files="$(TargetDir)amon_navigation.dll" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_CopiedRustHash" />
+    </GetFileHash>
+    <Error Condition="'$(_CopiedRustHash)' != '$(_RustHash)'" Text="Stale Rust overview DLL in $(TargetDir). Rebuild this variant." />
+  </Target>
+  <Target Name="RejectRustOverviewPublish" BeforeTargets="PrepareForPublish;Publish">
+    <Error Text="This research engine is not distributable. Publish the default Amon View production application instead." />
+  </Target>
+</Project>

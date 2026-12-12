@@ -53,7 +53,7 @@ public class OverviewHotkeyTests
         var hotkeys = native.Create();
         Assert.True(hotkeys.TryInitialize("Win+F12", out _));
         int calls = native.Calls;
-        Assert.True(hotkeys.TryApply("win+f12", false, out _));
+        Assert.True(hotkeys.TryApply("win+f12", out _));
         Assert.Equal(calls, native.Calls);
         Assert.Equal(2, native.Registered.Count);
     }
@@ -64,7 +64,7 @@ public class OverviewHotkeyTests
         var native = new NativeDouble();
         var hotkeys = native.Create();
         Assert.True(hotkeys.TryInitialize("Win+F12", out _));
-        Assert.True(hotkeys.TryApply("Win+Alt+F12", false, out _));
+        Assert.True(hotkeys.TryApply("Win+Alt+F12", out _));
         Assert.False(hotkeys.MatchesNormal(0x7B, 8));
         Assert.False(hotkeys.MatchesAppExpose(0x7B, 12));
         Assert.True(hotkeys.MatchesNormal(0x7B, 10));
@@ -80,7 +80,7 @@ public class OverviewHotkeyTests
         Assert.True(hotkeys.TryInitialize("Win+F12", out _));
         var before = native.Registered.OrderBy(p => p.Key).ToArray();
         native.Allow = (_, key) => key != OverviewHotkey.Parse("Win+Shift+F1");
-        Assert.False(hotkeys.TryApply("Win+F1", false, out var error));
+        Assert.False(hotkeys.TryApply("Win+F1", out var error));
         Assert.Contains("previous shortcuts are unchanged", error);
         Assert.Equal(before, native.Registered.OrderBy(p => p.Key).ToArray());
         Assert.True(hotkeys.MatchesNormal(0x7B, 8));
@@ -100,21 +100,16 @@ public class OverviewHotkeyTests
     }
 
     [Fact]
-    public void InheritedShiftNormalSurvivesUnchangedSaveAndRollbackButNewShiftIsRejected()
+    public void ShiftOverviewRegistersOnlyItselfAndReleasesThePreviousDerivedShortcut()
     {
         var native = new NativeDouble();
         var hotkeys = native.Create();
-        Assert.True(hotkeys.TryInitialize("Win+Shift+F12", out var warning));
-        Assert.Contains("includes Shift", warning);
-        Assert.True(hotkeys.MatchesNormal(0x7B, 12));
-        Assert.False(hotkeys.MatchesAppExpose(0x7B, 12));
-        Assert.True(hotkeys.TryApply("win+shift+f12", false, out _));
-        Assert.True(hotkeys.TryApply("Win+F12", false, out _));
-        Assert.True(hotkeys.TryApply("Win+Shift+F12", false, out _));
-        Assert.True(hotkeys.TryApply("Win+F1", false, out _));
-        Assert.True(hotkeys.TryApply("Win+Shift+F12", false, out _));
-        Assert.False(hotkeys.TryApply("Win+Shift+F2", false, out _));
-        Assert.True(hotkeys.MatchesNormal(0x7B, 12));
+        Assert.True(hotkeys.TryInitialize("Win+F12", out var error), error);
+        Assert.True(hotkeys.MatchesAppExpose(0x7B, 12));
+        Assert.True(hotkeys.TryApply("Win+Shift+F2", out error), error);
+        Assert.Empty(error);
+        Assert.True(hotkeys.MatchesNormal(0x71, 12));
+        Assert.Null(hotkeys.AppExpose);
         Assert.Single(native.Registered);
     }
 
@@ -125,13 +120,13 @@ public class OverviewHotkeyTests
         var hotkeys = native.Create();
         Assert.True(hotkeys.TryInitialize("Win+F12", out _));
         native.Allow = (_, _) => false;
-        Assert.False(hotkeys.TryApply("Win+F1", false, out var error));
+        Assert.False(hotkeys.TryApply("Win+F1", out var error));
         Assert.Contains("rollback", error);
         Assert.True(hotkeys.IsFaulted);
         Assert.Null(hotkeys.Normal);
         Assert.Null(hotkeys.AppExpose);
         native.Allow = (_, _) => true;
-        Assert.True(hotkeys.TryApply("Win+F12", false, out _));
+        Assert.True(hotkeys.TryApply("Win+F12", out _));
         Assert.False(hotkeys.IsFaulted);
         Assert.True(hotkeys.Release());
         Assert.Empty(native.Registered);
@@ -147,15 +142,15 @@ public class OverviewHotkeyTests
         Assert.True(hotkeys.MatchesNormal('W', 8));
         Assert.True(hotkeys.MatchesAppExpose('W', 12));
         Assert.Empty(native.Registered);
-        Assert.True(hotkeys.TryApply("Win+W", false, out var sameWarning));
+        Assert.True(hotkeys.TryApply("Win+W", out var sameWarning));
         Assert.Empty(sameWarning);
-        Assert.True(hotkeys.TryApply("Win+F1", false, out _));
+        Assert.True(hotkeys.TryApply("Win+F1", out _));
         Assert.True(hotkeys.MatchesNormal(0x70, 8));
-        Assert.True(hotkeys.TryApply("Win+W", false, out _));
+        Assert.True(hotkeys.TryApply("Win+W", out _));
         native.Allow = (_, _) => true;
-        Assert.True(hotkeys.TryApply("Win+F1", false, out _));
+        Assert.True(hotkeys.TryApply("Win+F1", out _));
         Assert.Equal(2, native.Registered.Count);
-        Assert.True(hotkeys.TryApply("Win+W", false, out var rollbackWarning));
+        Assert.True(hotkeys.TryApply("Win+W", out var rollbackWarning));
         Assert.Empty(rollbackWarning);
         Assert.True(hotkeys.MatchesNormal('W', 8));
         Assert.Equal(2, native.Registered.Count);
@@ -168,7 +163,7 @@ public class OverviewHotkeyTests
         var hotkeys = native.Create(() => true);
         Assert.True(hotkeys.TryInitialize("Win+F12", out _));
         int calls = native.Calls;
-        Assert.True(hotkeys.TryApply("Win+F12", false, out var warning));
+        Assert.True(hotkeys.TryApply("Win+F12", out var warning));
         Assert.Empty(warning);
         Assert.Equal(calls, native.Calls);
         Assert.True(hotkeys.MatchesNormal(0x7B, 8));
@@ -192,7 +187,7 @@ public class OverviewHotkeyTests
         var hotkeys = native.Create();
         Assert.True(hotkeys.TryInitialize("Win+F12", out _));
         var before = native.Registered.OrderBy(p => p.Key).ToArray();
-        Assert.False(hotkeys.TryApply(invalid, false, out var error));
+        Assert.False(hotkeys.TryApply(invalid, out var error));
         Assert.NotEmpty(error);
         Assert.Equal(before, native.Registered.OrderBy(p => p.Key).ToArray());
         Assert.True(hotkeys.MatchesNormal(0x7B, 8));

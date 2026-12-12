@@ -427,5 +427,9 @@ FodyWeavers.xsd
 
 # Local application state and diagnostics
 settings.json
+desktop-labels.sqlite
+desktop-labels.sqlite-*
 window-enumeration-diagnostics*.json
 enumeration-diagnostic.json
+
+/Infrastructure/AmonEngine/target/

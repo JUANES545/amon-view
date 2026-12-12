@@ -1,11 +1,52 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Encodings.Web;
+#if RUST_HYBRID_UI
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+#endif
 
 namespace WindowScatter
 {
     internal sealed class JsonSettingsStore
     {
+#if RUST_HYBRID_UI
+        private readonly string localAppData;
+        internal JsonSettingsStore(string localAppData) => this.localAppData = localAppData;
+        internal static JsonSettingsStore ForCurrentUser() => new(LocalAppData());
+
+        [DllImport(RustOverviewLibrary.Name, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern uint amon_preferences_open(string directory, int length, out SafeFileHandle handle, out int seed);
+        [DllImport(RustOverviewLibrary.Name, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern uint amon_preferences_write(string directory, int length, byte[] bytes, int size, int overwrite);
+
+        internal AppSettings Load()
+        {
+            uint error = amon_preferences_open(localAppData, localAppData.Length, out var file, out int seed);
+            AppSettings settings;
+            using (file)
+            {
+                if (error != 0) throw new IOException($"Could not open Amon View preferences (Windows error {error}).");
+                if (file.IsInvalid) settings = new AppSettings();
+                else
+                {
+                    using var stream = new FileStream(file, FileAccess.Read);
+                    using var reader = new StreamReader(stream);
+                    settings = Parse(reader.ReadToEnd(), "Amon View profile");
+                }
+            }
+            if (seed != 0)
+            {
+#if AMON_PRODUCTION
+                // Importing an old preview is not permission to register startup or install an update.
+                settings.RunOnStartup = false;
+                settings.InstallUpdatesAutomatically = false;
+#endif
+                Write(settings, overwrite: false);
+            }
+            return settings;
+        }
+#else
         private readonly string path, legacyPath;
 
         internal JsonSettingsStore(string path, string legacyPath)
@@ -14,16 +55,8 @@ namespace WindowScatter
             this.legacyPath = legacyPath;
         }
 
-        internal static JsonSettingsStore ForCurrentUser() => new(UserSettingsPath(),
+        internal static JsonSettingsStore ForCurrentUser() => new(Path.Combine(LocalAppData(), "MissionView", "settings.json"),
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.json"));
-
-        private static string UserSettingsPath()
-        {
-            string directory = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (string.IsNullOrWhiteSpace(directory))
-                throw new IOException("Windows did not provide a local application data directory.");
-            return Path.Combine(directory, "MissionView", "settings.json");
-        }
 
         internal AppSettings Load()
         {
@@ -42,8 +75,25 @@ namespace WindowScatter
             catch (FileNotFoundException) { return null; }
             catch (DirectoryNotFoundException) { return null; }
 
-            var settings = JsonSerializer.Deserialize<AppSettings>(json)
+            return Parse(json, path);
+        }
+#endif
+        private static string LocalAppData()
+        {
+            string directory = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(directory))
+                throw new IOException("Windows did not provide a local application data directory.");
+            return directory;
+        }
+
+        private static AppSettings Parse(string json, string path)
+        {
+            using var document = JsonDocument.Parse(json);
+            var settings = document.RootElement.Deserialize<AppSettings>()
                 ?? throw new InvalidDataException($"Settings must be a JSON object: {path}");
+            // Existing profiles that omitted Hotkey used the old default.
+            if (!document.RootElement.TryGetProperty(nameof(AppSettings.Hotkey), out _))
+                settings.Hotkey = "Win+W";
             settings.Validate();
             return settings;
         }
@@ -56,15 +106,19 @@ namespace WindowScatter
         private void Write(AppSettings settings, bool overwrite)
         {
             settings.Validate();
+            var options = new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            };
+#if RUST_HYBRID_UI
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(settings, options);
+            uint error = amon_preferences_write(localAppData, localAppData.Length, bytes, bytes.Length, overwrite ? 1 : 0);
+            if (error != 0) throw new IOException($"Could not write Amon View preferences (Windows error {error}).");
+#else
             string? temporaryPath = null;
             try
             {
-                var options = new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-                };
-
                 string json = JsonSerializer.Serialize(settings, options);
                 string directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
                 Directory.CreateDirectory(directory);
@@ -93,6 +147,7 @@ namespace WindowScatter
                     }
                 }
             }
+#endif
         }
 
     }

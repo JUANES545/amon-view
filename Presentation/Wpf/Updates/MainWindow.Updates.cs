@@ -6,6 +6,19 @@ namespace WindowScatter;
 
 public partial class MainWindow
 {
+#if RUST_HYBRID_UI
+    private static UIElement CreateUpdateControls() => new TextBlock
+    {
+#if AMON_PRODUCTION
+        Text = "Updates are installed manually. Amon View does not download or run installers.",
+#else
+        Text = "This personal Rust preview does not check for or install updates.",
+#endif
+        TextWrapping = TextWrapping.Wrap
+    };
+
+    private static void ApplyAutomaticUpdatesPreference() { }
+#else
     private UpdateController? updateController;
     private DispatcherTimer? automaticUpdateTimer;
     private System.Windows.Forms.ToolStripMenuItem? updatesTrayItem;
@@ -89,4 +102,5 @@ public partial class MainWindow
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
+#endif
 }

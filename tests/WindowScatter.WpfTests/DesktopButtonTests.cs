@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
@@ -14,6 +15,355 @@ using Xunit;
 
 public class DesktopButtonTests
 {
+    private static DesktopRailPlacement Position(VirtualDesktopStrip strip, double width, double bottom, double height = 700, double aspect = 16d / 9)
+    {
+        var p = strip.Layout(width, height, aspect, strip.FontScale, strip.DesktopCount, strip.HasCreate, bottom, 12);
+        strip.Position(p); strip.Measure(new(width, height));
+        return p;
+    }
+    [Fact]
+    public void LostMonitorResetsDwellButNotCooldownAndDoesNotCatchActionErrors() => RunSta(() =>
+    {
+        int triggers = 0;
+        var settings = new AppSettings { HotCornerPosition = "TopLeft", HotCornerDelay = 0 };
+        var manager = new HotCornerManager(settings, () => triggers++);
+        var bounds = new MonitorHelper.MonitorBounds { Left = -1600, Width = 1600, Height = 900 };
+        void Sample() => manager.Sample(-1600, 0, (_, _) => bounds);
+        void Unplug() => manager.Sample(-1600, 0, (_, _) => throw new System.ComponentModel.Win32Exception(1461));
+        Sample(); Unplug(); Sample();
+        Assert.Equal(0, triggers);
+        Sample();
+        Assert.Equal(1, triggers);
+        Unplug(); Sample(); Sample();
+        Assert.Equal(1, triggers);
+        Assert.Throws<InvalidOperationException>(() => manager.Sample(-1600, 0, (_, _) => throw new InvalidOperationException()));
+        var faultyAction = new HotCornerManager(settings, () => throw new System.ComponentModel.Win32Exception(5));
+        faultyAction.Sample(-1600, 0, (_, _) => bounds);
+        Assert.Throws<System.ComponentModel.Win32Exception>(() => faultyAction.Sample(-1600, 0, (_, _) => bounds));
+    });
+
+    [Theory]
+    [InlineData("TopLeft", -1600, -100, -1601, -100)]
+    [InlineData("TopLeft", -1600, -100, -1600, -101)]
+    [InlineData("TopRight", -1, -100, 0, -100)]
+    [InlineData("BottomLeft", -1600, 799, -1600, 800)]
+    public void PointOutsideNearestMonitorBreaksCornerEntry(string corner, int x, int y, int outsideX, int outsideY) => RunSta(() =>
+    {
+        int triggers = 0;
+        var manager = new HotCornerManager(new AppSettings { HotCornerPosition = corner, HotCornerDelay = 0 }, () => triggers++);
+        var bounds = new MonitorHelper.MonitorBounds { Left = -1600, Top = -100, Width = 1600, Height = 900 };
+        void Sample(int px, int py) => manager.Sample(px, py, (_, _) => bounds);
+
+        Sample(x, y);
+        Sample(outsideX, outsideY);
+        Sample(outsideX, outsideY);
+        Sample(x, y);
+        Assert.Equal(0, triggers);
+        Sample(x, y);
+        Assert.Equal(1, triggers);
+    });
+
+    [Theory]
+    [InlineData(2, 0, 1600)]      // Adjacent monitor.
+    [InlineData(2, -1600, 1600)]  // Replacement at the same bounds.
+    [InlineData(1, -1600, 1440)]  // Same monitor after a resize.
+    public void ChangedMonitorContextStartsNewEntryWithoutClearingCooldown(int handle, int left, int width) => RunSta(() =>
+    {
+        int triggers = 0;
+        var manager = new HotCornerManager(new AppSettings { HotCornerPosition = "TopLeft", HotCornerDelay = 0 }, () => triggers++);
+        void Sample(int id, int origin, int w) => manager.Sample(origin, 0, (_, _) => new MonitorHelper.MonitorBounds
+        {
+            Handle = (IntPtr)id, Left = origin, Width = w, Height = 900
+        });
+
+        Sample(1, -1600, 1600);
+        Sample(handle, left, width);
+        Assert.Equal(0, triggers);
+        Sample(handle, left, width);
+        Assert.Equal(1, triggers);
+        Sample(1, -1600, 1600);
+        Sample(1, -1600, 1600);
+        Assert.Equal(1, triggers);
+    });
+
+    [Fact]
+    public void WallpaperSharingViolationsAreRetryableButMissingAndDeniedFilesAreTerminal()
+    {
+        Assert.True(DesktopWallpaperImages.IsTransient(new System.IO.IOException(null, unchecked((int)0x80070020))));
+        Assert.False(DesktopWallpaperImages.IsTransient(new System.IO.FileNotFoundException()));
+        Assert.False(DesktopWallpaperImages.IsTransient(new System.IO.IOException(null, unchecked((int)0x80070005))));
+    }
+
+    [Theory]
+    [InlineData(@"C:\Pictures\Desktop.jpg", true)]
+    [InlineData(@"D:\Pictures\Desktop.PNG", true)]
+    [InlineData(@"\\server\share\Desktop.jpg", false)]
+    [InlineData(@"\\?\C:\Pictures\Desktop.jpg", false)]
+    [InlineData(@"C:\Pictures\..\Desktop.jpg", false)]
+    [InlineData(@"C:\Pictures\Desktop.jpg:payload", false)]
+    [InlineData(@"C:\Pictures\Desktop.gif", false)]
+    public void DesktopWallpaperRejectsPathsBeforeOpeningFiles(string path, bool candidate)
+        => Assert.Equal(candidate, DesktopWallpaperImages.IsCandidatePath(path));
+
+    [Fact]
+    public void InertPictureIncludesItsDisabledImageSlotButNotItsEditableCaption() => RunSta(() =>
+    {
+        var face = new DesktopRailButton("Desktop 1", false, true, false);
+        var tile = new DesktopTile(face);
+        var p = DesktopRailPlacement.Fit(540, 960, 9d / 16, 13, 17, 3, true, 0, 12, 72);
+        tile.Place(p, 13); tile.Measure(new(p.CardWidth,p.CardHeight));
+        tile.Arrange(new Rect(0,0,p.CardWidth,p.CardHeight));
+        Assert.True(tile.IsInertPicture(new(1, p.ImageHeight / 2)));
+        Assert.False(tile.IsInertPicture(new(1, p.CardHeight - 8)));
+        var editor = tile.Edit("Original");
+        editor.Text = "Unsaved";
+        tile.SetPalette(true); tile.SetValidation("Duplicate");
+        Assert.Equal(2, editor.BorderThickness.Left);
+        Assert.Same(SystemColors.WindowTextBrush, editor.BorderBrush);
+        Assert.Equal("Unsaved", editor.Text);
+        tile.SetValidation(null);
+        Assert.Equal(1, editor.BorderThickness.Left);
+        Assert.Same(SystemColors.HighlightBrush, editor.BorderBrush);
+    });
+
+    [Fact]
+    public void FullInventorySearchAndUltrawideAlterTheActualRequiredBand() => RunSta(() =>
+    {
+        var strip = new VirtualDesktopStrip();
+        DesktopRailPlacement Space(double w, double h, int count, double search = 0, double right = 12) =>
+            strip.Layout(w, h, w / h, 13, count, true, search, right);
+        var initial = Space(1280, 720, 3);
+        var full = Space(1280, 720, 12);
+        Assert.True(full.Bottom > initial.Bottom);
+        Assert.True(full.Top >= 68);
+        var searching = Space(1280, 720, 12, 118, 144);
+        Assert.True(searching.Top >= 126);
+        Assert.True(searching.Bottom > full.Bottom);
+        Assert.Equal(initial, Space(1280, 720, 3));
+        var wide = Space(2560, 720, 3);
+        Assert.True(wide.Bottom < initial.Bottom && wide.ImageHeight < initial.ImageHeight);
+        Assert.Equal(32d / 9, wide.ImageWidth / wide.ImageHeight, 5);
+    });
+
+    [Fact]
+    public void DesktopStripYieldsToVisibleSearchWithoutMovingTheSearchPanel()
+        => RunSta(() =>
+        {
+            Guid id = Guid.NewGuid();
+            var strip = new VirtualDesktopStrip();
+            Canvas.SetTop(strip, 64);
+            strip.Render(new DesktopSnapshot([id], id, "test"), pending: false);
+
+            double searchBottom = WindowLayoutCalculator.ToolbarHeight + VirtualDesktopStrip.SearchMaxHeight;
+            var withSearch = Position(strip, 320, searchBottom);
+            Assert.Equal(searchBottom + 8, Canvas.GetTop(strip));
+            Assert.True(Canvas.GetTop(strip) + strip.DesiredSize.Height < withSearch.Bottom);
+            Position(strip, 320, 0);
+            Assert.InRange(Canvas.GetTop(strip), 5, 16);
+        });
+
+    [Fact]
+    public void VirtualDesktopStripsCenterPerDisplayAndShowOneNonActionableActiveDesktop()
+        => RunSta(() =>
+        {
+            Guid[] ids = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+            var snapshot = new DesktopSnapshot(ids, ids[1], "test");
+            var strips = new[] { new VirtualDesktopStrip(), new VirtualDesktopStrip() };
+            foreach (var (strip, width) in strips.Zip(new[] { 1440d, 320d }))
+            {
+                var host = new Canvas();
+                host.Children.Add(strip);
+                Canvas.SetTop(strip, 64);
+                strip.Render(snapshot, pending: false);
+                var placed = Position(strip, width, 36);
+                host.Measure(new Size(width, 300));
+                host.Arrange(new Rect(0, 0, width, 300));
+                host.UpdateLayout();
+                double left = Canvas.GetLeft(strip);
+                Assert.Equal(width, 2 * left + strip.ActualWidth, precision: 0);
+                Assert.True(left >= 12);
+                Assert.Equal(placed.Top, Canvas.GetTop(strip));
+                Assert.Equal(SystemParameters.HighContrast ? SystemColors.WindowColor : SharedBrushes.Graphite.Color,
+                    Assert.IsType<SolidColorBrush>(strip.Background).Color);
+
+                var scroll = Assert.Single(Assert.IsType<DockPanel>(strip.Child).Children.OfType<ScrollViewer>());
+                Assert.Equal(width < 400 ? Visibility.Visible : Visibility.Collapsed,
+                    scroll.ComputedHorizontalScrollBarVisibility);
+                Assert.Equal(width < 400, scroll.ScrollableWidth > 0);
+                var cards = Assert.IsType<StackPanel>(scroll.Content);
+                Assert.Equal(3, cards.Children.Count);
+                for (int i = 0; i < cards.Children.Count; i++)
+                {
+                    var card = Assert.IsType<DesktopTile>(cards.Children[i]);
+                    Assert.False(card.Focusable);
+                    Assert.Null(card.Tag);
+                    var face = card.Face;
+                    var peer = UIElementAutomationPeer.CreatePeerForElement(face)!;
+                    Assert.Equal(i == 1 ? "Desktop 2, current desktop" : $"Desktop {i + 1}", peer.GetName());
+                    Assert.Null(peer.GetPattern(PatternInterface.Invoke));
+                    Assert.Equal(i == 1, face.IsCurrent);
+                    Assert.False(face.IsEnabled);
+                }
+            }
+        });
+
+    [Fact]
+    public void ReservedBandClearsScrolledCardsAndMaximizedWindowAtHighDpi()
+        => RunSta(() =>
+        {
+            const double dpi = 2.25, width = 1920, height = 1200, shelf = 72;
+            Assert.True(VirtualDesktopStrip.FitsDisplay(width / dpi, height / dpi));
+            Assert.False(VirtualDesktopStrip.FitsDisplay(width / dpi, 300));
+            var strip = new VirtualDesktopStrip();
+            var ids = Enumerable.Range(0, 12).Select(_ => Guid.NewGuid()).ToArray();
+            strip.Render(new DesktopSnapshot(ids, ids[0], "test"), pending: false);
+            double band = Position(strip, width / dpi, WindowLayoutCalculator.ToolbarHeight + VirtualDesktopStrip.SearchMaxHeight, height / dpi, width / height).Bottom;
+            strip.Arrange(new Rect(strip.DesiredSize));
+            double stripBottom = (Canvas.GetTop(strip) + strip.ActualHeight) * dpi;
+            var source = new WindowInfo
+            {
+                WasMaximized = true, OriginalRect = new() { Right = (int)width, Bottom = (int)height }
+            };
+            double contentBottom = height - shelf * dpi;
+            var calculator = new WindowLayoutCalculator();
+            var normal = Assert.Single(calculator.CalculateLayouts([source], width, contentBottom, dpi, "Large"));
+            var reserved = Assert.Single(calculator.CalculateLayouts([source], width, contentBottom, dpi, "Large",
+                band));
+            Assert.True(normal.Y < stripBottom);
+            Assert.True(reserved.Y - 5 * dpi > stripBottom);
+            Assert.True(reserved.Y + reserved.Height < contentBottom);
+            Assert.Equal(0, reserved.Window.OriginalRect.Top);
+            Assert.Equal(height, reserved.Window.OriginalRect.Bottom);
+            Assert.True(OverviewPreview.Fit(width, height, width, contentBottom,
+                band * dpi, dpi).Y > stripBottom);
+        });
+
+    [Fact]
+    public void MissingSnapshotRemovesAllCardsAndCreationWithoutReservingNoticeSpace()
+        => RunSta(() =>
+        {
+            Guid id = Guid.NewGuid();
+            var strip = new VirtualDesktopStrip();
+            Canvas.SetTop(strip, 64);
+            strip.Render(new DesktopSnapshot([id], id, "test"), pending: false, createDesktop: _ => Task.CompletedTask);
+            var formerCards = strip.Cards;
+            strip.Render(null, pending: false, createDesktop: _ => Task.CompletedTask);
+            Position(strip, 240, 36);
+            strip.Measure(new Size(240, 300));
+            Assert.Equal(new Size(), strip.DesiredSize);
+            Assert.Null(strip.Child);
+            Assert.Null(strip.FirstAction);
+            Assert.Empty(formerCards.Children);
+
+            Assert.Equal(Visibility.Collapsed, strip.Visibility);
+            Position(strip, 240, 110);
+            Assert.Equal(64d, Canvas.GetTop(strip));
+        });
+
+    [Fact]
+    public void VirtualDesktopStripPassesTheDisplayedSnapshotAndDesktopIdOnlyForActionableCards()
+        => RunSta(() =>
+        {
+            Guid[] ids = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+            var snapshot = new DesktopSnapshot(ids, ids[0], "test");
+            var strip = new VirtualDesktopStrip();
+            DesktopSnapshot? selected = null;
+            Guid target = Guid.Empty;
+            strip.Render(snapshot, pending: false, switchDesktop: (displayed, id) =>
+            {
+                selected = displayed;
+                target = id;
+                return Task.CompletedTask;
+            }, canSwitchTo: (displayed, id) => AdjacentDesktopHop.Plan(displayed, displayed, id) is not null);
+            using var source = new System.Windows.Interop.HwndSource(new("Synthetic desktop rail") { WindowStyle = 0 });
+            source.RootVisual = strip;
+            Position(strip, 1200, 0); strip.Arrange(new Rect(strip.DesiredSize)); strip.UpdateLayout();
+            Assert.False(((DesktopTile)strip.Cards.Children[0]).Face.Actionable);
+            Assert.False(((DesktopTile)strip.Cards.Children[2]).Face.Actionable);
+            var button = ((DesktopTile)strip.Cards.Children[1]).Face;
+            var peer = UIElementAutomationPeer.CreatePeerForElement(button)!;
+            Assert.Equal("Desktop 2", peer.GetName());
+            Assert.NotNull(peer.GetPattern(PatternInterface.Invoke));
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
+            Assert.Same(snapshot, selected);
+            Assert.Equal(ids[1], target);
+            int calls = 0;
+            strip.Render(snapshot, pending: true, switchDesktop: (_, _) => { calls++; return Task.CompletedTask; },
+                canSwitchTo: (displayed, id) => AdjacentDesktopHop.Plan(displayed, displayed, id) is not null,
+                pendingTarget: ids[1]);
+            Assert.True(button.IsWaiting);
+            Assert.Equal("Desktop 2", AutomationProperties.GetName(button));
+            Assert.Equal("Switching desktop", AutomationProperties.GetItemStatus(button));
+            Assert.True(((DesktopTile)strip.Cards.Children[0]).Face.IsCurrent);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
+            Assert.Equal(0, calls);
+            strip.Render(snapshot with { Active = ids[1] }, pending: false);
+            Assert.False(((DesktopTile)strip.Cards.Children[0]).Face.IsCurrent);
+            Assert.True(((DesktopTile)strip.Cards.Children[1]).Face.IsCurrent);
+        });
+
+    [Fact]
+    public void VirtualDesktopCreationIsOneNamedButtonOutsideTheScrollingCards()
+        => RunSta(() =>
+        {
+            Guid[] ids = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+            var snapshot = new DesktopSnapshot(ids, ids[0], "test");
+            var strip = new VirtualDesktopStrip();
+            DesktopSnapshot? requested = null;
+            Task Create(DesktopSnapshot displayed) { requested = displayed; return Task.CompletedTask; }
+            strip.Render(snapshot, pending: false, createDesktop: Create);
+            Position(strip, 320, 0);
+            strip.Arrange(new Rect(strip.DesiredSize));
+            strip.UpdateLayout();
+            var rail = Assert.IsType<DockPanel>(strip.Child);
+            var add = Assert.Single(rail.Children.OfType<Button>());
+            var scroll = Assert.Single(rail.Children.OfType<ScrollViewer>());
+            Assert.Equal(Dock.Right, DockPanel.GetDock(add));
+            Assert.True(scroll.ScrollableWidth > 0);
+            Assert.True(add.ActualWidth >= 44);
+            Assert.Equal("New desktop", new ButtonAutomationPeer(add).GetName());
+            Assert.Equal(ids.Length, strip.Cards.Children.Count);
+            using var source = new System.Windows.Interop.HwndSource(new("Synthetic desktop creation") { WindowStyle = 0 });
+            source.RootVisual = strip;
+            add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, add));
+            Assert.Same(snapshot, requested);
+            strip.Render(snapshot, pending: true, createDesktop: Create, pendingTarget: Guid.Empty);
+            Assert.False(add.IsEnabled);
+            Assert.Equal("Creating desktop", AutomationProperties.GetItemStatus(add));
+            Assert.Equal(ids.Length, strip.Cards.Children.Count);
+        });
+
+    [Theory]
+    [InlineData(156, true, false, false)]
+    [InlineData(120, true, false, false)]
+    [InlineData(120, false, true, false)]
+    [InlineData(120, false, true, true)]
+    [InlineData(120, false, false, false)]
+    public void DesktopCaptionGlyphsStayCenteredOnTheFrame(double width, bool current, bool actionable, bool waiting)
+        => RunSta(() =>
+        {
+            var button = new DesktopRailButton("Desktop 12", false, current, actionable);
+            var tile = new DesktopTile(button);
+            tile.SetName("Desktop 12");
+            var p = new DesktopRailPlacement(0, 0, width, 105, width, width - 10, 64, 26, 4, 8);
+            tile.Place(p, 13);
+            tile.Measure(new(width, 105)); tile.Arrange(new(0, 0, width, p.CardHeight)); tile.UpdateLayout();
+            button.SetWaiting(waiting, motion: false);
+            static IEnumerable<GlyphRun> Runs(Drawing d) => d switch {
+                GlyphRunDrawing glyph => [glyph.GlyphRun],
+                DrawingGroup group => group.Children.SelectMany(Runs),
+                _ => []
+            };
+            var caption = (TextBlock)tile.NameButton.Content;
+            var runs = Runs(VisualTreeHelper.GetDrawing(caption)!).ToArray();
+            var origin = caption.TranslatePoint(new(), tile);
+            double left = origin.X + runs.Min(r => r.BaselineOrigin.X), right = origin.X + runs.Max(r => r.BaselineOrigin.X + r.AdvanceWidths.Sum());
+            double center = button.TranslatePoint(new(button.ActualWidth / 2, 0), tile).X;
+            Assert.InRange(Math.Abs((left + right) / 2 - center), 0, 1);
+            Assert.Null(button.ToolTip);
+            Assert.Equal("Rename Desktop 12", AutomationProperties.GetName(tile.NameButton));
+        });
+
     [Fact]
     public void DetachedChromeRetainsItsReadableForegroundAndFontWithoutTheOverviewHost()
         => RunSta(() =>
@@ -93,6 +443,31 @@ public class DesktopButtonTests
         });
 
     [Fact]
+    public void RailEnterNeedsANewPressAfterFocusLossDisableRemovalOrDeactivation() => RunSta(() =>
+    {
+        var a = new Button();
+        var b = new Button();
+        var stroke = new RailEnterStroke();
+        foreach (Action interrupt in new Action[] {
+            () => a.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, a, b)
+                { RoutedEvent = Keyboard.LostKeyboardFocusEvent }),
+            () => { a.IsEnabled = false; a.IsEnabled = true; },
+            () => a.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent, a)),
+            stroke.Disarm
+        })
+        {
+            stroke.Arm(a);
+            interrupt();
+            Assert.True(stroke.IsHeld);
+            stroke.Arm(a); // A second nonrepeat down is not a new press.
+            Assert.Null(stroke.Take(a));
+            stroke.Arm(a);
+            Assert.Same(a, stroke.Take(a));
+            Assert.Null(stroke.Take(a));
+        }
+    });
+
+    [Fact]
     public void DesktopActionCannotTakeTabFocusOrSpaceButRetainsAutomationInvoke()
         => RunSta(() =>
         {
@@ -100,7 +475,15 @@ public class DesktopButtonTests
             var content = (Canvas)host.FindName("ChromeCanvas");
             var thumbnails = Assert.IsType<OverviewThumbnailCanvas>(host.FindName("ScatterCanvas"));
             Assert.NotNull(UIElementAutomationPeer.CreatePeerForElement(thumbnails).GetPattern(PatternInterface.Selection));
-            var button = (Button)host.FindName("DesktopButton");
+            var button = (OverviewDesktopButton)host.FindName("DesktopButton");
+            var session = new OverviewSession();
+            session.Interaction.BeginSession(default);
+            session.Interaction.RegisterSurface(1);
+            session.Interaction.RegisterSurface(3);
+            IntPtr foreground = 1;
+            bool pending = false, windowDrag = false, fileDrag = false;
+            button.ActionGeneration = () => session.DesktopButtonGeneration(foreground, 1, 2,
+                session.CanExitToDesktop(false, pending, windowDrag, fileDrag));
             ((Canvas)host.Content).Children.Remove(content);
             var chrome = new OverviewChromeWindow(host, content)
             {
@@ -112,12 +495,17 @@ public class DesktopButtonTests
                 new System.Windows.Interop.WindowInteropHelper(host).EnsureHandle();
                 chrome.Show();
                 chrome.UpdateLayout();
-                var peer = new ButtonAutomationPeer(button);
+                var peer = UIElementAutomationPeer.CreatePeerForElement(button)!;
                 Assert.False(peer.IsKeyboardFocusable());
                 Assert.False(button.Focus());
                 Assert.False(button.IsKeyboardFocusWithin);
-                int clicked = 0;
-                button.Click += (_, _) => clicked++;
+                var toggle = new DesktopToggle();
+                int shellCalls = 0;
+                button.Click += (_, _) =>
+                {
+                    if (session.Interaction.TryBeginClose(null, out _))
+                        toggle.CompleteOverviewExit(() => { }, () => { }, () => shellCalls++, () => { });
+                };
                 var source = PresentationSource.FromVisual(button)!;
                 void PressSpace()
                 {
@@ -130,13 +518,36 @@ public class DesktopButtonTests
                     }
                 }
                 PressSpace();
-                Assert.Equal(0, clicked);
+                Assert.Equal(0, shellCalls);
                 Assert.Equal("Show desktop", peer.GetName());
-                Assert.IsAssignableFrom<IInvokeProvider>(peer.GetPattern(PatternInterface.Invoke)).Invoke();
+                var invoke = Assert.IsAssignableFrom<IInvokeProvider>(peer.GetPattern(PatternInterface.Invoke));
+                invoke.Invoke();
+                session.Interaction.TryBeginClose(null, out _);
+                session.Interaction.BeginSession(default);
                 Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-                Assert.Equal(1, clicked);
+                Assert.Equal(0, shellCalls);
+                void Blocked()
+                {
+                    Assert.False(peer.IsEnabled());
+                    Assert.Throws<ElementNotEnabledException>(invoke.Invoke);
+                    Assert.Equal(0, shellCalls);
+                    Assert.False(toggle.RestorePending);
+                    Assert.True(session.Interaction.IsOpen);
+                }
+                foreground = 3; Blocked(); // Another registered surface is not the origin.
+                foreground = 4; Blocked(); foreground = 1;
+                invoke.Invoke();
+                pending = true;
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                Blocked(); pending = false;
+                windowDrag = true; Blocked(); windowDrag = false;
+                fileDrag = true; Blocked(); fileDrag = false;
+                invoke.Invoke();
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                Assert.Equal(1, shellCalls);
+                Assert.True(toggle.RestorePending);
                 PressSpace();
-                Assert.Equal(1, clicked);
+                Assert.Equal(1, shellCalls);
                 Assert.NotEqual(new System.Windows.Interop.WindowInteropHelper(chrome).Handle, Win32Interop.GetForegroundWindow());
                 Assert.NotEqual(new System.Windows.Interop.WindowInteropHelper(host).Handle, Win32Interop.GetForegroundWindow());
             }
@@ -181,7 +592,9 @@ public class DesktopButtonTests
         {
             var host = LoadWindow();
             var content = (Canvas)host.FindName("ChromeCanvas");
-            var button = (Button)host.FindName("DesktopButton");
+            var button = (OverviewDesktopButton)host.FindName("DesktopButton");
+            int? generation = null;
+            button.ActionGeneration = () => generation;
             ((Canvas)host.Content).Children.Remove(content);
             var chrome = new OverviewChromeWindow(host, content)
             {
@@ -199,6 +612,9 @@ public class DesktopButtonTests
                 Assert.True(AccessKeyManager.IsKeyRegistered(source, "S"));
                 int clicked = 0;
                 button.Click += (_, _) => clicked++;
+                AccessKeyManager.ProcessKey(source, "S", false);
+                Assert.Equal(0, clicked);
+                generation = 1;
                 AccessKeyManager.ProcessKey(source, "S", false);
                 Assert.Equal(1, clicked);
                 var hit = chrome.InputHitTest(new Point(38, 38)) as DependencyObject;

@@ -16,6 +16,8 @@ test('release tooling stays trackable while local state and build outputs remain
     [path.join('scripts', 'release', 'release.cjs'), 1],
     [path.join('.github', 'workflows', 'delivery.yml'), 1],
     ['settings.json', 0],
+    ['desktop-labels.sqlite', 0],
+    ['desktop-labels.sqlite-wal', 0],
     ['enumeration-diagnostic.json', 0],
     [path.join('tests', 'WindowScatter.WpfTests', 'bin', 'example.dll'), 0]
   ]) {

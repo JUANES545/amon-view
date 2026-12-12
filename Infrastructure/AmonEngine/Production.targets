@@ -1,0 +1,29 @@
+<Project>
+  <PropertyGroup>
+    <_EngineDir>$(MSBuildThisFileDirectory)</_EngineDir>
+    <_EngineStage>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', '$(Configuration)', 'engine'))</_EngineStage>
+    <_EngineDll>$(_EngineStage)amon_engine.dll</_EngineDll>
+    <_EngineHashFile>$(_EngineStage)sha256.txt</_EngineHashFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(_EngineHashFile)" LogicalName="AmonView.ProductionEngine.Sha256" />
+    <None Include="$(_EngineDll)" Link="amon_engine.dll" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+  </ItemGroup>
+  <Target Name="BuildProductionEngine" BeforeTargets="PrepareForBuild" Condition="!$(MSBuildProjectName.EndsWith('_wpftmp'))">
+    <Error Condition="'$(OS)' != 'Windows_NT' or '$(PlatformTarget)' != 'x64' or '$(RuntimeIdentifier)' != 'win-x64'" Text="Amon View requires a Windows x64 production build." />
+    <Exec Command="rustc --print host-tuple" ConsoleToMSBuild="true" StandardOutputImportance="Low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_EngineHost" />
+    </Exec>
+    <Error Condition="'$(_EngineHost)' != 'x86_64-pc-windows-msvc' and '$(_EngineHost)' != 'x86_64-pc-windows-gnu'" Text="Select an x64 Windows Rust toolchain." />
+    <Exec WorkingDirectory="$(_EngineDir)" Command="cargo clean --offline --locked --release -p amon_engine --target $(_EngineHost) --target-dir &quot;$(_EngineStage)cargo&quot;" />
+    <Exec WorkingDirectory="$(_EngineDir)" Command="cargo build --offline --locked --release --target $(_EngineHost) --target-dir &quot;$(_EngineStage)cargo&quot;" />
+    <Copy SourceFiles="$(_EngineStage)cargo\$(_EngineHost)\release\amon_engine.dll" DestinationFiles="$(_EngineDll)" />
+    <GetFileHash Files="$(_EngineDll)" Algorithm="SHA256"><Output TaskParameter="Hash" PropertyName="_EngineHash" /></GetFileHash>
+    <WriteLinesToFile File="$(_EngineHashFile)" Lines="$(_EngineHash)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+  <Target Name="CheckProductionEngine" AfterTargets="Build" Condition="!$(MSBuildProjectName.EndsWith('_wpftmp'))">
+    <Error Condition="Exists('$(TargetDir)amon_navigation.dll')" Text="A research DLL is present in the production output." />
+    <GetFileHash Files="$(TargetDir)amon_engine.dll" Algorithm="SHA256"><Output TaskParameter="Hash" PropertyName="_CopiedEngineHash" /></GetFileHash>
+    <Error Condition="'$(_CopiedEngineHash)' != '$(_EngineHash)'" Text="Production engine fingerprint mismatch." />
+  </Target>
+</Project>

@@ -1,0 +1,20 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'MissionView.PersonalLifecycleTests' and '$(TestProductionProfile)' == 'true'">
+    <BaseIntermediateOutputPath>obj\Production\</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin\Production\</BaseOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**</DefaultItemExcludes>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'WindowScatter' or $(MSBuildProjectName.EndsWith('_wpftmp'))">
+    <AmonProductionBuild Condition="'$(UseRustOverviewEngine)' == '' and '$(RustPersonalPreview)' != 'true' and '$(AmonReferenceBuild)' != 'true'">true</AmonProductionBuild>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**</DefaultItemExcludes>
+    <BaseIntermediateOutputPath Condition="'$(AmonProductionBuild)' == 'true'">obj\Production\</BaseIntermediateOutputPath>
+    <BaseOutputPath Condition="'$(AmonProductionBuild)' == 'true'">bin\Production\</BaseOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(UseRustOverviewEngine)' == 'true' and ('$(MSBuildProjectName)' == 'WindowScatter' or $(MSBuildProjectName.EndsWith('_wpftmp')))">
+    <BaseIntermediateOutputPath>obj\RustOverview\</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin\RustOverview\</BaseOutputPath>
+    <BaseIntermediateOutputPath Condition="'$(RustPersonalPreview)' == 'true'">obj\rp\$(RustPreviewBuildId)\i\</BaseIntermediateOutputPath>
+    <BaseOutputPath Condition="'$(RustPersonalPreview)' == 'true'">obj\rp\$(RustPreviewBuildId)\b\</BaseOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**</DefaultItemExcludes>
+  </PropertyGroup>
+</Project>

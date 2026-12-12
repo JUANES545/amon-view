@@ -35,7 +35,11 @@ public partial class MainWindow
     {
         previewKey.Release();
         dragGeometry = new(dragThumb!.TargetWidth, dragThumb.TargetHeight,
+#if RUST_OVERVIEW_ENGINE
+            dragSource!.monitor.Width, dragSource.monitor.Height, dragGrabX, dragGrabY, views.Count);
+#else
             dragSource!.monitor.Width, dragSource.monitor.Height, dragGrabX, dragGrabY);
+#endif
         foreach (var view in views)
         {
             view.ResetPreview();
@@ -49,17 +53,36 @@ public partial class MainWindow
 
     private void UpdateDragPreview(POINT cursor)
     {
+#if RUST_OVERVIEW_ENGINE
+        var geometry = dragGeometry!;
+        if (views.Count != geometry.Count) throw new InvalidOperationException("The drag display set changed. Try again.");
+        for (int i = 0; i < views.Count; i++)
+        {
+            var view = views[i];
+            geometry.SetSurface(i, view.DragMonitorBounds, view.dragPreview!.ValidatedSourceSize());
+        }
+        int hit = geometry.Frame(cursor.X, cursor.Y, out _);
+        var destination = hit < 0 ? null : views[hit];
+#else
         var image = dragGeometry!.At(cursor.X, cursor.Y);
         var destination = DragDestination(cursor);
-        bool overStrip = VirtualDesktopAt(cursor).OverStrip;
-        foreach (var view in views)
+#endif
+        var desktop = VirtualDesktopAt(cursor);
+        for (int i = 0; i < views.Count; i++)
         {
+            var view = views[i];
             bool inside = ReferenceEquals(view, destination);
             bool valid = inside && !ReferenceEquals(view, dragSource) && view.enumeratedWindowCount < 20;
-            view.MoveStatus.Text = inside && !overStrip ? ReferenceEquals(view, dragSource)
+            view.MoveStatus.Text = inside && desktop.OverStrip ? desktop.Target.HasValue
+                ? "Release to move to this desktop" : "Release to cancel"
+                : inside ? ReferenceEquals(view, dragSource)
                 ? views.Count > 1 ? "Move to another display; Esc cancels" : "Only this display is shown; Esc cancels" :
                 valid ? "Release to move here" : "Display already shows 20 windows" : view.IdleMoveStatus;
+#if RUST_OVERVIEW_ENGINE
+            view.dragPreview!.ApplyFragment(geometry.FragmentAt(i));
+#else
             view.dragPreview!.Update(image, view.DragMonitorBounds);
+#endif
         }
     }
 

@@ -11,6 +11,11 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+#if RUST_HYBRID_UI
+using SettingsFrame = WindowScatter.PersonalSettingsFrame;
+#else
+using SettingsFrame = System.Windows.Controls.Border;
+#endif
 
 namespace WindowScatter;
 
@@ -32,7 +37,9 @@ internal sealed partial class SettingsWindow : Window
     private readonly ComboBox position = new();
     private readonly ComboBox selectionBorder = new();
     private readonly ComboBox overviewMonitors = new();
-    private readonly CheckBox desktopStrip = new() { Content = "Show the virtual desktop strip when available" };
+    private readonly CheckBox desktopStrip = new() { Content = "Show virtual desktops in Overview" };
+    private readonly CheckBox liveDesktopCardPreviews = new() { Content = "Show live window previews on the current desktop card" };
+    private readonly CheckBox assignedDesktopWallpapers = new() { Content = "Show assigned wallpapers on desktop cards" };
     private readonly ComboBox thumbnailSize = new();
     private readonly Slider dimming = new() { Minimum = 0, Maximum = 100, TickFrequency = 5,
         SmallChange = 1, LargeChange = 10, IsMoveToPointEnabled = true };
@@ -64,18 +71,32 @@ internal sealed partial class SettingsWindow : Window
         {
             using var process = Process.Start(new ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true });
         });
+#if RUST_HYBRID_UI
+        this.confirmReset = confirmReset ?? ConfirmPersonalReset;
+#else
         this.confirmReset = confirmReset ?? (() => MessageBox.Show(this,
             "Reset all settings to their defaults?", "Reset settings",
             MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
+#endif
         hotkey = source.Hotkey;
         appExposeHotkey = source.AppExposeHotkey;
         Title = "Amon View";
         AutomationProperties.SetName(this, "Amon View settings");
+#if RUST_HYBRID_UI
+        var area = SystemParameters.WorkArea;
+        var window = RustSettingsModel.PlaceWindow(area.Width, area.Height, SystemParameters.WindowCaptionHeight, 0, 0, 0);
+        Width = window.Width;
+        Height = window.Height;
+        MinWidth = window.MinWidth;
+        MinHeight = window.MinHeight;
+        MaxHeight = area.Height;
+#else
         Width = Math.Min(720, SystemParameters.WorkArea.Width);
         Height = Math.Min(480, SystemParameters.WorkArea.Height);
         MaxHeight = SystemParameters.WorkArea.Height;
         MinWidth = Math.Min(376, SystemParameters.WorkArea.Width);
         MinHeight = Math.Min(384, MaxHeight);
+#endif
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         // Leave the native caption lane transparent so DWM can paint its buttons.
         Background = Brushes.Transparent;
@@ -85,6 +106,9 @@ internal sealed partial class SettingsWindow : Window
         hotCorners.Foreground = startup.Foreground = minimized.Foreground = reduceAnimations.Foreground = Foreground;
         UseLayoutRounding = true;
         ApplyControlStyles();
+#if RUST_HYBRID_UI
+        InstallPersonalEditors();
+#endif
         InitializeCategoryTemplate();
         var root = new DockPanel { LastChildFill = true };
         Content = root;
@@ -122,9 +146,22 @@ internal sealed partial class SettingsWindow : Window
         var about = AddCategory("Updates & About");
         var experimental = AddCategory("Experimental");
         desktopStrip.IsChecked = source.EnableVirtualDesktopStrip;
+        liveDesktopCardPreviews.IsChecked = source.ShowLiveDesktopCardPreviews;
+        assignedDesktopWallpapers.IsChecked = source.ShowAssignedDesktopWallpapers;
         AddPreference(experimental, "virtual-desktop-strip", "Virtual desktops", desktopStrip,
-            UnavailableOverviewDesktops.Reason, "virtual desktop switch move spaces");
+            "See desktop order and select the desktop immediately to the left or right. This does not move windows.", "virtual desktop switch spaces");
+        AddPreference(experimental, "desktop-card-previews", "Live desktop card previews", liveDesktopCardPreviews,
+            "Requires the virtual desktop strip. Shows eligible windows without capturing the screen or saving images.", "virtual desktop live thumbnail preview");
+        AddPreference(experimental, "desktop-card-wallpapers", "Desktop card wallpapers", assignedDesktopWallpapers,
+            "Requires the virtual desktop strip. Shows assigned local wallpapers, not windows from inactive desktops.", "virtual desktop wallpaper background");
         startup.IsChecked = source.RunOnStartup;
+#if AMON_PRODUCTION
+        startup.IsEnabled = UpdateInstaller.IsInstalled();
+        if (!startup.IsEnabled) startup.ToolTip = "Install Amon View to enable sign-in startup.";
+#elif RUST_HYBRID_UI
+        startup.IsEnabled = false;
+        startup.ToolTip = "The personal preview leaves the installed app's startup registration unchanged.";
+#endif
         AddPreference(general, "startup", "Startup", startup, "Open Amon View when you sign in to Windows.", "start with Windows login");
         foreach (var color in new[] { "White", "Blue", "Mint" })
             selectionBorder.Items.Add(new ComboBoxItem { Content = color, Tag = color });
@@ -157,28 +194,36 @@ internal sealed partial class SettingsWindow : Window
         var reset = new Button { Content = "Reset settings" };
         reset.Click += (_, _) =>
         {
-            if (this.confirmReset()) ApplyCompletedChange(new AppSettings(), reset: true);
+            if (!this.confirmReset()) return;
+            var defaults = new AppSettings();
+#if RUST_HYBRID_UI
+            // These may have been seeded from the installed app; neither is editable here.
+            defaults.RunOnStartup = source.RunOnStartup;
+            defaults.InstallUpdatesAutomatically = source.InstallUpdatesAutomatically;
+#endif
+            ApplyCompletedChange(defaults, reset: true);
         };
         AddPreference(general, "reset", "Reset settings", reset,
             "Restore the default preferences after confirmation.", "restore defaults");
         AddPreference(shortcuts, "overview-shortcut", "Overview shortcut", shortcut,
             "Record a shortcut with Ctrl, Alt or Win. Press Escape to cancel recording.", "hotkey keyboard");
-        var useAltTab = new Button { Content = "Use Alt+Tab" };
-        AddPreference(shortcuts, "windows-switcher", "Windows switcher", useAltTab,
-            "Use left Alt+Tab for Overview instead of the Windows switcher while Amon View is running.", "alt+tab alt tab");
-        AutomationProperties.SetName(useAltTab, "Use Alt+Tab");
-        useAltTab.Click += (_, _) =>
+        void AddSystemShortcut(string chord, string id, string label, string help, string keywords)
         {
-            StopRecording();
-            if (!OverviewShortcutPair.TryParse("Alt+Tab", appExposeHotkey, out _, out string error))
+            var button = new Button { Content = $"Use {chord}" };
+            AddPreference(shortcuts, id, label, button, help, keywords);
+            AutomationProperties.SetName(button, $"Use {chord}");
+            button.Click += (_, _) =>
             {
-                ReportRecordingError(error);
-                return;
-            }
-            if (source.Hotkey != "Alt+Tab") Change(p => p.Hotkey = "Alt+Tab");
-        };
+                StopRecording();
+                ChangeOverviewShortcut(chord);
+            };
+        }
+        AddSystemShortcut("Alt+Tab", "windows-switcher", "Windows switcher",
+            "Use left Alt+Tab for Overview instead of the Windows switcher while Amon View is running.", "alt+tab alt tab");
+        AddSystemShortcut("Win+Tab", "task-view", "Task View",
+            "Use Win+Tab for Overview instead of Task View while Amon View is running. Choose another Overview shortcut to restore Task View.", "win+tab win tab windows tab");
         AddPreference(shortcuts, "app-expose-shortcut", "App Exposé shortcut", appExposeShortcut,
-            "Open windows from the application under the pointer. Record a separate shortcut with Ctrl, Alt or Win. By default this follows Overview with Shift, except when Overview uses Alt+Tab.", "app expose hotkey keyboard");
+            "Open windows from the app under the pointer. Add Shift to Overview, or record a custom shortcut. Changing Overview clears your custom shortcut.", "app expose hotkey keyboard");
         foreach (var recorder in new[] { shortcut, appExposeShortcut })
         {
             recorder.ContentTemplate = RecorderContentTemplate();
@@ -260,6 +305,10 @@ internal sealed partial class SettingsWindow : Window
             if (filterScroll.Visibility != Visibility.Visible) PageScroll?.ScrollToTop();
         };
         categories.SizeChanged += (_, _) => ReflowPreferences();
+#if RUST_HYBRID_UI
+        foreach (var choice in new[] { selectionBorder, overviewMonitors, thumbnailSize, position })
+            BindPersonalChoice(choice);
+#endif
         BindCompletedChanges();
         SystemParameters.StaticPropertyChanged += RefreshSystemPalette;
         Closed += (_, _) =>
@@ -269,6 +318,16 @@ internal sealed partial class SettingsWindow : Window
         };
         PreviewKeyDown += (_, e) =>
         {
+#if RUST_HYBRID_UI
+            var action = PersonalWindowKey(e.Key, e.KeyboardDevice.Modifiers);
+            if (ApplySearchKey(action)) e.Handled = true;
+            else switch (action)
+            {
+                case RustSettingsModel.WindowAction.CancelRecorder: StopRecording(); e.Handled = true; break;
+                case RustSettingsModel.WindowAction.CollapseHelp: CollapseContextualHelp(); e.Handled = true; break;
+                case RustSettingsModel.WindowAction.Close: Close(); e.Handled = true; break;
+            }
+#else
             if (e.Key == Key.Escape && filterScroll.Visibility == Visibility.Visible &&
                 (position.IsDropDownOpen || selectionBorder.IsDropDownOpen || overviewMonitors.IsDropDownOpen || thumbnailSize.IsDropDownOpen))
                 return;
@@ -285,6 +344,7 @@ internal sealed partial class SettingsWindow : Window
                 else Close();
                 e.Handled = true;
             }
+#endif
         };
         Loaded += (_, _) =>
         {
@@ -416,13 +476,6 @@ internal sealed partial class SettingsWindow : Window
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var captionText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         captionText.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-        if (control == desktopStrip)
-        {
-            var status = new TextBlock { Text = UnavailableOverviewDesktops.Reason, FontSize = 12,
-                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
-            status.SetResourceReference(TextBlock.ForegroundProperty, "SecondaryText");
-            captionText.Children.Add(status);
-        }
         if (control == dimming)
         {
             var summary = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap,
@@ -516,7 +569,7 @@ internal sealed partial class SettingsWindow : Window
         {
             ((DockPanel)labelContent).Children.Insert(1, glyph);
         }
-        var surface = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), IsHitTestVisible = false };
+        var surface = new SettingsFrame { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), IsHitTestVisible = false };
         surface.SetResourceReference(Border.BackgroundProperty, "PreferenceSurface");
         surface.SetResourceReference(Border.BorderBrushProperty, "PreferenceEdge");
         Grid.SetColumnSpan(surface, 2);
@@ -531,13 +584,18 @@ internal sealed partial class SettingsWindow : Window
     private void ReflowPreferences()
     {
         double viewportWidth = filterScroll.Visibility == Visibility.Visible ? filterScroll.ViewportWidth : PageScroll?.ViewportWidth ?? 0;
-        double width = (viewportWidth > 0 ? viewportWidth :
-            categories.ActualWidth > 0 ? categories.ActualWidth : Width) - 40;
-        bool narrow = width < 520;
-        exposeHint.Margin = new Thickness(narrow ? 12 : 252, 0, 12, 12);
+        double viewport = viewportWidth > 0 ? viewportWidth : categories.ActualWidth > 0 ? categories.ActualWidth : Width;
+#if RUST_HYBRID_UI
+        var layout = RustSettingsModel.Layout(viewport, 0);
+        int labelWidth = layout.LabelWidth, hintLeft = layout.HintLeft;
+#else
+        int labelWidth = viewport - 40 < 520 ? 0 : 240, hintLeft = labelWidth == 0 ? 12 : 252;
+#endif
+        bool narrow = labelWidth == 0;
+        exposeHint.Margin = new Thickness(hintLeft, 0, 12, 12);
         foreach (var row in preferenceRows)
         {
-            row.ColumnDefinitions[0].Width = narrow ? new GridLength(1, GridUnitType.Star) : new GridLength(240);
+            row.ColumnDefinitions[0].Width = narrow ? new GridLength(1, GridUnitType.Star) : new GridLength(labelWidth);
             row.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
             Grid.SetRow(row.Children[1], narrow ? 1 : 0);
             Grid.SetColumn(row.Children[1], narrow ? 0 : 1);
@@ -553,7 +611,7 @@ internal sealed partial class SettingsWindow : Window
         button.Setters.Add(new Setter(Control.MinHeightProperty, 36.0));
         button.Setters.Add(new Setter(Control.BackgroundProperty, SystemParameters.HighContrast ? SystemColors.ControlBrush : SharedBrushes.Raised));
         button.Setters.Add(new Setter(Control.ForegroundProperty, Foreground));
-        var border = new FrameworkElementFactory(typeof(Border), "Frame");
+        var border = new FrameworkElementFactory(typeof(SettingsFrame), "Frame");
         border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
         border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
         border.SetValue(Border.BorderThicknessProperty, new Thickness(2));
@@ -588,7 +646,10 @@ internal sealed partial class SettingsWindow : Window
         tab.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(12, 10, 12, 10)));
         tab.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 12, 0)));
         tab.Setters.Add(new Setter(Control.ForegroundProperty, Foreground));
-        var tabBorder = new FrameworkElementFactory(typeof(Border), "TabFrame");
+        var tabBorder = new FrameworkElementFactory(typeof(SettingsFrame), "TabFrame");
+#if RUST_HYBRID_UI
+        tabBorder.SetValue(PersonalSettingsFrame.FaceProperty, PersonalSettingsFace.Header);
+#endif
         tabBorder.SetResourceReference(Border.BackgroundProperty, "SettingsSurface");
         tabBorder.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
         tabBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(6, 6, 0, 0));
@@ -631,7 +692,11 @@ internal sealed partial class SettingsWindow : Window
         var categoryTemplate = new ControlTemplate(typeof(TabControl));
         var categoryRoot = new FrameworkElementFactory(typeof(DockPanel));
         categoryRoot.SetValue(Panel.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+#if RUST_HYBRID_UI
+        var headers = new FrameworkElementFactory(typeof(PersonalSettingsTabs));
+#else
         var headers = new FrameworkElementFactory(typeof(WrapPanel));
+#endif
         headers.SetValue(Panel.IsItemsHostProperty, true);
         headers.SetValue(DockPanel.DockProperty, Dock.Top);
         headers.SetValue(FrameworkElement.MarginProperty, new Thickness(20, 0, 20, 0));
@@ -747,12 +812,13 @@ internal sealed partial class SettingsWindow : Window
         string effective = pair.AppExpose is { } app ? ShortcutText(app) : "Record shortcut...";
         appExposeShortcut.Content = appExposeHotkey ?? effective;
         exposeHint.Text = pair.AppExpose == null
-            ? "App Exposé unavailable. Record an independent shortcut."
+            ? "App Exposé is unavailable because Overview already uses Shift. Record a custom shortcut to use it."
             : isAppExposeAvailable()
-                    ? appExposeHotkey == null ? "Follows Overview" : ""
+                    ? appExposeHotkey == null ? "Follows Overview" : "Custom shortcut"
                     : "App Exposé is unavailable: Windows could not reserve both shortcuts. Choose another shortcut.";
         exposeHint.Visibility = exposeHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        var preview = !pair.Normal.IsAltTab && pair.AppExpose == new OverviewHotkey(8, 'W') ? appExposePreview : shortcutPreview;
+        var preview = !pair.Normal.IsAltTab && !pair.Normal.IsWinTab && pair.AppExpose == new OverviewHotkey(8, 'W')
+            ? appExposePreview : shortcutPreview;
         preview.Text = warning;
         preview.Visibility = Visibility.Visible;
         RefreshRecorderNames();
@@ -774,6 +840,16 @@ internal sealed partial class SettingsWindow : Window
         feedback.Tag = "Error";
         feedback.Text = error;
         RefreshRecorderNames();
+    }
+
+    private void ChangeOverviewShortcut(string value)
+    {
+        if (OverviewHotkey.Parse(value) == OverviewHotkey.Parse(source.Hotkey)) return;
+        Change(p =>
+        {
+            p.Hotkey = value;
+            p.AppExposeHotkey = null;
+        });
     }
 
     private static string ShortcutText(OverviewHotkey value)
@@ -801,22 +877,35 @@ internal sealed partial class SettingsWindow : Window
     {
         if (!IsRecordingShortcut) return;
         Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+#if RUST_HYBRID_UI
+        e.Handled = PersonalRecordKey(key, KeyInterop.VirtualKeyFromKey(key), Keyboard.Modifiers, true);
+#else
         if (key == Key.Tab) { StopRecording(); return; }
         e.Handled = true;
         if (key == Key.Escape) { StopRecording(); return; }
         if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
             return;
         RecordShortcut(key, Keyboard.Modifiers);
+#endif
     }
 
     internal void RecordShortcut(Key key, ModifierKeys modifiers)
     {
+#if RUST_HYBRID_UI
+        PersonalRecordKey(key, KeyInterop.VirtualKeyFromKey(key), modifiers, true);
+#else
         if (!IsRecordingShortcut) return;
         if ((modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) == 0)
         {
             ReportRecordingError("Include Ctrl, Alt or Win in the shortcut.");
             return;
         }
+        SaveRecordedChord(key, modifiers);
+#endif
+    }
+
+    private void SaveRecordedChord(Key key, ModifierKeys modifiers)
+    {
         string keyName = key switch
         {
             >= Key.D0 and <= Key.D9 => ((int)key - (int)Key.D0).ToString(CultureInfo.InvariantCulture),
@@ -828,34 +917,34 @@ internal sealed partial class SettingsWindow : Window
             ((modifiers & ModifierKeys.Shift) != 0 ? "Shift+" : "") + keyName;
         bool appRecording = ReferenceEquals(activeRecorder, appExposeShortcut);
         string proposedNormal = appRecording ? hotkey : value;
-        string? proposedApp = appRecording ? value : appExposeHotkey;
-        if (!OverviewShortcutPair.TryParse(proposedNormal, proposedApp, out var pair, out string error))
+        string? proposedApp = appRecording ? value : null;
+        if (!OverviewShortcutPair.TryParse(proposedNormal, proposedApp, out _, out string error))
         {
             ReportRecordingError(error);
             return;
         }
-        bool unchanged = !appRecording && pair.Normal == OverviewHotkey.Parse(source.Hotkey);
-        if (!appRecording && appExposeHotkey == null && (modifiers & ModifierKeys.Shift) != 0 && !unchanged)
-        {
-            ReportRecordingError("Choose a shortcut without Shift, or record an independent App Exposé shortcut first.");
-            return;
-        }
         StopRecording();
         if (appRecording && source.AppExposeHotkey != value) Change(p => p.AppExposeHotkey = value);
-        else if (!appRecording && !unchanged) Change(p => p.Hotkey = value);
+        else if (!appRecording) ChangeOverviewShortcut(value);
     }
 
     internal void RecordVirtualKey(int virtualKey, int modifiers, bool isKeyDown)
     {
+#if !RUST_HYBRID_UI
         if (!IsRecordingShortcut || !isKeyDown) return;
         if (virtualKey is 0x10 or 0x11 or 0x12 or 0x5B or 0x5C or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5) return;
         if (virtualKey is 0x1B or 0x09) { StopRecording(); return; }
+#endif
         var keys = ModifierKeys.None;
         if ((modifiers & 1) != 0) keys |= ModifierKeys.Control;
         if ((modifiers & 2) != 0) keys |= ModifierKeys.Alt;
         if ((modifiers & 4) != 0) keys |= ModifierKeys.Shift;
         if ((modifiers & 8) != 0) keys |= ModifierKeys.Windows;
+#if RUST_HYBRID_UI
+        PersonalRecordKey(KeyInterop.KeyFromVirtualKey(virtualKey), virtualKey, keys, isKeyDown);
+#else
         RecordShortcut(KeyInterop.KeyFromVirtualKey(virtualKey), keys);
+#endif
     }
 
     internal void RefreshStartupPreference()
@@ -868,11 +957,13 @@ internal sealed partial class SettingsWindow : Window
 
     private void BindCompletedChanges()
     {
+#if !RUST_HYBRID_UI
         void Check(CheckBox control, Action<AppSettings, bool> set)
         {
             control.Checked += (_, _) => Change(p => set(p, true));
             control.Unchecked += (_, _) => Change(p => set(p, false));
         }
+#endif
         void Choose(ComboBox control, Action<AppSettings, string> set)
         {
             control.SelectionChanged += (_, _) =>
@@ -880,16 +971,23 @@ internal sealed partial class SettingsWindow : Window
                 if (control.SelectedItem is ComboBoxItem { Tag: string value }) Change(p => set(p, value));
             };
         }
+#if RUST_HYBRID_UI
+        BindPersonalEditors();
+#else
         Check(hotCorners, (p, value) => p.EnableHotCorners = value);
         Check(minimized, (p, value) => p.ShowMinimizedWindows = value);
         Check(overviewMinimized, (p, value) => p.ShowMinimizedWindowsInOverview = value);
         Check(desktopStrip, (p, value) => p.EnableVirtualDesktopStrip = value);
+        Check(liveDesktopCardPreviews, (p, value) => p.ShowLiveDesktopCardPreviews = value);
+        Check(assignedDesktopWallpapers, (p, value) => p.ShowAssignedDesktopWallpapers = value);
         Check(reduceAnimations, (p, value) => p.ReduceAnimations = value);
         Check(startup, (p, value) => p.RunOnStartup = value);
+#endif
         Choose(position, (p, value) => p.HotCornerPosition = value);
         Choose(selectionBorder, (p, value) => p.SelectionBorderColor = value);
         Choose(overviewMonitors, (p, value) => p.OverviewMonitorScope = value);
         Choose(thumbnailSize, (p, value) => p.ThumbnailSize = value);
+#if !RUST_HYBRID_UI
         bool dragging = false;
         void CommitDimming()
         {
@@ -908,6 +1006,7 @@ internal sealed partial class SettingsWindow : Window
             }
         }));
         dimming.ValueChanged += (_, _) => { if (!dragging) CommitDimming(); };
+#endif
         delay.PreviewKeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter) return;
@@ -918,12 +1017,22 @@ internal sealed partial class SettingsWindow : Window
 
     internal void CommitDelay()
     {
+#if RUST_HYBRID_UI
+        bool parsed = int.TryParse(delay.Text, out int milliseconds);
+        switch (PersonalEdit(RustSettingsModel.Gesture.Delay, source.HotCornerDelay, parsed ? milliseconds : -1))
+        {
+            case RustSettingsModel.EditAction.Apply: Change(p => p.HotCornerDelay = milliseconds); return;
+            case RustSettingsModel.EditAction.ClearError: delay.Tag = null; feedback.Text = ""; return;
+            case RustSettingsModel.EditAction.Skip: return;
+        }
+#else
         if (int.TryParse(delay.Text, out int milliseconds) && milliseconds >= 0)
         {
             if (milliseconds != source.HotCornerDelay) Change(p => p.HotCornerDelay = milliseconds);
             else { delay.Tag = null; feedback.Text = ""; }
         }
         else
+#endif
         {
             if (filterScroll.Visibility != Visibility.Visible) categories.SelectedIndex = 2;
             delay.Tag = "Invalid";
@@ -979,6 +1088,8 @@ internal sealed partial class SettingsWindow : Window
         minimized.IsChecked = preferences.ShowMinimizedWindows;
         overviewMinimized.IsChecked = preferences.ShowMinimizedWindowsInOverview;
         desktopStrip.IsChecked = preferences.EnableVirtualDesktopStrip;
+        liveDesktopCardPreviews.IsChecked = preferences.ShowLiveDesktopCardPreviews;
+        assignedDesktopWallpapers.IsChecked = preferences.ShowAssignedDesktopWallpapers;
         reduceAnimations.IsChecked = preferences.ReduceAnimations;
         startup.IsChecked = preferences.RunOnStartup;
     }

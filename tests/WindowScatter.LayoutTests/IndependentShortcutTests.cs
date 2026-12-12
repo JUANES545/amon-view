@@ -37,7 +37,7 @@ public class IndependentShortcutTests
         var bindings = native.Create(() => true);
         Assert.True(bindings.TryInitialize("Ctrl+F1", null, out _));
         native.Allow = (_, key) => key != OverviewHotkey.Parse("Win+W");
-        Assert.True(bindings.TryApply("Win+W", null, false, out var error), error);
+        Assert.True(bindings.TryApply("Win+W", null, out var error), error);
         Assert.True(bindings.MatchesNormal('W', 8));
         Assert.True(bindings.MatchesAppExpose('W', 12));
         Assert.Single(native.Active);
@@ -58,7 +58,7 @@ public class IndependentShortcutTests
         Assert.Single(native.Active);
         Assert.Contains(appUsesHook ? OverviewHotkeys.NormalId : OverviewHotkeys.AppExposeId, native.Active.Keys);
         int calls = native.Calls;
-        Assert.True(bindings.TryApply(normal, app, false, out error), error);
+        Assert.True(bindings.TryApply(normal, app, out error), error);
         Assert.Equal(calls, native.Calls);
         Assert.True(bindings.Release());
         Assert.Empty(native.Active);
@@ -86,7 +86,7 @@ public class IndependentShortcutTests
             if (key == OverviewHotkey.Parse("Win+Shift+W")) { hookAvailable = false; return false; }
             return !firstUsesHook || key != OverviewHotkey.Parse("Win+W");
         };
-        Assert.False(bindings.TryApply("Win+W", null, false, out var error));
+        Assert.False(bindings.TryApply("Win+W", null, out var error));
         Assert.Contains("keyboard handler", error);
         Assert.Contains("unchanged", error);
         Assert.False(bindings.IsFaulted);
@@ -105,7 +105,7 @@ public class IndependentShortcutTests
         Assert.True(bindings.TryInitialize("Win+W", null, out _));
         int calls = native.Calls;
         available = false;
-        Assert.False(bindings.TryApply("Win+W", null, false, out var error));
+        Assert.False(bindings.TryApply("Win+W", null, out var error));
         Assert.Contains("unavailable", error);
         Assert.Equal(calls, native.Calls);
         Assert.True(bindings.MatchesNormal('W', 8));
@@ -135,7 +135,7 @@ public class IndependentShortcutTests
             Assert.False(OverviewShortcutPair.TryGetPreviewWarning(general, app, out var warning, out var error));
             Assert.Empty(warning);
             Assert.NotEmpty(error);
-            Assert.False(bindings.TryApply(general, app, false, out _));
+            Assert.False(bindings.TryApply(general, app, out _));
             Assert.False(native.Create(() => true).TryInitialize(general, app, out _));
         }
         Assert.Equal(calls, native.Calls);
@@ -210,17 +210,17 @@ public class IndependentShortcutTests
     }
 
     [Fact]
-    public void LegacyShiftDoesNotEnableAnyUnexpectedApplicationShortcut()
+    public void LegacyShiftRegistersOnlyTheSavedOverviewShortcutWithoutAStartupWarning()
     {
         var pair = OverviewShortcutPair.Parse("Win+Shift+F12", null);
         Assert.Null(pair.AppExpose);
         var native = new Registration();
         var bindings = native.Create();
         Assert.True(bindings.TryInitialize("Win+Shift+F12", null, out var warning));
-        Assert.NotEmpty(warning);
+        Assert.Empty(warning);
         Assert.True(bindings.MatchesNormal(0x7B, 12));
         Assert.Null(bindings.AppExpose);
-        Assert.Single(native.Active);
+        Assert.Equal(KeyValuePair.Create(OverviewHotkeys.NormalId, pair.Normal), Assert.Single(native.Active));
     }
 
     [Theory]
@@ -353,12 +353,12 @@ public class IndependentShortcutTests
         var native = new Registration();
         var bindings = native.Create();
         Assert.True(bindings.TryInitialize("Win+F12", "Alt+E", out _));
-        Assert.True(bindings.TryApply("Alt+E", "Win+F12", false, out var error), error);
+        Assert.True(bindings.TryApply("Alt+E", "Win+F12", out var error), error);
         Assert.True(bindings.MatchesNormal('E', 2));
         Assert.True(bindings.MatchesAppExpose(0x7B, 8));
         Assert.Equal(2, native.Active.Count);
         int calls = native.Calls;
-        Assert.True(bindings.TryApply("Alt+E", "win+f12", false, out _));
+        Assert.True(bindings.TryApply("Alt+E", "win+f12", out _));
         Assert.Equal(calls, native.Calls);
         Assert.True(bindings.Release());
         Assert.Empty(native.Active);
@@ -371,10 +371,10 @@ public class IndependentShortcutTests
         var bindings = native.Create();
         Assert.True(bindings.TryInitialize("Win+F12", null, out _));
         var before = native.Active.OrderBy(p => p.Key).ToArray();
-        Assert.False(bindings.TryApply("Alt+E", "Alt+E", false, out _));
+        Assert.False(bindings.TryApply("Alt+E", "Alt+E", out _));
         Assert.Equal(before, native.Active.OrderBy(p => p.Key));
         native.Allow = (_, key) => key != OverviewHotkey.Parse("Alt+E");
-        Assert.False(bindings.TryApply("Ctrl+F1", "Alt+E", false, out var error));
+        Assert.False(bindings.TryApply("Ctrl+F1", "Alt+E", out var error));
         Assert.Contains("unchanged", error);
         Assert.Equal(before, native.Active.OrderBy(p => p.Key));
         Assert.True(bindings.MatchesNormal(0x7B, 8));
@@ -391,7 +391,7 @@ public class IndependentShortcutTests
         Assert.Null(bindings.Normal);
         Assert.Null(bindings.AppExpose);
         Assert.Empty(native.Active);
-        Assert.False(bindings.TryApply("Win+F12", "Alt+E", false, out var error));
+        Assert.False(bindings.TryApply("Win+F12", "Alt+E", out var error));
         Assert.NotEmpty(error);
         Assert.Null(bindings.Normal);
         Assert.Null(bindings.AppExpose);
@@ -404,7 +404,7 @@ public class IndependentShortcutTests
         var bindings = native.Create();
         Assert.False(bindings.TryInitialize("Win+W", null, out var error));
         Assert.Contains("keyboard handler", error);
-        Assert.False(bindings.TryApply("Win+W", "Alt+E", false, out _));
+        Assert.False(bindings.TryApply("Win+W", "Alt+E", out _));
         Assert.Null(bindings.Normal);
         Assert.Null(bindings.AppExpose);
     }
@@ -416,13 +416,13 @@ public class IndependentShortcutTests
         var bindings = native.Create();
         Assert.True(bindings.TryInitialize("Win+F12", "Alt+E", out _));
         native.Allow = (_, key) => key != OverviewHotkey.Parse("Win+X") && key != OverviewHotkey.Parse("Alt+E");
-        Assert.False(bindings.TryApply("Ctrl+F1", "Win+X", false, out var error));
+        Assert.False(bindings.TryApply("Ctrl+F1", "Win+X", out var error));
         Assert.Contains("rollback", error);
         Assert.True(bindings.IsFaulted);
         Assert.Null(bindings.Normal);
         Assert.Null(bindings.AppExpose);
         native.Allow = (_, _) => true;
-        Assert.True(bindings.TryApply("Win+F12", "Alt+E", false, out _));
+        Assert.True(bindings.TryApply("Win+F12", "Alt+E", out _));
         Assert.Equal(2, native.Active.Count);
         Assert.True(bindings.Release());
         Assert.Empty(native.Active);
@@ -436,7 +436,7 @@ public class IndependentShortcutTests
         Assert.True(bindings.TryInitialize("Win+F12", "Alt+E", out _));
         var before = native.Active.OrderBy(p => p.Key).ToArray();
         native.AllowRelease = id => id != OverviewHotkeys.AppExposeId;
-        Assert.False(bindings.TryApply("Ctrl+F1", "Win+X", false, out var error));
+        Assert.False(bindings.TryApply("Ctrl+F1", "Win+X", out var error));
         Assert.Contains("release", error);
         Assert.Equal(before, native.Active.OrderBy(p => p.Key).ToArray());
         Assert.True(bindings.MatchesNormal(0x7B, 8));
@@ -451,7 +451,7 @@ public class IndependentShortcutTests
         var input = new OverviewShortcutInput(new(), () => new(new(1), 2, 3), () => new(new(4), 5, 6));
         input.Process(0x5B, true, false, bindings);
         Assert.True(input.Process('E', true, false, bindings).Activate);
-        Assert.True(bindings.TryApply("Ctrl+F1", "Alt+X", false, out _));
+        Assert.True(bindings.TryApply("Ctrl+F1", "Alt+X", out _));
         input.Reset();
         var repeat = input.Process('E', true, false, bindings);
         Assert.False(repeat.Activate);

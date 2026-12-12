@@ -14,19 +14,50 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationManifest Condition="'$(AmonProductionBuild)' == 'true' or '$(RustPersonalPreview)' == 'true'">Infrastructure\AmonEngine\AmonView.manifest</ApplicationManifest>
+    <Version>1.2.0</Version>
     <ApplicationIcon>assets\branding\MissionView.ico</ApplicationIcon>
     <DefineConstants Condition="'$(EnumerationDiagnostics)' == 'true'">$(DefineConstants);ENUMERATION_DIAGNOSTICS</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
+    <Page Remove="Presentation\Wpf\Settings\PersonalEditors.xaml" Condition="'$(AmonProductionBuild)' != 'true' and '$(RustPersonalPreview)' != 'true'" />
     <EmbeddedResource Include="assets\branding\MissionView.ico" LogicalName="MissionView.TrayIcon.ico" />
     <!-- standalone spike project lives under spike/; keep it out of this compilation -->
     <Compile Remove="spike\**\*.cs" />
+    <Compile Remove="scripts\**\*.cs" />
     <Compile Remove="tests\**\*.cs" />
     <Compile Remove="Infrastructure\Windows\Experimental\**\*.cs" />
+    <Compile Remove="Infrastructure\RustOverview\**\*.cs" Condition="'$(AmonProductionBuild)' != 'true' and '$(UseRustOverviewEngine)' != 'true'" />
+    <Compile Remove="Infrastructure\Windows\StartupRegistration.cs;Infrastructure\Windows\UpdateInstaller.cs;Infrastructure\Updates\UpdateService.cs" Condition="'$(RustPersonalPreview)' == 'true'" />
+    <Compile Remove="Infrastructure\Updates\UpdateService.cs" Condition="'$(AmonProductionBuild)' == 'true'" />
     <None Remove="spike\**\*.csproj" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(UseRustOverviewEngine)' == 'true' or '$(AmonProductionBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);RUST_OVERVIEW_ENGINE</DefineConstants>
+    <DefineConstants Condition="'$(RustPersonalPreview)' == 'true' or '$(AmonProductionBuild)' == 'true'">$(DefineConstants);RUST_HYBRID_UI</DefineConstants>
+    <DefineConstants Condition="'$(RustPersonalPreview)' == 'true'">$(DefineConstants);RUST_PERSONAL_PREVIEW</DefineConstants>
+    <DefineConstants Condition="'$(AmonProductionBuild)' == 'true'">$(DefineConstants);AMON_PRODUCTION</DefineConstants>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+  </PropertyGroup>
 
+  <Import Project="Infrastructure\RustOverview\RustOverview.targets" Condition="'$(UseRustOverviewEngine)' == 'true'" />
+  <Import Project="Infrastructure\AmonEngine\Production.targets" Condition="'$(AmonProductionBuild)' == 'true'" />
+
+  <Target Name="RejectReferencePublish" BeforeTargets="PrepareForPublish;Publish" Condition="'$(AmonProductionBuild)' != 'true'">
+    <Error Text="Reference, developer and personal builds are not distributable. Publish the default Amon View production build." />
+  </Target>
+
+  <Target Name="CheckOverviewBuildChoice" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(AmonProductionBuild)' == 'true' and ('$(UseRustOverviewEngine)' != '' or '$(RustPersonalPreview)' == 'true' or '$(AmonReferenceBuild)' == 'true')" Text="Do not mix production and research build properties." />
+    <Error Condition="'$(RustPersonalPreview)' == 'true' and ('$(UseRustOverviewEngine)' != 'true' or '$(SelfContained)' != 'true' or !$([System.Text.RegularExpressions.Regex]::IsMatch('$(RustPreviewBuildId)', '^[a-f0-9]{8}$')))"
+           Text="Use the local Rust preview packaging script for a fresh self-contained build." />
+    <Error Condition="'$(UseRustOverviewEngine)' != '' and '$(UseRustOverviewEngine)' != 'false' and '$(UseRustOverviewEngine)' != 'true'"
+           Text="UseRustOverviewEngine must be true or false." />
+    <Error Condition="'$(UseRustOverviewEngine)' != 'true' and Exists('$(OutDir)amon_navigation.dll')"
+           Text="The C# output contains an experimental Rust DLL. Choose a clean default output directory." />
+  </Target>
   <ItemGroup>
     <PackageReference Include="System.Drawing.Common" Version="10.0.0" />
     <PackageReference Include="TerraFX.Interop.Windows" Version="10.0.20348" />

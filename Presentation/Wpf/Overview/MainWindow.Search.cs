@@ -8,25 +8,59 @@ namespace WindowScatter;
 
 public partial class MainWindow
 {
+#if RUST_HYBRID_UI
+    private string searchQuery => session.Model.Text;
+    private MainWindow? searchInputView
+    {
+        get { nint owner = session.Model.EditorOwner; return owner == 0 ? null : views.FirstOrDefault(v => v.chromeHandle == owner); }
+        set => session.Model.EditorOwner = value?.chromeHandle ?? 0;
+    }
+    private int searchComposition;
+    private bool composingSearchText => searchComposition != 0;
+#else
     private string searchQuery = "";
     private MainWindow? searchInputView;
     private bool composingSearchText;
     private bool searchPreedit;
+#endif
     private bool IsSearching => coordinator.searchQuery.Length != 0;
     private bool CanUseSearch => scatterInteraction.IsOpen && !coordinator.isClosing &&
         !coordinator.isScatterActive && !coordinator.isTransitioning && !AnyAnimating && coordinator.fileDrag == null;
 
     private void ConfigureSearchInput()
     {
+#if RUST_HYBRID_UI
+        RustSearchFrame.Install(SearchPanel, SearchBox, SearchStatusText);
+#endif
         void UpdateComposition(object sender, TextCompositionEventArgs e)
         {
+#if RUST_HYBRID_UI
+            searchComposition = RustOverviewModel.Composition(e.TextComposition.AutoComplete == TextCompositionAutoComplete.Off,
+                e.TextComposition.CompositionText.Length != 0);
+#else
             composingSearchText = e.TextComposition.AutoComplete == TextCompositionAutoComplete.Off;
             searchPreedit = composingSearchText && e.TextComposition.CompositionText.Length != 0;
+#endif
             RefreshSearchPresentation();
         }
         void EndComposition()
         {
+#if RUST_HYBRID_UI
+            if (composingSearchText)
+            {
+                // PreviewTextInput precedes the editor's final TSF edit; don't filter on an intermediate candidate.
+                int generation = scatterInteraction.Generation;
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
+                {
+                    if (!coordinator.isClosing && CanUseSearch && generation == scatterInteraction.Generation &&
+                        !composingSearchText && SearchBox.IsKeyboardFocused && searchInputView == this)
+                        coordinator.UpdateSearch(SearchBox.Text);
+                }));
+            }
+            searchComposition = RustOverviewModel.Composition(false, false);
+#else
             composingSearchText = searchPreedit = false;
+#endif
             RefreshSearchPresentation();
         }
         SearchBox.AddHandler(TextCompositionManager.PreviewTextInputStartEvent,
@@ -50,6 +84,9 @@ public partial class MainWindow
     {
         var previous = coordinator.searchInputView;
         if (previous == this) return;
+#if RUST_HYBRID_UI
+        if (!composingSearchText && SearchBox.Text != searchQuery) SearchBox.Text = searchQuery;
+#endif
         coordinator.searchInputView = this;
         previous?.RefreshSearchPresentation();
         RefreshSearchPresentation();
@@ -63,6 +100,7 @@ public partial class MainWindow
 
     private void HideSearchForTransition()
     {
+        HideDesktopChrome();
         searchInputView = null;
         foreach (var view in views)
         {
@@ -74,16 +112,24 @@ public partial class MainWindow
 
     private void RefreshSearchPresentation()
     {
+#if RUST_HYBRID_UI
+        int mode = session.Model.Editor(chromeHandle, CanUseSearch, searchComposition);
+        bool show = mode == 2;
+        bool ready = mode != 0;
+#else
         bool ready = coordinator.searchInputView == this && CanUseSearch;
         bool show = ready && (IsSearching || searchPreedit);
+#endif
         // A ready, empty editor keeps native keyboard/IME focus, without a mouse target.
         SearchPanel.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         SearchPanel.Opacity = show ? 1 : 0;
         SearchPanel.IsHitTestVisible = show;
+        LayoutVirtualDesktopStrip(ChromeCanvas.ActualWidth);
     }
 
     private void LayoutSearchPanel(double width, double height)
     {
+        SearchPanel.MaxHeight = reserveDesktopBand ? VirtualDesktopStrip.SearchMaxHeight : double.PositiveInfinity;
         SearchPanel.Width = Math.Min(520, Math.Max(0, width - 24));
         double left = (width - SearchPanel.Width) / 2;
         Canvas.SetLeft(SearchPanel, left);
@@ -95,15 +141,22 @@ public partial class MainWindow
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+#if RUST_HYBRID_UI
+        if (composingSearchText || searchInputView != this) return;
+#endif
         if (CanUseSearch) coordinator.UpdateSearch(SearchBox.Text);
     }
 
     private void UpdateSearch(string query)
     {
-        if (query == searchQuery) return;
-        searchQuery = query;
         try
         {
+#if RUST_HYBRID_UI
+            if (!session.Model.CommitText(query)) return;
+#else
+            if (query == searchQuery) return;
+            searchQuery = query;
+#endif
             InvalidateNavigation();
             previewKey.Release();
             foreach (var view in views)
@@ -131,9 +184,15 @@ public partial class MainWindow
         }
         var matches = views.SelectMany(view => view.ViewThumbs)
             .Where(thumb => !thumb.IsFiltered).ToArray();
+#if RUST_HYBRID_UI
+        var preferred = preferredSelection == IntPtr.Zero ? default :
+            matches.FirstOrDefault(t => t.WindowHandle == preferredSelection)?.Identity ?? default;
+        var handle = session.Model.Match(matches, preferred);
+#else
         var selected = matches.FirstOrDefault(thumb => thumb.WindowHandle ==
             (preferredSelection == IntPtr.Zero ? selectedWindowHandle : preferredSelection)) ?? matches.FirstOrDefault();
         var handle = selected?.WindowHandle ?? IntPtr.Zero;
+#endif
         bool changed = handle != selectedWindowHandle;
         SelectWindow(handle, keyboard: changed && keyboardSelection, revealMinimized: changed);
 

@@ -1,0 +1,83 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:WindowScatter">
+    <ControlTemplate x:Key="PersonalCheck" TargetType="CheckBox">
+        <local:PersonalSettingsFrame x:Name="Focus" CornerRadius="4" BorderThickness="1" BorderBrush="Transparent" Padding="2">
+            <DockPanel Background="Transparent">
+                <local:PersonalSettingsFrame Face="Check" x:Name="Box" Width="18" Height="18" CornerRadius="4" BorderThickness="1"
+                    Background="{DynamicResource KeycapSurface}" BorderBrush="{DynamicResource FieldBorder}"
+                    Margin="0,0,10,0" VerticalAlignment="Center"/>
+                <ContentPresenter VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
+            </DockPanel>
+        </local:PersonalSettingsFrame>
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource FieldHover}"/>
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource ToggleFill}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource ToggleFill}"/>
+                <Setter TargetName="Box" Property="MarkBrush" Value="{DynamicResource ToggleInk}"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Focus" Property="BorderBrush" Value="{DynamicResource FieldFocus}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{DynamicResource FieldDisabled}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource FieldDisabled}"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+    <ControlTemplate x:Key="PersonalText" TargetType="TextBox">
+        <local:PersonalSettingsFrame x:Name="Frame" Background="{TemplateBinding Background}"
+            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6">
+            <ScrollViewer x:Name="PART_ContentHost"/>
+        </local:PersonalSettingsFrame>
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource FieldHover}"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource FieldFocus}"/>
+            </Trigger>
+            <Trigger Property="Tag" Value="Invalid">
+                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource FieldError}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="{DynamicResource FieldDisabled}"/>
+                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource FieldDisabled}"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+    <ControlTemplate x:Key="RailButton" TargetType="RepeatButton">
+        <Grid Background="Transparent">
+            <local:PersonalSettingsFrame Face="Rail" Background="{TemplateBinding Background}" IsHitTestVisible="False"/>
+        </Grid>
+    </ControlTemplate>
+    <ControlTemplate x:Key="DimmingThumb" TargetType="Thumb">
+        <local:PersonalSettingsFrame x:Name="ThumbFrame" Face="Thumb" CornerRadius="6" Background="{DynamicResource ToggleFill}"
+            BorderBrush="{DynamicResource FieldBorder}" BorderThickness="1"/>
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ThumbFrame" Property="BorderBrush" Value="{DynamicResource FieldHover}"/></Trigger>
+            <Trigger Property="IsDragging" Value="True"><Setter TargetName="ThumbFrame" Property="BorderBrush" Value="{DynamicResource FieldFocus}"/></Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+    <ControlTemplate x:Key="PersonalDimming" TargetType="Slider">
+        <local:PersonalSettingsFrame x:Name="Focus" Background="Transparent" BorderBrush="Transparent" CornerRadius="4" BorderThickness="1" Padding="2">
+            <Track x:Name="PART_Track" VerticalAlignment="Center" Height="24">
+                <Track.DecreaseRepeatButton>
+                    <RepeatButton Focusable="False" Command="{x:Static Slider.DecreaseLarge}" Template="{StaticResource RailButton}" Background="{DynamicResource ToggleFill}"/>
+                </Track.DecreaseRepeatButton>
+                <Track.Thumb><Thumb Focusable="False" Width="16" Height="22" Template="{StaticResource DimmingThumb}"/></Track.Thumb>
+                <Track.IncreaseRepeatButton>
+                    <RepeatButton Focusable="False" Command="{x:Static Slider.IncreaseLarge}" Template="{StaticResource RailButton}" Background="{DynamicResource FieldBorder}"/>
+                </Track.IncreaseRepeatButton>
+            </Track>
+        </local:PersonalSettingsFrame>
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                <Setter TargetName="Focus" Property="BorderBrush" Value="{DynamicResource FieldFocus}"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+</ResourceDictionary>

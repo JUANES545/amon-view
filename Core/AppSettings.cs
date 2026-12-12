@@ -4,7 +4,7 @@ namespace WindowScatter
 {
     public class AppSettings
     {
-        public string Hotkey { get; set; } = "Win+W";
+        public string Hotkey { get; set; } = "Win+Tab";
         public string? AppExposeHotkey { get; set; }
         public bool EnableHotCorners { get; set; } = true;
         public string HotCornerPosition { get; set; } = "TopLeft";
@@ -13,6 +13,8 @@ namespace WindowScatter
         public string SelectionBorderColor { get; set; } = "White";
         public string OverviewMonitorScope { get; set; } = "All";
         public bool EnableVirtualDesktopStrip { get; set; }
+        public bool ShowLiveDesktopCardPreviews { get; set; }
+        public bool ShowAssignedDesktopWallpapers { get; set; }
         public bool ShowMinimizedWindows { get; set; } = true;
         public bool ShowMinimizedWindowsInOverview { get; set; } = true;
         public string ThumbnailSize { get; set; } = "Standard";
@@ -60,6 +62,8 @@ namespace WindowScatter
             SelectionBorderColor = source.SelectionBorderColor;
             OverviewMonitorScope = source.OverviewMonitorScope;
             EnableVirtualDesktopStrip = source.EnableVirtualDesktopStrip;
+            ShowLiveDesktopCardPreviews = source.ShowLiveDesktopCardPreviews;
+            ShowAssignedDesktopWallpapers = source.ShowAssignedDesktopWallpapers;
             ShowMinimizedWindows = source.ShowMinimizedWindows;
             ShowMinimizedWindowsInOverview = source.ShowMinimizedWindowsInOverview;
             ThumbnailSize = source.ThumbnailSize;

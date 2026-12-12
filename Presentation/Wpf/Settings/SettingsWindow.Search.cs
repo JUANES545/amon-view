@@ -38,23 +38,36 @@ internal sealed partial class SettingsWindow
     private Grid CreateTitleBar()
     {
         var chrome = new WindowChrome { UseAeroCaptionButtons = true };
+#if RUST_HYBRID_UI
+        RustSettingsModel.Chrome PlaceChrome(double buttons = 0, double bottom = 0)
+        {
+            var area = SystemParameters.WorkArea;
+            return RustSettingsModel.PlaceWindow(area.Width, area.Height, SystemParameters.WindowCaptionHeight,
+                chrome.ResizeBorderThickness.Top, buttons, bottom);
+        }
+        var initial = PlaceChrome();
+        double bandHeight = initial.Band, initialButtons = initial.Buttons;
+        var searchMargin = new Thickness(4, initial.SearchInset, 4, initial.SearchInset);
+#else
         double MinimumCaptionHeight() => Math.Max(CaptionBand, SystemParameters.WindowCaptionHeight + chrome.ResizeBorderThickness.Top);
         Thickness SearchMargin()
         {
             double inset = Math.Max(5, Math.Ceiling(chrome.ResizeBorderThickness.Top) + 1);
             return new Thickness(4, inset, 4, inset);
         }
+        double bandHeight = MinimumCaptionHeight(), initialButtons = CaptionButtonReserve;
+        var searchMargin = SearchMargin();
+#endif
         void SetChromeHeight(double height)
         {
             chrome.GlassFrameThickness = new Thickness(0, height, 0, 0);
             chrome.CaptionHeight = Math.Max(0, height - chrome.ResizeBorderThickness.Top);
         }
-        double bandHeight = MinimumCaptionHeight();
         SetChromeHeight(bandHeight);
         WindowChrome.SetWindowChrome(this, chrome);
 
-        var leading = new ColumnDefinition { Width = new GridLength(CaptionButtonReserve) };
-        var trailing = new ColumnDefinition { Width = new GridLength(CaptionButtonReserve) };
+        var leading = new ColumnDefinition { Width = new GridLength(initialButtons) };
+        var trailing = new ColumnDefinition { Width = new GridLength(initialButtons) };
         searchArea.ColumnDefinitions.Add(leading);
         searchArea.ColumnDefinitions.Add(new ColumnDefinition());
         searchArea.ColumnDefinitions.Add(trailing);
@@ -91,24 +104,32 @@ internal sealed partial class SettingsWindow
         });
         searchArea.Children.Add(brand);
 
-        var field = AddSearch(SearchMargin());
+        var field = AddSearch(searchMargin);
 
         void SetCaptionLanes()
         {
-            double buttons = CaptionButtonReserve;
-            double height = MinimumCaptionHeight();
+            double measuredButtons = 0, measuredBottom = 0;
             var handle = new WindowInteropHelper(this).Handle;
             if (handle != IntPtr.Zero && DwmGetCaptionButtonBounds(handle, DwmCaptionButtonBounds, out var bounds, Marshal.SizeOf<CaptionButtonBounds>()) == 0 &&
                 bounds.Right > bounds.Left)
             {
                 var dpi = VisualTreeHelper.GetDpi(this);
-                buttons = Math.Max(buttons, Math.Ceiling((bounds.Right - bounds.Left) / dpi.DpiScaleX) + 8);
-                height = Math.Max(height, Math.Ceiling(bounds.Bottom / dpi.DpiScaleY));
+                measuredButtons = (bounds.Right - bounds.Left) / dpi.DpiScaleX;
+                measuredBottom = bounds.Bottom / dpi.DpiScaleY;
             }
-            leading.Width = trailing.Width = new GridLength(buttons);
+#if RUST_HYBRID_UI
+            var layout = PlaceChrome(measuredButtons, measuredBottom);
+            double buttons = layout.Buttons, height = layout.Band;
+            MinWidth = layout.MinWidth;
+            field.Margin = new Thickness(4, layout.SearchInset, 4, layout.SearchInset);
+#else
+            double buttons = Math.Max(CaptionButtonReserve, Math.Ceiling(measuredButtons) + 8);
+            double height = Math.Max(MinimumCaptionHeight(), Math.Ceiling(measuredBottom));
             MinWidth = Math.Min(SystemParameters.WorkArea.Width, Math.Max(376, 2 * buttons + CompactSearchWidth + 8));
-            captionRow.MinHeight = height;
             field.Margin = SearchMargin();
+#endif
+            leading.Width = trailing.Width = new GridLength(buttons);
+            captionRow.MinHeight = height;
             SetChromeHeight(Math.Max(height, captionRow.ActualHeight));
         }
         Loaded += (_, _) => SetCaptionLanes();
@@ -158,12 +179,19 @@ internal sealed partial class SettingsWindow
         field.Children.Add(hint);
         field.SizeChanged += (_, e) =>
         {
+#if RUST_HYBRID_UI
+            var layout = RustSettingsModel.Layout(0, e.NewSize.Width);
+            hint.Visibility = layout.Hint != 0 ? Visibility.Visible : Visibility.Collapsed;
+            icon.Visibility = layout.Icon != 0 ? Visibility.Visible : Visibility.Collapsed;
+            searchBox.Padding = new Thickness(layout.SearchLeft, 6, layout.SearchRight, 6);
+#else
             bool showHint = e.NewSize.Width >= 208;
             bool showIcon = e.NewSize.Width >= 148;
             hint.Visibility = showHint ? Visibility.Visible : Visibility.Collapsed;
             icon.Visibility = showIcon ? Visibility.Visible : Visibility.Collapsed;
             int inset = e.NewSize.Width >= 72 ? 10 : 4;
             searchBox.Padding = new Thickness(showIcon ? 28 : inset, 6, showHint ? 54 : inset, 6);
+#endif
             placeholder.Margin = new Thickness(searchBox.Padding.Left, 0, searchBox.Padding.Right, 0);
         };
         searchArea.Children.Add(field);
@@ -205,14 +233,26 @@ internal sealed partial class SettingsWindow
 
     internal bool HandleSearchKey(Key key, ModifierKeys modifiers)
     {
+#if RUST_HYBRID_UI
+        return ApplySearchKey(PersonalWindowKey(key, modifiers));
+    }
+
+    private bool ApplySearchKey(RustSettingsModel.WindowAction action)
+    {
+        bool focus = action == RustSettingsModel.WindowAction.Search;
+        bool clear = action == RustSettingsModel.WindowAction.ClearSearch;
+#else
         if (IsRecordingShortcut) return false;
-        if (key == Key.K && modifiers == ModifierKeys.Control)
+        bool focus = key == Key.K && modifiers == ModifierKeys.Control;
+        bool clear = key == Key.Escape && (searchBox.Text.Length != 0 || searchArea.IsKeyboardFocusWithin);
+#endif
+        if (focus)
         {
             searchBox.Focus();
             searchBox.SelectAll();
             return true;
         }
-        if (key == Key.Escape && (searchBox.Text.Length != 0 || searchArea.IsKeyboardFocusWithin))
+        if (clear)
         {
             searchBox.Clear();
             IInputElement? previous = focusBeforeSearch;
@@ -228,9 +268,17 @@ internal sealed partial class SettingsWindow
 
     private void FilterSettings()
     {
-        var query = searchBox.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         bool filtering = filterScroll.Visibility == Visibility.Visible;
-        if (query.Length == 0 && !filtering) return;
+#if RUST_HYBRID_UI
+        int[] positions = RustSettingsModel.Filter(searchBox.Text, filterRows.Select(row =>
+            row.Row.Visibility == Visibility.Visible ? row.Text : null).ToArray(), out bool active, out int matches);
+#else
+        var query = searchBox.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        bool active = query.Length != 0;
+        var comparer = System.Globalization.CultureInfo.InvariantCulture.CompareInfo;
+        int matches = 0;
+#endif
+        if (!active && !filtering) return;
         if (!filtering)
         {
             categoryBeforeSearch = categories.SelectedItem;
@@ -243,24 +291,27 @@ internal sealed partial class SettingsWindow
             categories.Visibility = Visibility.Collapsed;
             filterScroll.Visibility = Visibility.Visible;
         }
-        var comparer = System.Globalization.CultureInfo.InvariantCulture.CompareInfo;
-        int nextIndex = 0;
-        foreach (FilterRow result in filterRows)
+        for (int i = 0; i < filterRows.Count; i++)
         {
-            bool matches = query.Length != 0 && result.Row.Visibility == Visibility.Visible &&
+            FilterRow result = filterRows[i];
+#if RUST_HYBRID_UI
+            int position = positions[i];
+#else
+            bool matched = active && result.Row.Visibility == Visibility.Visible &&
                 query.All(term => comparer.IndexOf(result.Text, term,
                     System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.IgnoreNonSpace) >= 0);
+            int position = matched ? matches++ : -1;
+#endif
             int originalIndex = result.Owner.Children.IndexOf(result.Row);
-            if (matches)
+            if (position >= 0)
             {
                 if (originalIndex >= 0)
                 {
                     // Keep the original position even when neighboring rows also match.
                     result.Owner.Children.RemoveAt(originalIndex);
                     result.Owner.Children.Insert(originalIndex, result.Slot);
-                    filteredRows.Children.Insert(nextIndex, result.Row);
+                    filteredRows.Children.Insert(position, result.Row);
                 }
-                nextIndex++;
             }
             else if (originalIndex < 0)
             {
@@ -271,7 +322,7 @@ internal sealed partial class SettingsWindow
                 result.Owner.Children.Insert(slotIndex, result.Row);
             }
         }
-        if (query.Length == 0)
+        if (!active)
         {
             AutomationProperties.SetItemStatus(searchBox, "");
             searchStatus.Visibility = Visibility.Collapsed;
@@ -282,9 +333,9 @@ internal sealed partial class SettingsWindow
         }
         else
         {
-            searchStatus.Visibility = nextIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-            AutomationProperties.SetItemStatus(searchBox, nextIndex == 1 ? "1 matching setting" : $"{nextIndex} matching settings");
-            if (nextIndex == 0)
+            searchStatus.Visibility = matches == 0 ? Visibility.Visible : Visibility.Collapsed;
+            AutomationProperties.SetItemStatus(searchBox, matches == 1 ? "1 matching setting" : $"{matches} matching settings");
+            if (matches == 0)
                 UIElementAutomationPeer.CreatePeerForElement(searchStatus)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
             filterScroll.ScrollToTop();
         }

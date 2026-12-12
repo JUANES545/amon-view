@@ -1,0 +1,28 @@
+[package]
+name = "amon_navigation"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[lib]
+path = "../AmonEngine/src/lib.rs"
+crate-type = ["cdylib"]
+
+[features]
+personal-tray = ["tray"]
+personal-overview = ["overview"]
+personal-settings = ["settings"]
+personal-windows = ["windows"]
+personal-lifecycle = ["lifecycle"]
+tray = []
+overview = []
+settings = []
+windows = []
+lifecycle = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("production"))'] }
+
+[profile.release]
+panic = "abort"

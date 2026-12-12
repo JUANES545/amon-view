@@ -1,8 +1,6 @@
 ﻿using System;
 using System.Runtime.InteropServices;
-using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Interop;
 using static WindowScatter.Win32Interop;
 
@@ -10,60 +8,40 @@ namespace WindowScatter
 {
     internal class DesktopCaptureManager
     {
-        private readonly Image backgroundImage;
         private readonly Window owner;
         private IntPtr desktopThumbnail = IntPtr.Zero;
         private IntPtr desktopSource = IntPtr.Zero;
-        private int generation;
 
         private RECT currentMonitorBounds;
 
-        public DesktopCaptureManager(Image backgroundImage, Window owner)
-        {
-            this.backgroundImage = backgroundImage;
-            this.owner = owner;
-        }
+        public DesktopCaptureManager(Window owner) => this.owner = owner;
 
         public void SetMonitorBounds(int left, int top, int width, int height)
         {
             currentMonitorBounds = new RECT { Left = left, Top = top, Right = left + width, Bottom = top + height };
         }
 
-        public async Task<bool> CaptureDesktopAsync(IntPtr sharedSource = default)
+        public bool TryCaptureDesktop(IntPtr desktopHandle)
         {
-            int current = ++generation;
+            owner.Dispatcher.VerifyAccess();
             var helper = new WindowInteropHelper(owner);
             IntPtr ownerHwnd = helper.Handle;
-
-            if (ownerHwnd == IntPtr.Zero) return false;
-
-            if (desktopThumbnail != IntPtr.Zero)
-            {
-                CleanupCore();
-                await Task.Delay(10);
-                if (current != generation) return false;
-            }
-
-            IntPtr desktopHandle = sharedSource != IntPtr.Zero ? sharedSource : GetDesktopWindowHandle();
-            if (desktopHandle == IntPtr.Zero) return false;
+            if (ownerHwnd == IntPtr.Zero || desktopHandle == IntPtr.Zero) return false;
+            Cleanup();
 
             int result = DwmRegisterThumbnail(ownerHwnd, desktopHandle, out desktopThumbnail);
-            if (result != 0 || desktopThumbnail == IntPtr.Zero) return false;
-
-            desktopSource = desktopHandle;
-            if (!UpdateDesktopThumbnail())
+            if (result < 0 || desktopThumbnail == IntPtr.Zero)
             {
+                System.Diagnostics.Trace.TraceWarning($"Could not register the desktop backdrop: 0x{result:X8}.");
                 Cleanup();
                 return false;
             }
-            DwmFlush();
-            await Task.Delay(50);
-            if (current != generation) return false;
 
-            SIZE sourceSize;
-            int sizeResult = DwmQueryThumbnailSourceSize(desktopThumbnail, out sourceSize);
-            if (sizeResult != 0 || sourceSize.cx == 0 || sourceSize.cy == 0)
+            desktopSource = desktopHandle;
+            int sizeResult = DwmQueryThumbnailSourceSize(desktopThumbnail, out SIZE sourceSize);
+            if (sizeResult < 0 || sourceSize.cx <= 0 || sourceSize.cy <= 0 || !UpdateDesktopThumbnail())
             {
+                System.Diagnostics.Trace.TraceWarning($"Could not prepare the desktop backdrop: 0x{sizeResult:X8}.");
                 Cleanup();
                 return false;
             }
@@ -88,12 +66,6 @@ namespace WindowScatter
 
         public void Cleanup()
         {
-            generation++;
-            CleanupCore();
-        }
-
-        private void CleanupCore()
-        {
             if (desktopThumbnail != IntPtr.Zero)
             {
                 DwmUnregisterThumbnail(desktopThumbnail);
@@ -102,14 +74,21 @@ namespace WindowScatter
             desktopSource = IntPtr.Zero;
         }
 
-        public static IntPtr GetDesktopWindowHandle()
+        internal readonly record struct Source(IntPtr Handle, uint Process, uint Thread)
+        {
+            internal bool IsAvailable => Handle != IntPtr.Zero && Thread != 0 &&
+                GetWindowThreadProcessId(Handle, out uint pid) == Thread && pid == Process;
+        }
+
+        public static Source FindDesktopSource()
         {
             IntPtr workerW = IntPtr.Zero;
             IntPtr progman = FindWindow("Progman", null);
 
-            if (progman == IntPtr.Zero) return IntPtr.Zero;
+            if (progman == IntPtr.Zero) return default;
 
-            SendMessageTimeout(progman, 0x052C, IntPtr.Zero, IntPtr.Zero, 0, 1000, out IntPtr result);
+            if (SendMessageTimeout(progman, 0x052C, IntPtr.Zero, IntPtr.Zero, 2 /* SMTO_ABORTIFHUNG */, 1000, out _) == IntPtr.Zero)
+                System.Diagnostics.Trace.TraceWarning("Explorer did not answer the desktop backdrop request.");
 
             EnumWindows((hwnd, lParam) =>
             {
@@ -121,7 +100,9 @@ namespace WindowScatter
                 return true;
             }, IntPtr.Zero);
 
-            return workerW != IntPtr.Zero ? workerW : progman;
+            IntPtr handle = workerW != IntPtr.Zero ? workerW : progman;
+            uint thread = GetWindowThreadProcessId(handle, out uint pid);
+            return new(handle, pid, thread);
         }
 
         [DllImport("user32.dll", SetLastError = true)]

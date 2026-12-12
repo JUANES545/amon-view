@@ -589,12 +589,18 @@ public sealed class SettingsPresentationTests
                     {
                         if (index == 0) Assert.True(scroll.ScrollableHeight > 0,
                             $"General extent={scroll.ExtentHeight}, viewport={scroll.ViewportHeight}, panel={panel.ActualHeight}, scroll={scroll.ScrollableHeight}");
-                        else if (index == 1 && height == 480)
+                        else if (index == 1)
                         {
-                            Assert.InRange(scroll.ScrollableHeight, 0, 40);
-                            var useAltTab = Logical(panel).OfType<Button>().Single(b => Equals(b.Content, "Use Alt+Tab"));
-                            Assert.InRange(useAltTab.TranslatePoint(new Point(0, useAltTab.ActualHeight), scroll).Y,
-                                0, scroll.ViewportHeight);
+                            foreach (string action in new[] { "Use Alt+Tab", "Use Win+Tab" })
+                            {
+                                var button = Logical(panel).OfType<Button>().Single(b => Equals(b.Content, action));
+                                button.BringIntoView();
+                                root.UpdateLayout();
+                                Assert.InRange(button.TranslatePoint(new Point(0, button.ActualHeight), scroll).Y,
+                                    button.ActualHeight, scroll.ViewportHeight + 1);
+                            }
+                            scroll.ScrollToTop();
+                            root.UpdateLayout();
                         }
                         else Assert.Equal(0, scroll.ScrollableHeight);
                     }
@@ -1074,7 +1080,7 @@ public sealed class SettingsPresentationTests
                 Assert.Equal("Overview shortcut: Win+Shift+F8", normalPeer.GetName());
                 app.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 window.RecordVirtualKey(0x1B, 0, true);
-                Assert.Equal("App Exposé shortcut: Ctrl+Alt+F9", appPeer.GetName());
+                Assert.Equal("App Exposé shortcut: not configured", appPeer.GetName());
             }
             finally { window.Close(); }
         });
@@ -1121,7 +1127,7 @@ public sealed class SettingsPresentationTests
         });
 
     [Fact]
-    public void IndependentRecorderValidatesThePairAndAllowsShiftOverviewWithoutLosingGenerationGuard()
+    public void IndependentRecorderValidatesThePairAndChangingOverviewClearsTheCustomShortcut()
         => Sta(() =>
         {
             AppSettings? saved = null;
@@ -1150,7 +1156,8 @@ public sealed class SettingsPresentationTests
                 Assert.False(window.IsRecordingShortcut);
                 Assert.Equal("Win+Shift+F8", normal.Content);
                 Assert.Equal("Win+Shift+F8", saved?.Hotkey);
-                Assert.Equal("Ctrl+Alt+F9", saved?.AppExposeHotkey);
+                Assert.Null(saved?.AppExposeHotkey);
+                Assert.Equal("Record shortcut...", app.Content);
             }
             finally { window.Close(); }
         });

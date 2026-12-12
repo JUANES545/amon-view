@@ -14,6 +14,95 @@ using Xunit;
 
 public class MainWindowNavigationTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void InterruptedRailEnterCannotRearmOrActivateAThumbnail(bool changeView, bool releaseOutside) => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        using var other = app.AddView(-1600, 0, 1600, 900, 1.25);
+        app.AddThumb(10, 0, 0, 100, 100);
+        app.Pick(10);
+        var a = new Button();
+        var b = new Button();
+        int requests = 0;
+        a.Click += (_, _) => requests++;
+        app.MoveFixtureRailFocus(a);
+        Assert.True(app.FixtureKey(Key.Return, true));
+        Assert.True(app.FixtureKey(Key.Right, true));
+        app.MoveFixtureRailFocus(b);
+        Assert.False(app.FixtureKey(Key.Right, false));
+        app.MoveFixtureRailFocus(a);
+        var route = changeView ? other : app;
+        Assert.True(route.FixtureKey(Key.Return, true)); // IsRepeat=false even after the intervening key.
+        Assert.Equal(0, app.ActivationRequests);
+        if (releaseOutside)
+        {
+            app.ReactivateFixtureRail(enterDown: true);
+            Assert.True(other.FixtureKey(Key.Return, true));
+            app.ReactivateFixtureRail(enterDown: false);
+        }
+        else Assert.True(route.FixtureKey(Key.Return, false, changeView ? Key.System : Key.Return));
+        Assert.Equal(0, requests);
+        Assert.True(app.FixtureKey(Key.Return, true));
+        Assert.True(app.FixtureKey(Key.Return, false));
+        Assert.Equal(1, requests);
+        app.MoveFixtureRailFocus(null);
+        Assert.True(app.FixtureKey(Key.Return, true));
+        Assert.Equal(1, app.ActivationRequests);
+    });
+
+    [Theory]
+    [InlineData(Key.Space)]
+    [InlineData(Key.System)]
+    public void HeldSpaceStillBelongsToThePreviewAfterFocusMovesToTheRail(Key releaseKey) => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        Assert.True(app.FixtureSpace(down: true));
+        app.DesktopActionHasFocus = true;
+        Assert.True(app.FixtureSpace(down: true));
+        Assert.True(app.FixtureSpace(down: true, reportedKey: Key.System));
+        Assert.True(app.FixtureSpace(down: false, reportedKey: releaseKey));
+        Assert.False(app.FixtureSpace(down: true));
+        Assert.False(app.FixtureSpace(down: false));
+    });
+
+    [Theory]
+    [InlineData(Key.System)]
+    [InlineData(Key.ImeProcessed)]
+    public void UnownedSystemOrImeSpacePassesThroughWithoutStartingAPreview(Key reportedKey) => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        Assert.False(app.FixtureSpace(down: true, reportedKey: reportedKey));
+        Assert.False(app.FixtureSpace(down: false, reportedKey: reportedKey));
+        Assert.False(app.FixtureSpace(down: false));
+    });
+
+    [Fact]
+    public void EmptyDestinationKeepsNavigationOpenWhenTheLastWindowLeaves() => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        var last = app.MinimizedInfo("Fixture");
+        app.Rebuild(true, last);
+        app.Pick(last.Handle);
+        app.Rebuild(true);
+        Assert.True(app.SessionOpen);
+        Assert.Equal(Visibility.Visible, app.EmptyState.Visibility);
+        Assert.Equal(IntPtr.Zero, app.Selected);
+        app.Tab(1);
+        Assert.Equal(IntPtr.Zero, app.Selected);
+        Assert.Equal(0, app.ActivationRequests);
+
+        Guid[] ids = [Guid.NewGuid(), Guid.NewGuid()];
+        var rail = new VirtualDesktopStrip();
+        rail.Render(new DesktopSnapshot(ids, ids[1], "destination"), false, (_, _) => Task.CompletedTask);
+        Assert.True(((DesktopTile)rail.Cards.Children[0]).Face.Actionable);
+        Assert.True(((DesktopTile)rail.Cards.Children[1]).Face.IsCurrent);
+        Assert.True(app.FixtureKey(Key.Escape, true));
+        Assert.False(app.SessionOpen);
+    });
+
     [Fact]
     public void SearchMatchesApplicationNameOrTitleAndPreservesEnye()
     {
@@ -100,6 +189,34 @@ public class MainWindowNavigationTests
         Assert.True(app.BlocksFixtureThumbnailInput);
         app.ResetFixtureFileDrag();
         Assert.False(app.BlocksFixtureThumbnailInput);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FileDragBlocksCloseEvenAfterAnEarlyDropOrAnEarlierQueuedInvoke(bool minimized) => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        var thumb = app.AddThumb(10, 0, 0, 100, 100);
+        thumb.WasMinimized = minimized;
+        int requests = 0;
+        OverviewCloseInput.Attach(thumb, "Document", () => !app.BlocksFixtureThumbnailInput, () => requests++);
+        var peer = UIElementAutomationPeer.CreatePeerForElement(thumb.CloseButton!)!;
+        var invoke = Assert.IsAssignableFrom<IInvokeProvider>(peer.GetPattern(PatternInterface.Invoke));
+        invoke.Invoke();
+        app.BeginFixtureFileDrag(1);
+        app.EndFixtureFileDrag(DragDrop.PreviewDropEvent);
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.False(peer.IsEnabled());
+        Assert.Throws<ElementNotEnabledException>(invoke.Invoke);
+        foreach (var ev in new[] { Mouse.PreviewMouseDownEvent, Mouse.PreviewMouseUpEvent })
+            thumb.ClickBorder.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Middle) { RoutedEvent = ev });
+        Assert.Equal(0, requests);
+        app.ResetFixtureFileDrag();
+        invoke.Invoke();
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.Equal(1, requests);
+        Assert.Equal(0, app.ActivationRequests);
     });
 
     [Fact]
@@ -420,6 +537,8 @@ public class MainWindowNavigationTests
         var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(oldStrip);
         var oldEntry = Assert.Single(peer.GetChildren());
         Assert.Equal(minimized.Title + ", minimized", oldEntry.GetName());
+        var oldSelection = Assert.IsAssignableFrom<ISelectionItemProvider>(oldEntry.GetPattern(PatternInterface.SelectionItem));
+        var oldInvoke = Assert.IsAssignableFrom<IInvokeProvider>(oldEntry.GetPattern(PatternInterface.Invoke));
 
         app.Rebuild(false, minimized);
         Assert.Equal(IntPtr.Zero, app.Selected);
@@ -433,10 +552,11 @@ public class MainWindowNavigationTests
         Assert.Empty(Assert.Single(app.Snapshot()).MinimizedVisible);
         Assert.Equal(Visibility.Visible, app.EmptyState.Visibility);
         Assert.Equal("No windows from this application on this display.", app.EmptyState.Text);
-        Assert.Throws<InvalidOperationException>(() => ((System.Windows.Automation.Provider.ISelectionItemProvider)
-            oldEntry.GetPattern(System.Windows.Automation.Peers.PatternInterface.SelectionItem)).Select());
-        Assert.Throws<System.Windows.Automation.ElementNotEnabledException>(() => ((System.Windows.Automation.Provider.IInvokeProvider)
-            oldEntry.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke)).Invoke());
+        Assert.False(oldEntry.IsEnabled());
+        Assert.Throws<ElementNotEnabledException>(oldSelection.Select);
+        Assert.Throws<ElementNotEnabledException>(oldInvoke.Invoke);
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+        Assert.Equal(IntPtr.Zero, app.Selected);
         Assert.Equal(0, app.ActivationRequests);
         Assert.True(minimized.WasMinimized);
         app.Tab(1);
@@ -883,11 +1003,28 @@ namespace WindowScatter
         private readonly TextBox SearchBox = new();
         private readonly StackPanel SearchPanel = new() { Visibility = Visibility.Collapsed, IsHitTestVisible = false };
         private readonly TextBlock SearchStatusText = new() { Visibility = Visibility.Collapsed };
-        // The isolated overview fixture models the shipped unavailable desktop provider.
-        private readonly StackPanel virtualDesktopButtons = new();
-        private bool CanChangeDesktop => false;
+        private Button? FirstDesktopAction => null;
+        internal bool DesktopActionHasFocus { get; set; }
+        private Button? FocusedDesktopAction { get; set; }
+        internal void MoveFixtureRailFocus(Button? next)
+        {
+            FocusedDesktopAction?.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, FocusedDesktopAction, next)
+                { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+            FocusedDesktopAction = next;
+            DesktopActionHasFocus = next != null;
+        }
+        internal void ReactivateFixtureRail(bool enterDown)
+        {
+            desktopEnter.Disarm();
+            desktopEnter.Reconcile(enterDown);
+        }
+        private void FocusAdjacentDesktopAction(bool left) { }
+        private bool CanChangeDesktop(DesktopCapabilities capability) => false;
         private (bool OverStrip, Guid? Target) VirtualDesktopAt(Win32Interop.POINT cursor) => default;
         private void LayoutVirtualDesktopStrip(double width) { }
+        private double PlannedDesktopBand() => WindowLayoutCalculator.ToolbarHeight;
+        private bool RouteAliasKey(KeyEventArgs e, bool down) => false;
+        private void HideDesktopChrome() { }
         private readonly Window chromeWindow = new() { ShowActivated = false };
         private AppExposeRequest? appExposeRequest;
         private string IdleMoveStatus => "";
@@ -938,6 +1075,7 @@ namespace WindowScatter
         internal MainWindow(MainWindow? parent = null, int left = 0, int top = 0, int width = 1600, int height = 1000, double dpi = 1)
         {
             coordinator = parent ?? this;
+            desktopEnter = parent?.desktopEnter ?? new();
             settings = parent?.settings ?? new();
             session = parent?.session ?? new();
             views = parent?.views ?? [];
@@ -1073,6 +1211,25 @@ namespace WindowScatter
             return input.Handled;
         }
         internal void HoldPreview() => Press(Key.Space);
+        private sealed class FixtureInputSource : PresentationSource
+        {
+            public override Visual RootVisual { get; set; } = null!;
+            public override bool IsDisposed => false;
+            protected override CompositionTarget GetCompositionTargetCore() => null!;
+        }
+        internal bool FixtureSpace(bool down, Key reportedKey = Key.Space) => FixtureKey(Key.Space, down, reportedKey);
+        internal bool FixtureKey(Key key, bool down, Key? reportedKey = null)
+        {
+            var input = new KeyEventArgs(Keyboard.PrimaryDevice, new FixtureInputSource(), 0, key)
+                { RoutedEvent = down ? Keyboard.KeyDownEvent : Keyboard.KeyUpEvent };
+            if (reportedKey is Key.System or Key.ImeProcessed)
+                typeof(KeyEventArgs).GetMethod(reportedKey == Key.System ? "MarkSystem" : "MarkImeProcessed",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(input, null);
+            Assert.Equal(reportedKey ?? key, input.Key);
+            Assert.False(input.IsRepeat);
+            if (down) Window_KeyDown(this, input); else Window_KeyUp(this, input);
+            return input.Handled;
+        }
         internal void ReleasePreview()
         {
             var input = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(this)!, 0, Key.Space)

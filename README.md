@@ -6,9 +6,11 @@ A Mission Control-style overview for Windows. See your open windows across displ
 
 ## Get started
 
-Download the `MissionView-<version>-Setup.exe` installer from [Releases](https://github.com/JUANES545/missionview/releases/latest), run it, then open **Amon View** from Start. The download keeps the old filename so existing installations can update. Requires **Windows 11 x64, version 24H2 (build 26100) or later**. Setup includes the .NET runtime.
+Requires **Windows 11 x64, version 24H2 (build 26100) or later**. Download `MissionView-<version>-Setup.exe` from [published releases](https://github.com/JUANES545/missionview/releases), run it, then open **Amon View** from Start. Setup includes the .NET desktop runtime.
 
-Press `Win+W` to open the overview. Click a window to switch to it, or press `Escape` to return.
+**1.2.0 is a release candidate.** It uses the Rust engine with the existing WPF host and keeps the same installation identity and shortcut. The [desktop selector](docs/desktop-selector-v4.md) supports local aliases, adjacent switching and one generic creation button. Those features may not be present in the published installer. [Windows acceptance checks](installer/release-readiness.json) remain open.
+
+Press `Win+Tab` to open Overview. Click a window to switch to it, or press `Escape` to return. Your existing shortcut stays the same when you update.
 
 ## Animated walkthroughs
 
@@ -82,19 +84,53 @@ Closing sends a normal request once per window per overview session. The app dec
 
 | Key | Action |
 | --- | --- |
-| Overview shortcut (default `Win+W`) | Open the overview; press again to switch to the selection |
-| App Exposé shortcut (default `Win+Shift+W`) | Show windows from the application under the pointer; press again to switch to the selection |
+| Overview shortcut (default `Win+Tab`) | Open the overview; press again to switch to the selection |
+| App Exposé shortcut (default `Win+Shift+Tab`) | Show windows from the application under the pointer; press again to switch to the selection |
 | Arrow keys | Select a matching window in that direction |
 | `Tab` / `Shift+Tab` | Select the next / previous matching window in visual order |
 | `Enter` | Switch to the selected window |
-| Hold `Space` | Enlarge the selected live preview when the search is empty |
+| Hold `Space` | Enlarge the selected live preview when the search is empty. Release to return it, even after moving keyboard focus. |
 | `Shift+F10` / Menu key | Open the selected window's menu, including **Close window** |
 | `Alt+S` | Show or restore the desktop from the overview |
 | `Escape` | Clear the search, or cancel without switching if the search is empty |
 
-Set shortcuts in **Settings → Shortcuts**. Both support `F1` through `F24` with `Win`, `Ctrl`, or `Alt`. App Exposé adds `Shift` to the overview shortcut unless you assign it separately. Give it its own shortcut if Overview uses `Alt+Tab` or already includes `Shift`.
+Set shortcuts in **Settings → Shortcuts**. Both support `F1` through `F24` with `Win`, `Ctrl`, or `Alt`. App Exposé adds `Shift` to the Overview shortcut. If Overview already uses `Shift`, App Exposé has no automatic shortcut; you can record a custom one. Changing the Overview shortcut clears any custom App Exposé shortcut and restores automatic behavior.
 
-**Use Alt+Tab** replaces the Windows switcher while Amon View runs. Press left `Alt+Tab` to open Overview, then press it again to switch. Releasing Alt leaves Overview open. This does not assign `Alt+Shift+Tab` to App Exposé. `Win+W` opens Amon View instead of Widgets; Windows reserves shortcuts such as `Win+L` and `Ctrl+Alt+Delete`.
+**Use Alt+Tab** replaces the Windows switcher while Amon View runs. Use left Alt for both `Alt+Tab` and `Alt+Shift+Tab`. Releasing Alt leaves Overview open. If you choose `Win+W`, Amon View opens instead of Widgets. Windows retains security shortcuts such as `Win+L` and `Ctrl+Alt+Delete`.
+
+**Use Win+Tab** selects the default for new and reset profiles. Either Windows key works on the regular desktop. To restore Task View, quit Amon View from the tray or choose another Overview shortcut and leave Win+Tab unassigned.
+
+### Virtual desktop strip (experimental)
+
+In **Settings → Experimental**, turn on **Show virtual desktops in Overview**. The thicker outline marks the desktop Windows has confirmed. Release your keys and select a neighboring picture to switch. The outline stays on the source until Windows replies. Scroll horizontally when the cards don't fit. The single **+** requests a new desktop; Windows decides its position. Amon View does not offer a desktop close button or directional creation. Turn the option off to hide the selector.
+
+The desktop strip and selected-window outline appear after the windows settle on all displays and hide before the windows return.
+
+Click a name or press **F2** on its card to edit its local alias. **Enter** saves, **Escape** discards, and selecting a neighboring picture saves the source name before switching. Moving keyboard focus alone does not save. Names must be unique in the current list and contain 1–40 text elements. If the name cannot be saved, the switch does not run. Aliases and landscape assignments live in `%LOCALAPPDATA%\MissionView\desktop-labels.sqlite` by desktop GUID; they do not rename desktops in Windows Task View. If Windows rejects a switch, a successfully saved alias stays saved. No action is retried automatically.
+
+Overview does not wait for Explorer's live backdrop. If it is not ready, that opening keeps the cached wallpaper or dark backdrop. A later opening can use the live backdrop without covering the window previews during a swap.
+
+Use [Windows Task View](https://support.microsoft.com/en-us/windows/experience/configure-multiple-desktops-in-windows) from the taskbar to jump farther or move windows. To use Win+Tab for Task View, change the Overview shortcut or quit Amon View from the tray.
+
+Select **+** at the right edge of the strip to request one new Windows desktop. The button stays in place as you scroll the cards. Overview checks that Windows reports exactly one new desktop and keeps the existing desktops in order. Windows normally activates the new desktop, and Overview attempts to follow it. If creation isn't confirmed, check Task View before trying again; Amon View doesn't retry or delete anything. Windows still controls the desktop transition animation.
+
+Each GUID keeps one of six bundled landscapes across renames and reordering. The hollow monitor watermark means no verified preview is available. An empty, verified eligible window list on the current display shows the landscape without that mark. High contrast uses system colors instead of artwork.
+
+Optionally enable **Show live window previews on the current desktop card** in **Settings → Experimental**. Windows draws eligible windows in the active card; Amon View does not capture the monitor, cache pictures, or show windows from inactive desktops. Windows that cannot be verified stay out of the preview. Use Task View from the taskbar to close or reorder desktops or move windows between them.
+
+The live card can stay blank if its preview area is clipped, Windows does not report a matching desktop ID or window display affinity, or high contrast is on. The preview does not represent the desktop wallpaper or guarantee that every open window is shown.
+
+Optionally enable **Show assigned wallpapers on desktop cards** to show local JPEG or PNG wallpapers that Windows associates with the current desktop list. An inactive card can show its assigned wallpaper, never its open windows. The active card's live window composite takes precedence when both options are on. Missing or unsupported files, remote paths, and offline placeholders retain the landscape. Amon View does not save or send wallpaper images.
+
+For each desktop snapshot, Amon View can retry a busy wallpaper read twice. Confirming which desktop is active has its own timeout and retry budget, so a slow file read does not consume the last chance to confirm its result. If Windows temporarily cannot identify the desktops, Amon View hides the pictures. A matching observation can show previously confirmed pictures again without reopening the files. Changing the wallpaper or the desktop list starts a fresh attempt.
+
+While Overview is open, selecting an adjacent card or switching via Windows can carry Overview to the destination. Amon View checks the active desktop alongside its existing window observation, hides the old overview and rebuilds it from the destination's windows. Windows may finish its own transition first; Amon View does not pin itself across desktops, intercept Windows' desktop shortcuts, or take focus from the destination app. Amon View stops waiting after two seconds, but cannot cancel a move that Windows has already received. Until that call returns, it keeps the affected surfaces hidden and does not reuse them.
+
+If the destination app keeps keyboard focus, click **Focus Overview** to use arrows, search, or Esc in Overview again. While the surfaces are hidden during the handoff, the existing keyboard listener can cancel the handoff on Esc without consuming the key.
+
+A confirmed destination does not need any open windows. Overview can show the empty display and its desktop strip, so you can select a neighbor without opening an application. During the handoff it can recheck Windows' desktop membership and active ID; it does not repeat the desktop switch. A closed Overview stays closed.
+
+The strip reads Explorer's desktop list, following the approach used by [PowerToys FancyZones](https://github.com/microsoft/PowerToys/blob/main/src/modules/fancyzones/FancyZonesLib/VirtualDesktop.cpp). Explorer's metadata is not a documented API. The [public Windows API](https://learn.microsoft.com/windows/win32/api/shobjidl_core/nn-shobjidl_core-ivirtualdesktopmanager) verifies a window's desktop ID but does not list or switch desktops.
 
 ### Switch windows during a file drag (experimental)
 
@@ -104,13 +140,23 @@ Press `Escape` to cancel. If you release too soon, press the shortcut again to e
 
 ## Make it yours
 
-Right-click the tray icon for **Settings**. Customize startup, shortcuts, hot corners, thumbnail size, dimming, the selection border, and display scope. Press `Enter` to apply a new hot-corner delay. **Show minimized windows in Overview** is on by default and independent of the App Exposé shelf.
+Click the **Amon View** icon in the Windows notification area or open **Amon View** from Start to open Settings. If you minimized Settings, either action restores the same window, as does clicking its taskbar button. Right-click the notification icon and select **Open overview**, or use your configured shortcut, to open Overview.
 
-Check for updates in Settings or from the tray. Installed copies can opt in to **Install updates automatically** under **Settings → Updates** to download updates in the background. Amon View checks download integrity but does not check the publisher signature. Select **Restart to update** and confirm before Setup starts.
+After you choose **Show desktop** in Overview, press the primary shortcut once to restore your windows, then again to open Overview. If you already returned to an application or used Windows' own `Win+D`, the next press opens Overview. **Open overview** in the tray opens Overview directly; **Show / restore desktop** asks Windows to toggle the desktop.
+
+Windows sign-in and the installer restart keep Amon View in the background. If an old pin launches it in the background, unpin it and pin the updated Start shortcut. For a portable copy, launch `MissionView.exe --settings` to open Settings.
+
+In Settings you can customize startup, shortcuts, hot corners, thumbnail size, dimming, the selection border, and display scope. Press `Enter` to apply a new hot-corner delay. **Show minimized windows in Overview** is on by default and independent of the App Exposé shelf.
+
+Updates are manual. This build does not contact the old update feed, download an installer, or launch one, even if an earlier profile enabled automatic updates.
+
+**Preferences on upgrade:** Amon View keeps `%LOCALAPPDATA%\MissionView\settings.json` if it exists. Only when it is missing does the app import validated settings from `RustPersonalPreview\settings.json` under that directory. Import never overwrites a competing file or deletes the old profile. Sign-in startup and automatic updates are not enabled by importing a preview profile. If the canonical profile cannot be read or validated, startup stops instead of overwriting it. If both files exist and you prefer particular preview choices, keep backups and change those choices in Settings; the app does not merge them silently.
 
 ## Contribute
 
 Read the [contribution guide](CONTRIBUTING.md) to submit changes from a fork or [report a security issue](CONTRIBUTING.md#reporting-security-issues).
+
+See the [desktop and Overview interaction contract](docs/desktop-ux-contingencies.md) for failure cases and acceptance criteria.
 
 ## License
 

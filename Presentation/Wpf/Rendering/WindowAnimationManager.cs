@@ -247,7 +247,7 @@ namespace WindowScatter
 
                 // Keeps DWM composing at native vsync with near-zero CPU usage.
                 if (gen != Volatile.Read(ref keepAliveGen)) return;
-                flush();
+                PaceCompositor();
             }
         }
 
@@ -348,7 +348,7 @@ namespace WindowScatter
                 RecordFrame();
 
                 // Blocks until DWM presents this frame: paces directly to display vsync.
-                flush();
+                PaceCompositor();
 
                 if (gen != Volatile.Read(ref animGen)) return;
                 if (progress >= 1.0)
@@ -365,6 +365,11 @@ namespace WindowScatter
                 animRunning = false;
                 FinishAnimation();
             }));
+        }
+
+        private void PaceCompositor()
+        {
+            if (flush() < 0) Thread.Sleep(16);
         }
 
         // Runs on the UI thread: WPF touches and the dismiss callback live here.

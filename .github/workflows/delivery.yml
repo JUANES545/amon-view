@@ -31,6 +31,18 @@ jobs:
       - name: Check release logic
         shell: pwsh
         run: node --test .\scripts\release\*.test.cjs
+      - name: Select Windows x64 Rust for the production engine
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.88.0-x86_64-pc-windows-msvc --profile minimal --component rust-docs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "RUSTUP_TOOLCHAIN=1.88.0-x86_64-pc-windows-msvc" >> $env:GITHUB_ENV
+      - name: Production native contracts
+        shell: pwsh
+        run: cargo test --manifest-path .\Infrastructure\AmonEngine\Cargo.toml --locked --offline
+      - name: Canonical and legacy profile migration
+        shell: pwsh
+        run: dotnet test .\tests\MissionView.PersonalLifecycleTests -c Release -p:TestProductionProfile=true --filter FullyQualifiedName~ProductionPreferencesTests
       - name: Check GitFlow and plan version
         id: plan
         shell: pwsh
@@ -82,6 +94,13 @@ jobs:
         with:
           script: |
             await require('./scripts/release/publish-release.cjs').prepare({ github, context, core });
+      - name: Select Windows x64 Rust for packaging
+        if: steps.plan.outputs.publish == 'true'
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.88.0-x86_64-pc-windows-msvc --profile minimal --component rust-docs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "RUSTUP_TOOLCHAIN=1.88.0-x86_64-pc-windows-msvc" >> $env:GITHUB_ENV
       - name: Publish versioned app
         if: steps.plan.outputs.publish == 'true'
         shell: pwsh

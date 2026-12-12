@@ -19,9 +19,12 @@
     <Compile Include="../../Infrastructure/Windows/DesktopThumbnail.cs" Link="DesktopThumbnail.cs" />
     <Compile Include="../../Infrastructure/Windows/WindowActivation.cs" Link="WindowActivation.cs" />
     <Compile Include="../../Infrastructure/Windows/CurrentVirtualDesktop.cs" Link="CurrentVirtualDesktop.cs" />
+    <Compile Include="../../Infrastructure/Windows/ExplorerDesktopMetadata.cs" Link="ExplorerDesktopMetadata.cs" />
+    <Compile Include="../../Infrastructure/Windows/ShortcutDesktopSwitch.cs" Link="ShortcutDesktopSwitch.cs" />
     <Compile Include="../../Infrastructure/Windows/WindowClose.cs" Link="WindowClose.cs" />
     <Compile Include="../../Infrastructure/Windows/ApplicationIdentityReader.cs" Link="ApplicationIdentityReader.cs" />
     <Compile Include="../../Infrastructure/Preferences/JsonSettingsStore.cs" Link="JsonSettingsStore.cs" />
+    <Compile Include="../../Infrastructure/Preferences/DesktopAliasStore.cs" Link="DesktopAliasStore.cs" />
     <Compile Include="../../Infrastructure/Windows/DesktopToggle.cs" Link="DesktopToggle.cs" />
     <Compile Include="../../Infrastructure/Windows/WindowEnumerationDiagnostics.cs" Link="WindowEnumerationDiagnostics.cs" />
     <Compile Include="../../Infrastructure/Windows/WindowSurfacePolicy.cs" Link="WindowSurfacePolicy.cs" />

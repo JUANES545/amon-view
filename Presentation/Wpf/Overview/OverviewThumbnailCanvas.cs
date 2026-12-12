@@ -138,6 +138,9 @@ internal sealed class OverviewCloseButton : Button
         ToolTip = $"Close {title}";
         AutomationProperties.SetName(this, $"Close {title}");
         AutomationProperties.SetHelpText(this, "Request normal window closure. The application may ask you to save.");
+#if RUST_HYBRID_UI
+        Template = null;
+#else
         Template = (ControlTemplate)XamlReader.Parse("""
             <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
@@ -161,6 +164,7 @@ internal sealed class OverviewCloseButton : Button
               </ControlTemplate.Triggers>
             </ControlTemplate>
             """);
+#endif
         var style = new Style(typeof(OverviewCloseButton));
         style.Setters.Add(new Setter(OpacityProperty, 0d));
         style.Setters.Add(new Setter(IsHitTestVisibleProperty, false));
@@ -192,8 +196,21 @@ internal sealed class OverviewCloseButton : Button
         Foreground = highContrast ? SystemColors.WindowTextBrush : SharedBrushes.Graphite;
         BorderBrush = highContrast ? SystemColors.HighlightBrush : SharedBrushes.Graphite;
         Resources["CloseHover"] = highContrast ? SystemColors.HighlightBrush : selectionBorder ?? Brushes.White;
+#if RUST_HYBRID_UI
+        InvalidateVisual();
+#endif
     }
 
+#if RUST_HYBRID_UI
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (RustOverviewPaint.IsButtonState(e.Property)) InvalidateVisual();
+    }
+
+    protected override void OnRender(DrawingContext dc) => RustOverviewPaint.Draw(dc, this, OverviewFace.Close,
+        RustOverviewPaint.ButtonState(this), accent: (Brush)Resources["CloseHover"]);
+#endif
     protected override void OnClick()
     {
         // Do not raise a bubbling Click: minimized tiles otherwise restore/activate the source.

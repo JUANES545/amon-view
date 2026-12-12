@@ -278,11 +278,11 @@ public class AppExposeNativeTests
                 {
                     Assert.True(fixture.TryInitialize("Ctrl+Alt+F12", out var error), error);
                     Assert.Empty(error);
-                    Assert.True(fixture.TryApply("Ctrl+Alt+Shift+F12", true, out _));
-                    Assert.True(fixture.TryApply("Ctrl+Alt+F12", false, out _));
+                    Assert.True(fixture.TryApply("Ctrl+Alt+Shift+F12", out _));
+                    Assert.True(fixture.TryApply("Ctrl+Alt+F12", out _));
                     blocked = RegisterHotKey(blocker.Handle, blockerId, next.WithShift.NativeModifiers, (uint)next.Key);
                     Assert.True(blocked);
-                    Assert.False(fixture.TryApply("Ctrl+Alt+F1", false, out var failure));
+                    Assert.False(fixture.TryApply("Ctrl+Alt+F1", out var failure));
                     Assert.Contains("previous shortcuts are unchanged", failure);
                     Assert.True(fixture.MatchesNormal(0x7B, 3));
                     Assert.Equal(old, registered[OverviewHotkeys.NormalId]);

@@ -5,6 +5,7 @@ param(
     [string]$CompilerPath
 )
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $app = [IO.Path]::GetFullPath($PublishDirectory)
 $output = [IO.Path]::GetFullPath($OutputDirectory)
@@ -15,24 +16,35 @@ if ($output.StartsWith($app + '\', [StringComparison]::OrdinalIgnoreCase) -or $o
 $info = Get-Content -LiteralPath (Join-Path $app 'build-info.json') -Raw | ConvertFrom-Json
 if ($info.version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$' -or
     $info.sourceSha -notmatch '^[a-f0-9]{40}$' -or $info.runtime -ne 'win-x64' -or
-    $info.selfContained -ne $true) { throw 'Invalid publish manifest' }
+    $info.selfContained -ne $true -or $info.product -cne 'Amon View' -or
+    $info.engine -cne 'amon_engine.dll' -or $info.engineContract -ne 2 -or $info.updateChannel -cne 'manual' -or
+    $info.sourceSha -cne (git -C $root rev-parse HEAD) -or $info.sourceTree -cne (git -C $root rev-parse 'HEAD^{tree}') -or
+    (git -C $root status --porcelain)) { throw 'Expected a production publish from the clean current commit.' }
 foreach ($file in @('MissionView.exe', 'MissionView.dll', 'MissionView.deps.json',
-        'MissionView.runtimeconfig.json', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'coreclr.dll')) {
+        'MissionView.runtimeconfig.json', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'coreclr.dll', 'amon_engine.dll')) {
     if (-not (Test-Path -LiteralPath (Join-Path $app $file) -PathType Leaf)) { throw "Missing $file" }
 }
 $version = $info.version
-if ([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $app 'MissionView.exe')).FileVersion -ne "$version.0") {
+$runtime = (Get-Content -LiteralPath (Join-Path $app 'MissionView.runtimeconfig.json') -Raw | ConvertFrom-Json).runtimeOptions
+if ($runtime.framework -or $runtime.frameworks -or 'Microsoft.NETCore.App' -notin $runtime.includedFrameworks.name -or
+    'Microsoft.WindowsDesktop.App' -notin $runtime.includedFrameworks.name) { throw 'Expected a self-contained desktop runtime.' }
+$exeInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $app 'MissionView.exe'))
+if ($exeInfo.FileVersion -ne "$version.0" -or $exeInfo.ProductVersion -cne "$version+$($info.sourceSha)" -or
+    (Get-FileHash (Join-Path $app $info.engine)).Hash -ne $info.engineSha256) {
     throw 'EXE version does not match the publish manifest'
 }
+dotnet run --file (Join-Path $PSScriptRoot 'InspectBuild.cs') -- --production $app
 if (Get-ChildItem -LiteralPath $app -Recurse -File | Where-Object {
-    $_.Name -eq 'settings.json' -or $_.Extension -eq '.pdb' -or
-    $_.Name -like 'WindowScatter.*' -or $_.Name -match 'diagnostic.*\.json$'
+    $_.Name -eq 'settings.json' -or $_.Name -like 'desktop-labels.sqlite*' -or $_.Extension -eq '.pdb' -or
+    $_.Name -like 'WindowScatter.*' -or $_.Name -match 'diagnostic.*\.json$|^amon_navigation\.dll$|\.instructions\.md$'
 }) { throw 'Publish directory contains local state or debug files' }
 if (-not $CompilerPath) {
     $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
     if ($compiler) { $CompilerPath = $compiler.Source }
     elseif (Test-Path -LiteralPath "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") {
         $CompilerPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+    } elseif (Test-Path -LiteralPath "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") {
+        $CompilerPath = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
     } else { throw 'Inno Setup 6.3+ is required. Install it through an approved process, then rerun.' }
 }
 if (-not (Test-Path -LiteralPath $CompilerPath -PathType Leaf)) { throw 'ISCC.exe was not found' }
@@ -48,7 +60,21 @@ $setupVersion = @($setupInfo.FileMajorPart, $setupInfo.FileMinorPart,
 if ($setupVersion -ne "$version.0") {
     throw 'Installer version does not match the app'
 }
-Compress-Archive -Path (Join-Path $app '*') -DestinationPath (Join-Path $output "MissionView-$version-win-x64.zip")
+# Keep the compiler's local paths outside the four public release assets.
+$inventory = "$output.inno-files.tsv"
+if (Test-Path -LiteralPath $inventory) { throw "Refusing to overwrite $inventory" }
+Move-Item -LiteralPath (Join-Path $output 'InnoFiles.tsv') -Destination $inventory
+$expected = @{}
+foreach ($file in Get-ChildItem -LiteralPath $app -File -Recurse) { $expected[$file.FullName] = $file.Length }
+foreach ($entry in Import-Csv -LiteralPath $inventory -Delimiter "`t") {
+    $source = [IO.Path]::GetFullPath($entry.SourceFilename) -replace '^\\\\\?\\',''
+    if (!$expected.ContainsKey($source) -or [int64]$entry.OriginalSize -ne $expected[$source] -or
+        (Get-FileHash -LiteralPath $source).Hash -ne $entry.SHA256Sum) { throw "Unexpected or changed embedded file: $source" }
+    $expected.Remove($source)
+}
+if ($expected.Count) { throw "Inno omitted $($expected.Count) payload files." }
+[IO.Compression.ZipFile]::CreateFromDirectory($app, (Join-Path $output "MissionView-$version-win-x64.zip"),
+    [IO.Compression.CompressionLevel]::Optimal, $false)
 Copy-Item -LiteralPath (Join-Path $app 'build-info.json') -Destination (Join-Path $output 'release-manifest.json')
 $lines = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
     (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name

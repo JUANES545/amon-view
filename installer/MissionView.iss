@@ -7,6 +7,9 @@
 #ifndef OutputDir
   #error OutputDir is required.
 #endif
+#if !FileExists(PublishDir + "\amon_engine.dll") || FileExists(PublishDir + "\amon_navigation.dll")
+  #error Only the verified Amon View production engine may be packaged.
+#endif
 
 [Setup]
 AppId={{E983258E-4F39-4514-96FD-BCC8D270BAAF}
@@ -25,6 +28,7 @@ MinVersion=10.0.26100
 LicenseFile={#PublishDir}\LICENSE
 OutputDir={#OutputDir}
 OutputBaseFilename=MissionView-{#AppVersion}-Setup
+OutputManifestFile=InnoFiles.tsv
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -35,7 +39,7 @@ CloseApplicationsFilter=WindowScatter.exe,MissionView.exe
 RestartApplications=no
 
 [Files]
-Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb,settings.json,*diagnostic*.json"
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb,settings.json,desktop-labels.sqlite*,*diagnostic*.json"
 
 [InstallDelete]
 Type: files; Name: "{app}\WindowScatter.exe"
@@ -45,7 +49,7 @@ Type: files; Name: "{app}\WindowScatter.runtimeconfig.json"
 Type: files; Name: "{group}\MissionView.lnk"
 
 [Icons]
-Name: "{group}\Amon View"; Filename: "{app}\MissionView.exe"; WorkingDir: "{app}"
+Name: "{group}\Amon View"; Filename: "{app}\MissionView.exe"; Parameters: "--settings"; WorkingDir: "{app}"
 
 [Run]
 Filename: "{app}\MissionView.exe"; Description: "Reopen Amon View"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: RestartRequested

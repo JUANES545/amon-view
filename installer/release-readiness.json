@@ -1,5 +1,5 @@
 {
-  "nextVersion": null,
-  "publicReleaseApproved": true,
-  "blockers": []
+  "nextVersion": "1.2.0",
+  "publicReleaseApproved": false,
+  "blockers": ["Selector v4 still needs interactive Windows, IME, accessibility and privacy acceptance before public release."]
 }

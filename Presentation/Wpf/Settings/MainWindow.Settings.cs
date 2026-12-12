@@ -6,6 +6,7 @@ namespace WindowScatter;
 public partial class MainWindow
 {
     private SettingsWindow? settingsWindow;
+    private IntPtr settingsHandle;
     private System.Windows.Forms.ToolStripMenuItem? overviewTrayItem;
     internal bool IsRecordingShortcut => settingsWindow?.IsRecordingShortcut == true;
     partial void QueryShortcutRecording(ref bool recording) => recording = IsRecordingShortcut;
@@ -21,22 +22,28 @@ public partial class MainWindow
         }));
     }
 
-    private void OpenSettings()
+    internal void OpenSettings()
     {
+        if (isClosing) return;
+        desktopHandoff?.Cancel();
         if (scatterInteraction.IsOpen) CancelSessionImmediately();
         if (settingsWindow != null)
         {
-            if (settingsWindow.WindowState == WindowState.Minimized) settingsWindow.WindowState = WindowState.Normal;
-            settingsWindow.Activate();
+            if (settingsWindow.WindowState == WindowState.Minimized)
+                Win32Interop.ShowWindow(new WindowInteropHelper(settingsWindow).Handle, Win32Interop.SW_RESTORE);
+            if (!settingsWindow.Activate())
+                System.Diagnostics.Trace.TraceWarning("Windows did not foreground Amon View Settings.");
             return;
         }
         settingsWindow = new SettingsWindow(settings, ApplyPreferences, CreateUpdateControls(),
             () => overviewHotkeys?.AppExpose != null);
         var handle = new WindowInteropHelper(settingsWindow).EnsureHandle();
+        settingsHandle = handle;
         scatterInteraction.RegisterSurface(handle);
         settingsWindow.Closed += (_, _) =>
         {
             scatterInteraction.UnregisterSurface(handle);
+            settingsHandle = IntPtr.Zero;
             settingsWindow = null;
         };
         settingsWindow.Show();
@@ -47,9 +54,27 @@ public partial class MainWindow
         var previous = settings.Copy();
         bool hotkeyChanged = candidate.Hotkey != previous.Hotkey || candidate.AppExposeHotkey != previous.AppExposeHotkey;
         bool startupChanged = candidate.RunOnStartup != settings.RunOnStartup;
+#if RUST_PERSONAL_PREVIEW
+        if (startupChanged)
+        {
+            ReportSettingsError(new InvalidOperationException("The personal preview cannot change Windows startup registration."));
+            return false;
+        }
+#endif
+#if AMON_PRODUCTION
+        if (startupChanged && !UpdateInstaller.IsInstalled())
+        {
+            ReportSettingsError(new InvalidOperationException("Startup registration requires an installed copy of Amon View."));
+            return false;
+        }
+#endif
         bool cornersChanged = candidate.EnableHotCorners != previous.EnableHotCorners
             || candidate.HotCornerPosition != previous.HotCornerPosition || candidate.HotCornerDelay != previous.HotCornerDelay;
-        bool startupAttempted = false, cornersAttempted = false;
+        bool desktopsChanged = previous.EnableVirtualDesktopStrip != candidate.EnableVirtualDesktopStrip;
+        bool disablingSwitch = desktopsChanged && !candidate.EnableVirtualDesktopStrip;
+        bool cornersAttempted = false;
+#if !RUST_PERSONAL_PREVIEW
+        bool startupAttempted = false;
         Action restoreStartup;
         try { restoreStartup = startupChanged ? StartupRegistration.Capture() : () => { }; }
         catch (Exception error) when (error is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException)
@@ -57,29 +82,54 @@ public partial class MainWindow
             ReportSettingsError(error);
             return false;
         }
+#endif
         bool applied = services.Preferences.TryApply(candidate, () =>
         {
+#if !RUST_PERSONAL_PREVIEW
             if (startupChanged)
             {
                 startupAttempted = true;
                 StartupRegistration.Apply(settings.RunOnStartup);
             }
+#endif
             if (cornersChanged)
             {
                 cornersAttempted = true;
                 RefreshHotCorners();
             }
+            if (desktopsChanged && !disablingSwitch) services.DesktopSwitch.SetEnabled(true);
         }, () =>
         {
             var failures = new List<Exception>();
+#if !RUST_PERSONAL_PREVIEW
             try { if (startupAttempted) restoreStartup(); }
             catch (Exception error) { failures.Add(error); }
+#endif
             try { if (hotkeyChanged) ApplyConfiguredHotkey(previous); }
             catch (Exception error) { failures.Add(error); }
             try { if (cornersAttempted) RefreshHotCorners(); }
             catch (Exception error) { failures.Add(error); }
+            if (disablingSwitch) services.DesktopSwitch.SetEnabled(true);
             if (failures.Count > 0) throw new AggregateException("Windows could not restore all previous preferences.", failures);
-        }, ReportSettingsError, hotkeyChanged ? () => ApplyConfiguredHotkey(candidate) : null);
+        }, ReportSettingsError, hotkeyChanged || disablingSwitch ? () =>
+        {
+            // Block new input before saving OFF; if dispatch already started, leave the preference unchanged.
+            if (disablingSwitch) services.DesktopSwitch.SetEnabled(false);
+            if (hotkeyChanged) ApplyConfiguredHotkey(candidate);
+        } : null);
+        if (applied && desktopsChanged)
+        {
+            if (disablingSwitch)
+                desktopHandoff?.Cancel();
+            services.Desktops.Close();
+            foreach (var view in views) view.RenderVirtualDesktopStrip();
+            if (scatterInteraction.IsOpen && settings.EnableVirtualDesktopStrip && fileDrag is null && appExposeRequest is null)
+                _ = RefreshVirtualDesktopStripAsync(scatterInteraction.Generation);
+        }
+        if (applied && settings.ShowLiveDesktopCardPreviews != previous.ShowLiveDesktopCardPreviews)
+            InvalidateDesktopCards();
+        if (applied && (desktopsChanged || settings.ShowAssignedDesktopWallpapers != previous.ShowAssignedDesktopWallpapers))
+            InvalidateDesktopWallpapers();
         if (applied && settings.InstallUpdatesAutomatically != previous.InstallUpdatesAutomatically)
             ApplyAutomaticUpdatesPreference();
         RefreshTrayPreferences();

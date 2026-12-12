@@ -4,8 +4,14 @@ namespace WindowScatter
 {
     internal static class WindowStacking
     {
+        internal static IReadOnlyList<IntPtr> ForOverview(IEnumerable<List<WindowInfo>> groups, Func<List<IntPtr>> capture) =>
+            groups.Any(windows => windows.Any(w => !w.WasMinimized)) ? capture() : [];
+
         public static List<IntPtr> Capture()
         {
+#if RUST_HYBRID_UI
+            return RustDiscovery.Stacking();
+#else
             var result = new List<IntPtr>();
             var visited = new HashSet<IntPtr>();
             for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, GW_HWNDNEXT))
@@ -15,14 +21,19 @@ namespace WindowScatter
                 result.Add(h);
             }
             return result;
+#endif
         }
 
         internal static IEnumerable<T> BackToFront<T>(IEnumerable<T> items, Func<T, IntPtr> handle,
-            IReadOnlyList<IntPtr> frontToBack, IntPtr raised = default)
-        {
-            var rank = frontToBack.Select((h, i) => (h, i)).ToDictionary(x => x.h, x => x.i);
-            return items.OrderBy(x => handle(x) == raised && raised != IntPtr.Zero ? 1 : 0)
+            IReadOnlyList<IntPtr> frontToBack, IntPtr raised = default) =>
+            BackToFront(items, handle, Rank(frontToBack), raised);
+
+        internal static Dictionary<IntPtr, int> Rank(IReadOnlyList<IntPtr> frontToBack) =>
+            frontToBack.Select((h, i) => (h, i)).ToDictionary(x => x.h, x => x.i);
+
+        internal static IEnumerable<T> BackToFront<T>(IEnumerable<T> items, Func<T, IntPtr> handle,
+            IReadOnlyDictionary<IntPtr, int> rank, IntPtr raised = default) =>
+            items.OrderBy(x => handle(x) == raised && raised != IntPtr.Zero ? 1 : 0)
                 .ThenByDescending(x => rank.GetValueOrDefault(handle(x), int.MaxValue)).ToArray();
-        }
     }
 }

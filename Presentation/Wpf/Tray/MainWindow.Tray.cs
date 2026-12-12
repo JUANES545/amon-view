@@ -2,12 +2,12 @@ namespace WindowScatter;
 
 public partial class MainWindow
 {
-    internal static void BindTrayOverview(System.Windows.Forms.NotifyIcon icon, Func<Task> openOverview)
+    internal static void BindTraySettings(System.Windows.Forms.NotifyIcon icon, Action openSettings)
     {
-        icon.MouseDoubleClick += async (_, e) =>
+        icon.MouseClick += (_, e) =>
         {
             if (e.Button == System.Windows.Forms.MouseButtons.Left)
-                await openOverview();
+                openSettings();
         };
     }
 }

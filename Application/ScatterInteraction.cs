@@ -12,11 +12,14 @@ namespace WindowScatter
         private readonly HashSet<IntPtr> surfaces = new();
         public int Generation { get; private set; }
         public bool IsOpen => sessionOpen;
+        internal event Action? SessionEnded;
         public WindowActivationTarget PreviousWindow => previousWindow;
         public IReadOnlySet<IntPtr> Surfaces => surfaces;
         public void RegisterSurface(IntPtr handle) { if (handle != IntPtr.Zero) surfaces.Add(handle); }
         public void UnregisterSurface(IntPtr handle) => surfaces.Remove(handle);
         public bool IsOwnWindow(IntPtr handle) => handle != IntPtr.Zero && surfaces.Contains(handle);
+        internal bool CanOpenFromForeground(IntPtr foreground, IntPtr enabledSettings) =>
+            foreground != IntPtr.Zero && (!IsOwnWindow(foreground) || foreground == enabledSettings);
 
         public void BeginSession(WindowActivationTarget previousWindow)
         {
@@ -32,12 +35,8 @@ namespace WindowScatter
         {
             target = default;
             if (!sessionOpen) return false;
-            sessionOpen = false;
-            Generation++;
-            dismissRequested = false;
-            confirmationRequested = false;
             target = selection ?? previousWindow;
-            previousWindow = default;
+            InvalidateSession();
             return true;
         }
 
@@ -47,6 +46,7 @@ namespace WindowScatter
             previousWindow = default;
             Generation++;
             ClearDismissRequest();
+            SessionEnded?.Invoke();
         }
 
         public bool ActivationKeyDown(bool modifiersMatch)

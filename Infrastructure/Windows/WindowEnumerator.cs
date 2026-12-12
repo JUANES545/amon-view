@@ -6,11 +6,12 @@ using static WindowScatter.Win32Interop;
 
 namespace WindowScatter
 {
-    internal class WindowEnumerator
+    internal partial class WindowEnumerator
     {
         private const int MAX_WINDOWS = 20;
 
         private readonly Func<IntPtr, bool> isOwnWindow;
+        internal bool LastScanComplete { get; private set; }
 
         public WindowEnumerator(IntPtr ownerWindowHandle, IntPtr chromeWindowHandle)
         {
@@ -32,12 +33,18 @@ namespace WindowScatter
             IReadOnlyDictionary<WindowActivationTarget, string?>? knownApplicationNames = null)
         {
             visibleMonitors ??= monitors;
+            LastScanComplete = true;
             bool includeMinimized = request == null ? showMinimizedInOverview : showMinimizedWindows;
             var windows = new List<(IntPtr Monitor, WindowInfo Window)>();
 
 #if ENUMERATION_DIAGNOSTICS
             var diagnostics = new WindowEnumerationDiagnostics();
+#elif RUST_HYBRID_UI
+            const WindowEnumerationDiagnostics? diagnostics = null;
 #endif
+#if RUST_HYBRID_UI
+            ReadPersonalWindows(windows, monitors, request, includeMinimized, diagnostics);
+#else
             bool enumerationSucceeded = EnumWindows((h, l) =>
             {
                 try
@@ -45,7 +52,7 @@ namespace WindowScatter
                     if (isOwnWindow(h) || !IsWindowVisible(h))
                         return true;
                     uint thread = GetWindowThreadProcessId(h, out uint process);
-                    if (thread == 0 || process == 0) return true;
+                    if (thread == 0 || process == 0) { LastScanComplete = false; return true; }
                     bool minimized = IsIconic(h);
                     if (minimized && !includeMinimized) return true;
 
@@ -53,6 +60,7 @@ namespace WindowScatter
                     if (extendedStyle == 0 && Marshal.GetLastWin32Error() != 0)
                     {
                         System.Diagnostics.Trace.TraceWarning("Could not read a window's extended styles during enumeration.");
+                        LastScanComplete = false;
                         request?.RecordUnavailableWindow();
                         return true;
                     }
@@ -63,55 +71,35 @@ namespace WindowScatter
                     // but are cloaked by DWM - never actually on screen (#9).
                     if (IsCloaked(h))
                         return true;
-                    if (minimized && request == null && !CurrentVirtualDesktop.Contains(h)) return true;
-
-                    int len = GetWindowTextLength(h);
-                    if (len == 0) return true;
-
-                    var sb = new StringBuilder(len + 1);
-                    GetWindowText(h, sb, sb.Capacity);
-                    string title = sb.ToString();
-
-                    if (string.IsNullOrWhiteSpace(title) || IsExcludedWindow(title))
-                        return true;
+                    string? title = ReadOverviewTitle(h, minimized, request);
+                    if (title == null) return true;
 
                     var placement = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
                     if (!GetWindowPlacement(h, ref placement))
                         throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "GetWindowPlacement failed.");
-                    WindowInfo? window;
-                    MonitorHelper.MonitorBounds? source;
+                    IntPtr monitor = IntPtr.Zero;
+                    RECT rect = placement.rcNormalPosition;
                     if (minimized)
                     {
-                        IntPtr monitorHandle = MonitorFromWindow(h, 2); // Last normal placement, not the iconic (-32000) rectangle.
-                        source = monitors.FirstOrDefault(m => m.Handle == monitorHandle);
-                        if (source == null) return true;
-                        window = CreateMinimizedWindowInfo(h, title, placement, unchecked((uint)extendedStyle), source);
+                        monitor = MonitorFromWindow(h, 2); // Last normal placement, not the iconic (-32000) rectangle.
                     }
                     else
                     {
-                        if (!GetWindowRect(h, out var rect))
+                        if (!GetWindowRect(h, out rect))
                             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "GetWindowRect failed.");
                         int frameResult = DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out var dwmRect, Marshal.SizeOf<RECT>());
                         if (frameResult >= 0)
                             rect = dwmRect;
                         else
-                            System.Diagnostics.Trace.TraceWarning($"Frame bounds unavailable for HWND 0x{h.ToInt64():X}: 0x{frameResult:X8}; using GetWindowRect.");
-                        source = MonitorHelper.FindWindowMonitor(rect, monitors);
-                        if (source == null) return true;
-                        window = CreateWindowInfo(h, title, false, rect, placement.showCmd == SW_SHOWMAXIMIZED,
-                            unchecked((uint)extendedStyle), source, monitors);
+                            WarnFrameFallback(h, frameResult);
                     }
-                    if (window != null && GetWindowThreadProcessId(h, out uint currentProcess) == thread && currentProcess == process)
-                    {
-                        window.Identity = new(h, thread, process);
-                        windows.Add((source.Handle, window));
-                    }
+                    AddDiscoveredWindow(windows, monitors, new(h, thread, process), title, minimized, monitor, rect,
+                        minimized ? (placement.flags & 2) != 0 : placement.showCmd == SW_SHOWMAXIMIZED,
+                        unchecked((uint)extendedStyle));
                 }
                 catch (Exception ex)
                 {
-                    int error = ex is System.ComponentModel.Win32Exception native ? native.NativeErrorCode : ex.HResult;
-                    System.Diagnostics.Trace.TraceWarning($"Window metadata failed for HWND 0x{h.ToInt64():X}: {ex.GetType().Name}, code 0x{error:X8}, {ex.Message}");
-                    request?.RecordUnavailableWindow();
+                    RecordWindowFailure(h, ex, request);
                 }
 #if ENUMERATION_DIAGNOSTICS
                 finally { diagnostics.Capture(h); }
@@ -121,6 +109,7 @@ namespace WindowScatter
             }, IntPtr.Zero);
             if (!enumerationSucceeded)
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Could not enumerate windows.");
+#endif
 
             var grouped = GroupByMonitor(windows, visibleMonitors, request, showMinimizedWindows, showMinimizedInOverview);
             var applicationNames = new Dictionary<uint, string?>();
@@ -141,9 +130,63 @@ namespace WindowScatter
 
 #if ENUMERATION_DIAGNOSTICS
             diagnostics.Write(System.IO.Path.Combine(AppContext.BaseDirectory, WindowEnumerationDiagnostics.FileName),
-                grouped.Values.SelectMany(w => w).Select(w => w.Handle).ToList(), enumerationSucceeded);
+                grouped.Values.SelectMany(w => w).Select(w => w.Handle).ToList(), true);
 #endif
             return grouped;
+        }
+
+        private string? ReadOverviewTitle(IntPtr h, bool minimized, AppExposeRequest? request)
+        {
+            if (minimized && request == null)
+            {
+                bool? current = CurrentVirtualDesktop.ReadMembership(h);
+                if (current == null) LastScanComplete = false;
+                if (current != true) return null;
+            }
+            int len = GetWindowTextLength(h);
+            if (len == 0)
+            {
+                if (Marshal.GetLastWin32Error() != 0) LastScanComplete = false;
+                return null;
+            }
+            var sb = new StringBuilder(len + 1);
+            if (GetWindowText(h, sb, sb.Capacity) == 0 && Marshal.GetLastWin32Error() != 0) LastScanComplete = false;
+            string title = sb.ToString();
+            return string.IsNullOrWhiteSpace(title) || IsExcludedWindow(title) ? null : title;
+        }
+
+        private void AddDiscoveredWindow(List<(IntPtr Monitor, WindowInfo Window)> windows,
+            IReadOnlyList<MonitorHelper.MonitorBounds> monitors, WindowActivationTarget identity, string title,
+            bool minimized, IntPtr lastMonitor, RECT rect, bool maximized, uint style)
+        {
+            var source = minimized ? monitors.FirstOrDefault(m => m.Handle == lastMonitor)
+                : MonitorHelper.FindWindowMonitor(rect, monitors);
+            if (source == null)
+            {
+                if (minimized) LastScanComplete = false;
+                return;
+            }
+            var window = minimized
+                ? CreateMinimizedWindowInfo(identity.Handle, title, rect, maximized, style, source)
+                : CreateWindowInfo(identity.Handle, title, false, rect, maximized, style, source, monitors);
+            if (window != null && GetWindowThreadProcessId(identity.Handle, out uint pid) == identity.ThreadId &&
+                pid == identity.ProcessId)
+            {
+                window.Identity = identity;
+                windows.Add((source.Handle, window));
+            }
+            else if (window != null) LastScanComplete = false;
+        }
+
+        private static void WarnFrameFallback(IntPtr h, int error) => System.Diagnostics.Trace.TraceWarning(
+            $"Frame bounds unavailable for HWND 0x{h.ToInt64():X}: 0x{error:X8}; using GetWindowRect.");
+
+        private void RecordWindowFailure(IntPtr h, Exception ex, AppExposeRequest? request)
+        {
+            LastScanComplete = false;
+            int error = ex is System.ComponentModel.Win32Exception native ? native.NativeErrorCode : ex.HResult;
+            System.Diagnostics.Trace.TraceWarning($"Window metadata failed for HWND 0x{h.ToInt64():X}: {ex.GetType().Name}, code 0x{error:X8}, {ex.Message}");
+            request?.RecordUnavailableWindow();
         }
 
         internal static Dictionary<IntPtr, List<WindowInfo>> GroupByMonitor(
@@ -186,14 +229,18 @@ namespace WindowScatter
         }
 
         internal static WindowInfo? CreateMinimizedWindowInfo(IntPtr handle, string title,
-            WINDOWPLACEMENT placement, uint style, MonitorHelper.MonitorBounds monitor)
+            WINDOWPLACEMENT placement, uint style, MonitorHelper.MonitorBounds monitor) =>
+            CreateMinimizedWindowInfo(handle, title, placement.rcNormalPosition, (placement.flags & 2) != 0, style, monitor);
+
+        private static WindowInfo? CreateMinimizedWindowInfo(IntPtr handle, string title,
+            RECT normal, bool maximized, uint style, MonitorHelper.MonitorBounds monitor)
         {
             if (!WindowSurfacePolicy.IsEligible(style)) return null;
-            var rect = WindowTransfer.FromWorkspace(placement.rcNormalPosition, monitor, style);
+            var rect = WindowTransfer.FromWorkspace(normal, monitor, style);
             return new WindowInfo
             {
                 Handle = handle, Title = title, WasMinimized = true,
-                WasMaximized = (placement.flags & 2) != 0,
+                WasMaximized = maximized,
                 OriginalRect = new PhysicalWindowRect
                 {
                     Left = rect.Left - monitor.Left, Right = rect.Right - monitor.Left,
@@ -210,7 +257,7 @@ namespace WindowScatter
             return EnumerateVisibleWindows(MonitorHelper.GetPrimaryMonitor());
         }
 
-        private bool IsExcludedWindow(string title)
+        private static bool IsExcludedWindow(string title)
         {
             var lower = title.ToLower();
             return lower.Contains("window scatter") ||

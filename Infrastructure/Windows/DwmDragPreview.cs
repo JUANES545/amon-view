@@ -49,7 +49,19 @@ internal sealed class DwmDragPreview : IDisposable
     internal void Update(PhysicalWindowRect image, PhysicalWindowRect monitor)
     {
         ValidateSource();
-        var fragment = DragPreviewGeometry.Clip(image, monitor, sourceSize.Width, sourceSize.Height);
+        ApplyFragment(DragPreviewGeometry.Clip(image, monitor, sourceSize.Width, sourceSize.Height));
+    }
+
+#if RUST_OVERVIEW_ENGINE
+    internal (int Width, int Height) ValidatedSourceSize()
+    {
+        ValidateSource();
+        return sourceSize;
+    }
+#endif
+
+    internal void ApplyFragment(DragPreviewFragment? fragment)
+    {
         var properties = new DWM_THUMBNAIL_PROPERTIES { dwFlags = DWM_TNP_VISIBLE, fVisible = fragment.HasValue };
         if (fragment is { } part)
         {
