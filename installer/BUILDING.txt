@@ -105,8 +105,8 @@ Invalid/read/migration failures stop startup with an error instead of silently
 loading defaults. Writes use a same-directory temporary file and atomic replace
 or move. Isolated migration tests do not replace installer upgrade acceptance.
 
-No signing certificate is configured. Do not describe these binaries as signed,
-trusted by SmartScreen, or ready for public release. Apply any future signing
+No signing certificate is configured. Release approval does not mean the binaries
+are signed or trusted by SmartScreen. Apply any future signing
 step BEFORE checksums and verify signatures; never fabricate certificate status.
 
 The app executable, Settings, tray, and Setup share the same icon file. After

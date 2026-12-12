@@ -8,7 +8,7 @@ A Mission Control-style overview for Windows. See your open windows across displ
 
 Requires **Windows 11 x64, version 24H2 (build 26100) or later**. Download `MissionView-<version>-Setup.exe` from [published releases](https://github.com/JUANES545/missionview/releases), run it, then open **Amon View** from Start. Setup includes the .NET desktop runtime.
 
-**1.2.0 is a release candidate.** It uses the Rust engine with the existing WPF host and keeps the same installation identity and shortcut. The [desktop selector](docs/desktop-selector-v4.md) supports local aliases, adjacent switching and one generic creation button. Those features may not be present in the published installer. [Windows acceptance checks](installer/release-readiness.json) remain open.
+**Version 1.2.0** uses the Rust engine with the existing WPF host and preserves your installation and saved shortcut. The desktop selector lets you name desktops locally, switch to a neighbor and create a desktop with `+`. See the [release approval and remaining Windows checks](docs/desktop-selector-v4.md#release-approval-and-verification-limits).
 
 Press `F13` to open Overview on a new profile. Click a window to switch to it, or press `Escape` to return. Updating keeps your saved shortcut. To switch to F13 without resetting your preferences, choose **Settings → Shortcuts → Use F13**.
 
