@@ -14,6 +14,28 @@ internal sealed class DesktopSurfacePlacement
         return worker.WaitAsync(cancellation);
     }
 
+    // Membership is sufficient to reuse hidden, already-current surfaces; it never permits moving them.
+    internal static async Task<DesktopSnapshot?> ResumeCurrentAsync(DesktopSnapshot destination, Func<Task<bool>> surfacesCurrent,
+        Func<Task<DesktopRead>> observe, Func<bool> current, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        for (int attempt = 0; attempt < 3 && current(); attempt++)
+        {
+            var before = await observe().WaitAsync(cancellation);
+            if (!current() || before.Snapshot is { } known && !destination.Matches(known)) return null;
+            if (before.Snapshot != null && await surfacesCurrent().WaitAsync(cancellation))
+            {
+                if (!current()) return null;
+                var after = await observe().WaitAsync(cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                if (after.Snapshot is { } verified) return current() && destination.Matches(verified) ? verified : null;
+            }
+            // Explorer may report the new active list before its tool-window membership has settled.
+            if (attempt < 2 && current()) await Task.Delay(30, cancellation);
+        }
+        return null;
+    }
+
     internal static async Task<DesktopSnapshot?> FollowAsync(Guid target, Func<Guid, CancellationToken, Task<bool>> place,
         Func<Task<DesktopRead>> observe, Func<bool> isCurrent, CancellationToken cancellation)
     {

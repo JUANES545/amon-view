@@ -25,6 +25,10 @@ internal sealed record DesktopLabel(string? Alias, int Scene, long Revision)
         observed != null && observed.Ordered.Contains(id) && (external
             ? observed.Ordered.SequenceEqual(displayed.Ordered) : displayed.Matches(observed));
 
+    internal static bool ConfirmsExternalRead(DesktopSnapshot source, DesktopSnapshot external, DesktopSnapshot? reread,
+        DesktopSurfaceLocation location) => reread != null && external.Matches(reread) &&
+        (location.Corroborates(external.Active) || !location.CurrentWithoutId && location.Assigned == source.Active);
+
     internal static string? Normalize(string draft, out string name)
     {
         name = "";

@@ -80,6 +80,33 @@ public class MainWindowNavigationTests
     });
 
     [Fact]
+    public void AcceptedCloseWithdrawsFourDesktopCardsBeforeSearchRelayout() => RunSta(() =>
+    {
+        using var app = new MainWindow(width: 5120, height: 1440, dpi: 1.25);
+        var rail = app.FixtureDesktopStrip;
+        var ids = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
+        var list = new DesktopSnapshot(ids, ids[0], "fixture");
+        foreach (bool create in new[] { true, false })
+        {
+            app.RestartSession();
+            rail.Render(list, false, createDesktop: create ? _ => Task.CompletedTask : null);
+            DesktopRailPlacement Plan(int count) => rail.Layout(4096, 1152, 32d / 9, 13, count, create, 0, 12);
+            rail.Position(Plan(4));
+            Assert.Equal(Visibility.Visible, rail.Visibility);
+            int calls = 0;
+            app.CloseFixtureForSearchTransition(() =>
+            {
+                calls++;
+                Assert.Equal(0, rail.DesktopCount);
+                rail.Position(Plan(3)); // Previously resized the four old tiles during the return.
+                Assert.Equal(Visibility.Collapsed, rail.Visibility);
+            });
+            Assert.True(calls > 0);
+            Assert.Equal(Plan(4).Width, rail.Width);
+        }
+    });
+
+    [Fact]
     public void EmptyDestinationKeepsNavigationOpenWhenTheLastWindowLeaves() => RunSta(() =>
     {
         using var app = new MainWindow();
@@ -1021,10 +1048,23 @@ namespace WindowScatter
         private void FocusAdjacentDesktopAction(bool left) { }
         private bool CanChangeDesktop(DesktopCapabilities capability) => false;
         private (bool OverStrip, Guid? Target) VirtualDesktopAt(Win32Interop.POINT cursor) => default;
-        private void LayoutVirtualDesktopStrip(double width) { }
+        private VirtualDesktopStrip? virtualDesktopStrip;
+        internal VirtualDesktopStrip FixtureDesktopStrip => virtualDesktopStrip ??= new();
+        private Action? inspectSearchLayout;
+        private void LayoutVirtualDesktopStrip(double width) => inspectSearchLayout?.Invoke();
+        internal void CloseFixtureForSearchTransition(Action inspect)
+        {
+            Assert.True(session.TryBeginClose(null, false, out _));
+            inspectSearchLayout = inspect;
+            try { HideSearchForTransition(); }
+            finally { inspectSearchLayout = null; }
+        }
         private double PlannedDesktopBand() => WindowLayoutCalculator.ToolbarHeight;
         private bool RouteAliasKey(KeyEventArgs e, bool down) => false;
-        private void HideDesktopChrome() { }
+        private void HideDesktopChrome()
+        {
+            if (virtualDesktopStrip != null) virtualDesktopStrip.Visibility = Visibility.Collapsed;
+        }
         private readonly Window chromeWindow = new() { ShowActivated = false };
         private AppExposeRequest? appExposeRequest;
         private string IdleMoveStatus => "";

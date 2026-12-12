@@ -97,7 +97,7 @@ impl Manager {
         if hr < 0 {
             Err(hr)
         } else if id == EMPTY {
-            Err(INVALID)
+            Err(0x80070490u32 as i32) // No assigned desktop; distinct from invalid arguments or access failure.
         } else {
             Ok(id)
         }

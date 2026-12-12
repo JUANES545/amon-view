@@ -74,7 +74,7 @@ void Inspect(string directory, bool rust)
     string desktopPoll = methods.Values.Single(n => n.StartsWith("<ObserveDesktopAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string desktopAction = methods.Values.Single(n => n.StartsWith("<ChangeVirtualDesktopAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string aliasSave = methods.Values.Single(n => n.StartsWith("<SaveDesktopEditAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
-    string shortcutWorker = methods.Values.Single(n => n.StartsWith("<<HookCallback>", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
+    string shortcutWorker = methods.Values.Single(n => n.StartsWith("<<QueueShortcut>", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string nav = rust ? "RustNavigation." : "OverviewNavigation.";
     string layout = rust ? "RustLayout." : "WindowLayoutCalculator.";
     var expected = new (string Caller, string Callee)[]
@@ -104,6 +104,8 @@ void Inspect(string directory, bool rust)
         ("ScatterInteraction.InvalidateSession", "Action.Invoke"), ("ApplicationServices..ctor", "ScatterInteraction.add_SessionEnded"),
         ("ApplicationServices..ctor", "OverviewDesktopState.Close"),
         ("MainWindow.HookCallback", "MainWindow.RoutePendingDesktop"),
+        ("MainWindow.WndProc", "ShortcutRegistrations.Match"), ("MainWindow.WndProc", "MainWindow.QueueShortcut"),
+        ("MainWindow.HookCallback", "MainWindow.QueueShortcut"), (shortcutWorker, "MainWindow.RegisteredOpenAllowed"),
         ("MainWindow.CanUseSystemTab", "MainWindow.CanUseActivationContext"),
         ("MainWindow.CanUseActivationContext", "DesktopToggle.get_InFlight"), ("MainWindow.CanActivateScatter", "DesktopToggle.get_InFlight"),
         ("MainWindow.RoutePendingDesktop", "DesktopToggle.Route"), ("MainWindow.RestoreFromShortcut", "MainWindow.RequestDesktopToggle"),
@@ -116,7 +118,11 @@ void Inspect(string directory, bool rust)
         ("MainWindow.AnnounceRailFailure", "AutomationPeer.RaiseNotificationEvent"), (desktopPoll, "OverviewDesktopState.SuspendObservation"),
         (desktopAction, "MainWindow.AnnounceRailFailure"), (desktopAction, "OverviewDesktopState.InvalidateRailAction"),
         (desktopAction, "MainWindow.SaveDesktopEditAsync"), (desktopAction, "VirtualDesktopStrip.AnnouncePending"),
+        ("MainWindow.RenderVirtualDesktopStrip", "OverviewDesktopState.RailCapabilities"),
+        ("MainWindow.RenderVirtualDesktopStrip", "VirtualDesktopStrip.RenderForOverview"),
+        (desktopAction, "OverviewDesktopState.get_ConfirmedArrival"),
         (aliasSave, "DesktopLabel.MatchesEdit"), (aliasSave, "Task.Run"),
+        (aliasSave, "DesktopLabel.ConfirmsExternalRead"),
         (cardWorker, "WindowEnumerator.get_LastScanComplete"), ("MainWindow.LayoutVirtualDesktopStrip", "MainWindow.PlannedDesktopBand"),
         ("MainWindow.RefreshOverviewWindows", "MainWindow.RenderVirtualDesktopStrip"),
         (hybrid ? "MainWindow.RoutePersonalKey" : "MainWindow.Window_KeyDown", "MainWindow.RouteAliasKey"),
@@ -208,7 +214,7 @@ void Inspect(string directory, bool rust)
             ("WindowTransfer.Map","RustWindowActions.Map"), ("RustWindowActions.Position","RustWindowActions.amon_move_position"),
             ("RustWindowActions.Place","RustWindowActions.amon_move_placement"), ("HotCornerManager.Sample","RustWindowActions.Tick"),
             ("RustWindowActions.Tick","RustWindowActions.amon_corner_tick"), ("RustWindowActions.Register","OverviewHotkey.get_NativeModifiers"),
-            (Local(".<InitializeOverviewHotkeys>b__1"),"RustWindowActions.Register"), (Local(".<InitializeOverviewHotkeys>b__2"),"RustWindowActions.Unregister"),
+            ("MainWindow.RegisterOverviewChord","RustWindowActions.Register"), ("MainWindow.UnregisterOverviewChord","RustWindowActions.Unregister"),
             ("RustWindowActions.Register","RustWindowActions.amon_hotkey"), ("RustWindowActions.Unregister","RustWindowActions.amon_hotkey"),
             ("MainWindow.CanHandleExactSystemTab","RustWindowActions.ExactSystemTab"), ("RustWindowActions.ExactSystemTab","OverviewHotkey.get_Modifiers"),
             ("RustWindowActions.ExactSystemTab","RustWindowActions.amon_exact_system_tab"),

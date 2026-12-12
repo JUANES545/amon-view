@@ -10,7 +10,7 @@ Requires **Windows 11 x64, version 24H2 (build 26100) or later**. Download `Miss
 
 **1.2.0 is a release candidate.** It uses the Rust engine with the existing WPF host and keeps the same installation identity and shortcut. The [desktop selector](docs/desktop-selector-v4.md) supports local aliases, adjacent switching and one generic creation button. Those features may not be present in the published installer. [Windows acceptance checks](installer/release-readiness.json) remain open.
 
-Press `Win+Tab` to open Overview. Click a window to switch to it, or press `Escape` to return. Your existing shortcut stays the same when you update.
+Press `F13` to open Overview on a new profile. Click a window to switch to it, or press `Escape` to return. Updating keeps your saved shortcut. To switch to F13 without resetting your preferences, choose **Settings → Shortcuts → Use F13**.
 
 ## Animated walkthroughs
 
@@ -84,8 +84,8 @@ Closing sends a normal request once per window per overview session. The app dec
 
 | Key | Action |
 | --- | --- |
-| Overview shortcut (default `Win+Tab`) | Open the overview; press again to switch to the selection |
-| App Exposé shortcut (default `Win+Shift+Tab`) | Show windows from the application under the pointer; press again to switch to the selection |
+| Overview shortcut (default `F13`) | Open the overview; press again to switch to the selection |
+| App Exposé shortcut (default `Shift+F13`) | Show windows from the application under the pointer; press again to switch to the selection |
 | Arrow keys | Select a matching window in that direction |
 | `Tab` / `Shift+Tab` | Select the next / previous matching window in visual order |
 | `Enter` | Switch to the selected window |
@@ -98,13 +98,27 @@ Set shortcuts in **Settings → Shortcuts**. Both support `F1` through `F24` wit
 
 **Use Alt+Tab** replaces the Windows switcher while Amon View runs. Use left Alt for both `Alt+Tab` and `Alt+Shift+Tab`. Releasing Alt leaves Overview open. If you choose `Win+W`, Amon View opens instead of Widgets. Windows retains security shortcuts such as `Win+L` and `Ctrl+Alt+Delete`.
 
-**Use Win+Tab** selects the default for new and reset profiles. Either Windows key works on the regular desktop. To restore Task View, quit Amon View from the tray or choose another Overview shortcut and leave Win+Tab unassigned.
+**Use Win+Tab** assigns the Windows Task View shortcut to Overview. Either Windows key works. Choose **Use F13** to restore Task View.
+
+On the regular Windows desktop, a registered F13 opens Overview through Windows' hotkey notification. A notification alone cannot select a window, confirm a file drop, restore Show desktop or identify the app under the pointer. Those actions need a fresh physical press and the original target. If the keyboard handler is unavailable, the registered primary shortcut can still open Overview; use the local controls to finish. Amon View does not request administrator privileges or override a game's input policy.
+
+**Diagnose one press.** In an authorized session, quit the existing tray instance first. With `dotnet-trace` already available, run the following in PowerShell, replacing the executable path if needed. Press the shortcut once, note whether the window appeared and accepted keyboard focus, then stop the trace with Ctrl+C.
+
+```powershell
+$env:MISSIONVIEW_SHORTCUT_TRACE = '1'
+dotnet-trace collect --providers AmonView-Shortcuts:0xFFFFFFFFFFFFFFFF:4 --output shortcut.nettrace -- "$env:LOCALAPPDATA\Programs\MissionView\MissionView.exe"
+Remove-Item Env:\MISSIONVIEW_SHORTCUT_TRACE
+```
+
+In PerfView, open `shortcut.nettrace` → **Events** and filter for `AmonView-Shortcuts/Stage`. `register` status 0 means Windows accepted the slot. Count `hook-physical` and `wm-received-origin-unknown` separately: seeing both does not mean two activations. `window-visible` and `focus-acquired` / `focus-not-acquired` describe different outcomes. A fallback uses `bound-hook`; App Exposé uses `bound-press-target`. The application emits at most 256 records per marked process. Its events contain no raw keys, window titles, executable paths, account names or screenshots. Missing events do not prove that a game blocked the shortcut.
 
 ### Virtual desktop strip (experimental)
 
 In **Settings → Experimental**, turn on **Show virtual desktops in Overview**. The thicker outline marks the desktop Windows has confirmed. Release your keys and select a neighboring picture to switch. The outline stays on the source until Windows replies. Scroll horizontally when the cards don't fit. The single **+** requests a new desktop; Windows decides its position. Amon View does not offer a desktop close button or directional creation. Turn the option off to hide the selector.
 
 The desktop strip and selected-window outline appear after the windows settle on all displays and hide before the windows return.
+
+Windows can confirm that Overview is on the current desktop without assigning its tool windows a desktop ID. With a matching desktop list and verified session, you can still click **+**, choose a neighboring card or edit its local name. This does not grant access to window previews or assigned wallpapers. On a confirmed change, Overview reopens without moving its tool windows only if Windows verifies they are already on the destination. Otherwise it stays closed.
 
 Click a name or press **F2** on its card to edit its local alias. **Enter** saves, **Escape** discards, and selecting a neighboring picture saves the source name before switching. Moving keyboard focus alone does not save. Names must be unique in the current list and contain 1–40 text elements. If the name cannot be saved, the switch does not run. Aliases and landscape assignments live in `%LOCALAPPDATA%\MissionView\desktop-labels.sqlite` by desktop GUID; they do not rename desktops in Windows Task View. If Windows rejects a switch, a successfully saved alias stays saved. No action is retried automatically.
 

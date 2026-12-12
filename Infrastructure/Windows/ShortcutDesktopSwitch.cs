@@ -8,18 +8,25 @@ internal sealed class ShortcutDesktopSwitch(
     IOverviewDesktops metadata,
     Func<IntPtr> foreground,
     Func<int, short> keyState,
-    KeyboardMenuMask.SendInputEvents? send) : IOverviewDesktops
+    KeyboardMenuMask.SendInputEvents? send, TimeProvider? clock = null,
+    Func<IntPtr, DesktopSurfaceLocation>? locateForeground = null) : IOverviewDesktops
 {
     private const ushort Left = 0x25, Right = 0x27;
     private const int Disabled = 0, Enabled = 1, Dispatching = 2;
     private int permission;
     private int cleanupFailed;
+    private readonly object readLock = new();
+    private Task<DesktopRead>? nativeRead;
+    private Task<DesktopSurfaceLocation>? nativeOrigin;
+    private long readStarted;
+    private readonly TimeProvider readClock = clock ?? TimeProvider.System;
+    private static readonly TimeSpan MetadataTimeout = TimeSpan.FromMilliseconds(250);
 
     internal ShortcutDesktopSwitch(IOverviewDesktops metadata)
 #if RUST_HYBRID_UI
-        : this(metadata, GetForegroundWindow, GetAsyncKeyState, null) { }
+        : this(metadata, GetForegroundWindow, GetAsyncKeyState, null, locateForeground: hwnd => CurrentVirtualDesktop.ReadId(hwnd)) { }
 #else
-        : this(metadata, GetForegroundWindow, GetAsyncKeyState, SendInput) { }
+        : this(metadata, GetForegroundWindow, GetAsyncKeyState, SendInput, locateForeground: hwnd => CurrentVirtualDesktop.ReadId(hwnd)) { }
 #endif
 
     public DesktopCapabilities Capabilities => Volatile.Read(ref permission) == Disabled || Volatile.Read(ref cleanupFailed) != 0
@@ -39,7 +46,7 @@ internal sealed class ShortcutDesktopSwitch(
     }
 
     public async Task<DesktopRead> ReadAsync() =>
-        await ReadWithinAsync(TimeSpan.FromMilliseconds(250), CancellationToken.None).ConfigureAwait(false)
+        await ReadWithinAsync(MetadataTimeout, CancellationToken.None).ConfigureAwait(false)
         ?? new(null, "Windows did not return desktop metadata in time.");
     public bool CanSwitchTo(DesktopSnapshot snapshot, Guid target) =>
         Volatile.Read(ref permission) == Enabled && Volatile.Read(ref cleanupFailed) == 0 &&
@@ -63,7 +70,11 @@ internal sealed class ShortcutDesktopSwitch(
 #if RUST_HYBRID_UI
         var foregroundId = send is null ? RustWindowActions.amon_window_identity(expectedForeground) : default;
 #endif
-        var before = (await ReadWithinAsync(TimeSpan.FromMilliseconds(250), cancellation).ConfigureAwait(false))?.Snapshot;
+        if (locateForeground != null && !await VerifyForegroundAsync(expectedForeground, snapshot.Active, cancellation).ConfigureAwait(false))
+            return DesktopChange.StaleSelection;
+        var preflight = await ReadWithinAsync(MetadataTimeout, cancellation).ConfigureAwait(false);
+        if (preflight?.Deferred == true) return DesktopChange.Rejected;
+        var before = preflight?.Snapshot;
         if (before is null || !snapshot.Matches(before))
             return DesktopChange.StaleSelection;
 
@@ -150,13 +161,49 @@ internal sealed class ShortcutDesktopSwitch(
         return DesktopChange.Unconfirmed;
     }, cancellation);
 
+    private async Task<bool> VerifyForegroundAsync(IntPtr hwnd, Guid active, CancellationToken cancellation)
+    {
+        Task<DesktopSurfaceLocation> read;
+        lock (readLock)
+        {
+            if (nativeOrigin is { IsCompleted: false }) return false;
+            read = nativeOrigin = Task.Run(() =>
+            {
+                try { return locateForeground!(hwnd); }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
+                {
+                    Trace.TraceWarning($"Could not verify shortcut origin ({ex.GetType().Name}).");
+                    return default;
+                }
+            });
+        }
+        try { return (await read.WaitAsync(MetadataTimeout, cancellation).ConfigureAwait(false)).Corroborates(active); }
+        catch (TimeoutException) { Trace.TraceWarning("Desktop shortcut origin verification timed out."); return false; }
+    }
+
     private async Task<DesktopRead?> ReadWithinAsync(TimeSpan timeout, CancellationToken cancellation)
     {
-        try { return await metadata.ReadAsync().WaitAsync(timeout, cancellation).ConfigureAwait(false); }
+        Task<DesktopRead> read;
+        lock (readLock)
+        {
+            // A timed-out native read still owns its slot. Never use its sample for a later preflight.
+            if (nativeRead is { IsCompleted: false })
+                return readClock.GetElapsedTime(readStarted) < MetadataTimeout ? DesktopRead.ReaderBusy : null;
+            readStarted = readClock.GetTimestamp();
+            read = nativeRead = metadata.ReadAsync();
+        }
+        try { return await read.WaitAsync(timeout, readClock, cancellation).ConfigureAwait(false); }
         catch (TimeoutException error)
         {
             Trace.TraceWarning($"Desktop shortcut metadata read timed out: {error.Message}");
             return null;
+        }
+        finally
+        {
+            if (!read.IsCompletedSuccessfully)
+                _ = read.ContinueWith(t => Trace.TraceWarning($"Desktop metadata worker failed: {t.Exception!.GetBaseException().GetType().Name}."),
+                    CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
         }
     }
 

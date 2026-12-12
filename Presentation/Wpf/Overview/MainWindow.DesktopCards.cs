@@ -5,10 +5,11 @@ namespace WindowScatter;
 
 public partial class MainWindow
 {
-    private const int SessionChange = 0x02B1, SessionLock = 7, SessionUnlock = 8;
+    private const int SessionChange = 0x02B1;
     private const int MaxCardWindowsPerDisplay = 6, MaxCardWindows = 24;
     private readonly DesktopCardSurface desktopCardSurface = new();
-    private bool desktopCardNotifications, desktopCardsLocked;
+    private bool desktopCardNotifications, sessionLocked, sessionDisconnected;
+    private bool desktopCardsLocked => sessionLocked || sessionDisconnected;
     private Task<HashSet<WindowActivationTarget>>? desktopCardVerification;
     private bool desktopCardRefreshPending;
     private int desktopCardVersion;
@@ -24,7 +25,7 @@ public partial class MainWindow
     private void MarkDesktopCard(bool verified)
     {
         verifiedCard = verified;
-        virtualDesktopStrip?.SetVerifiedPreview(verified);
+        virtualDesktopStrip?.SetVerifiedPreview(verified, verified && overviewSources.Count == 0);
     }
     private void ClearDesktopCard() { desktopCardSurface.Dispose(); MarkDesktopCard(false); }
 
@@ -141,7 +142,7 @@ public partial class MainWindow
                 }
             }
             await DesktopCardReadback.ConfirmAsync(verification.WaitAsync(TimeSpan.FromMilliseconds(350)), StillVisible,
-                services.Desktops.ObserveAsync, snapshot, InvalidateDesktopCards, Show);
+                () => ConfirmPrivateDesktopAsync(snapshot, generation), snapshot, InvalidateDesktopCards, Show);
         }
         catch (Exception error)
         {

@@ -37,14 +37,17 @@ public partial class MainWindow
         }
         settingsWindow = new SettingsWindow(settings, ApplyPreferences, CreateUpdateControls(),
             () => overviewHotkeys?.AppExpose != null);
+        settingsWindow.RecordingChanged += RefreshShortcutOwnership;
         var handle = new WindowInteropHelper(settingsWindow).EnsureHandle();
         settingsHandle = handle;
         scatterInteraction.RegisterSurface(handle);
         settingsWindow.Closed += (_, _) =>
         {
+            settingsWindow.RecordingChanged -= RefreshShortcutOwnership;
             scatterInteraction.UnregisterSurface(handle);
             settingsHandle = IntPtr.Zero;
             settingsWindow = null;
+            RefreshShortcutOwnership();
         };
         settingsWindow.Show();
     }
@@ -122,7 +125,17 @@ public partial class MainWindow
             if (disablingSwitch)
                 desktopHandoff?.Cancel();
             services.Desktops.Close();
-            foreach (var view in views) view.RenderVirtualDesktopStrip();
+            CancelCatalogRead();
+            desktopOpening = null;
+            openingLocation = null;
+            desktopScenes = null;
+            overviewDesktop = null;
+            foreach (var view in views)
+            {
+                view.desktopReservationCount = null;
+                view.desktopReservationCreate = services.Desktops.Supports(DesktopCapabilities.Create);
+                view.RenderVirtualDesktopStrip();
+            }
             if (scatterInteraction.IsOpen && settings.EnableVirtualDesktopStrip && fileDrag is null && appExposeRequest is null)
                 _ = RefreshVirtualDesktopStripAsync(scatterInteraction.Generation);
         }

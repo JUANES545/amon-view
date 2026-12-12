@@ -395,7 +395,7 @@ pub extern "C" fn amon_hotkey(
     register: i32,
 ) -> i32 {
     let owner = identify(hwnd);
-    if !matches!(id, 0x4d10 | 0x4d11)
+    if !hotkey_id(id)
         || owner.process != unsafe { GetCurrentProcessId() }
         || owner.thread != unsafe { GetCurrentThreadId() }
     {
@@ -415,6 +415,10 @@ pub extern "C" fn amon_hotkey(
         unsafe { RegisterHotKey(hwnd, id, modifiers | 0x4000, key) } // MOD_NOREPEAT
     };
     if ok == 0 { error() } else { 0 }
+}
+
+fn hotkey_id(id: i32) -> bool {
+    (0x4d10..=0xbfff).contains(&id)
 }
 
 #[unsafe(no_mangle)]
@@ -493,6 +497,12 @@ pub unsafe extern "C" fn amon_corner_tick(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotkey_ids_stay_inside_the_listener_application_range() {
+        assert!(hotkey_id(0x4d10) && hotkey_id(0x4d12) && hotkey_id(0xbfff));
+        assert!(!hotkey_id(-1) && !hotkey_id(0x4d0f) && !hotkey_id(0xc000));
+    }
 
     #[test]
     fn project_masks_distinguish_left_alt_from_altgr_and_win_tab() {
