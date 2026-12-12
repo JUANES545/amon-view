@@ -60,10 +60,13 @@ pub unsafe extern "C" fn amon_spaces_strip_layout(
     let caption = (font * 1.65).ceil().max(26.);
     let pad = (12. / aspect).clamp(4., 7.);
     let mut top = (24. / aspect).clamp(5., 16.);
-    let desired =
-        f64::from(count) * (card_width + 4.) + 2. * pad + if create != 0 { 48. } else { 0. };
+    let accessory = if create != 0 { 48. } else { 0. };
+    let desired = f64::from(count) * (card_width + 4.) + 2. * pad + accessory;
     let rail = (width - 24.).max(0.).min(desired);
-    let mut left = (width - rail) / 2.;
+    // Center the cards, not the combined cards and trailing action.
+    let mut left = ((width - rail + accessory) / 2.)
+        .min(width - 12. - rail)
+        .max(0.);
     if width - right_inset - 68. >= rail {
         left = left.clamp(68., width - right_inset - rail);
     } else if left < 68. || left + rail > width - right_inset {
@@ -127,6 +130,39 @@ pub unsafe extern "C" fn amon_spaces_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn centers_outer_card_edges_in_monitor_dips_with_one_fixed_action() {
+        for (width, height) in [(4096., 1152.), (1280., 480.)] {
+            for count in [1, 2, 3] {
+                for create in [0, 1] {
+                    let mut p = std::mem::MaybeUninit::uninit();
+                    assert_eq!(
+                        unsafe {
+                            amon_spaces_strip_layout(
+                                width,
+                                height,
+                                width / height,
+                                13.,
+                                17.,
+                                count,
+                                create,
+                                0.,
+                                124.,
+                                84.,
+                                p.as_mut_ptr(),
+                            )
+                        },
+                        0
+                    );
+                    let p = unsafe { p.assume_init() };
+                    let center = p.left + p.padding + f64::from(count) * (p.card_width + 4.) / 2.;
+                    assert!((center - width / 2.).abs() <= 1.);
+                    assert!(p.left >= 68. && p.left + p.width <= width - 124.);
+                }
+            }
+        }
+    }
 
     #[test]
     fn focus_and_invoke_share_the_displayed_adjacent_whitelist() {

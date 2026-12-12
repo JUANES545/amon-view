@@ -7,9 +7,24 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 
 namespace WindowScatter;
+
+internal sealed class DesktopImeStroke
+{
+    private Key key;
+    internal bool Held => key != Key.None;
+    internal void Arm(Key physical)
+    {
+        if (physical is Key.Return or Key.Escape) key = physical;
+    }
+    internal bool OwnsRemainder(Key physical, bool down, bool repeat)
+    {
+        if (!Held || key != physical) return false;
+        if (!down || !repeat) key = Key.None;
+        return !down || repeat;
+    }
+}
 
 internal class VirtualDesktopStrip : Border
 {
@@ -29,6 +44,12 @@ internal class VirtualDesktopStrip : Border
     private Func<DesktopSnapshot, Task>? create;
     private IReadOnlyDictionary<Guid, DesktopLabel>? catalog;
     internal Func<bool>? BeginEdit { get; set; }
+    internal Func<bool>? OriginAvailable { get; set; }
+    internal void RevokeQueuedInput()
+    {
+        add?.RevokeInvoke();
+        foreach (var tile in tiles) { tile.Face.RevokeInvoke(); tile.NameButton.RevokeInvoke(); }
+    }
     internal Func<Task>? CommitEdit { get; set; }
     internal Func<bool>? CancelOtherEdit { get; set; }
     internal Action<Point>? PointerInvoke { get; set; }
@@ -38,11 +59,12 @@ internal class VirtualDesktopStrip : Border
     }
     internal Draft? Editing { get; private set; }
     private bool composing;
-    private Key imeStroke;
-    internal bool CommitBlocked => composing || imeStroke != Key.None;
+    internal DesktopImeStroke ImeStroke { get; set; } = new();
+    internal bool CommitBlocked => composing || ImeStroke.Held;
     internal double FontScale => Math.Max(13, (double)GetValue(TextBlock.FontSizeProperty));
     internal int DesktopCount => tiles.Length;
     internal bool HasCreate => add != null;
+    internal DesktopRailPlacement? Placement { get; private set; }
     private (int Count, double Font, double Dpi, double Width) captionMeasure;
     protected double MinimumCaption(double font, int count)
     {
@@ -67,12 +89,18 @@ internal class VirtualDesktopStrip : Border
         AutomationProperties.SetName(this, "Virtual desktops");
         SetResourceReference(TextBlock.FontSizeProperty, SystemFonts.MessageFontSizeKey);
         scroll = new ScrollViewer { Content = Cards, Focusable = false, HorizontalContentAlignment = HorizontalAlignment.Center,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new(0), BorderThickness = new(0), CanContentScroll = false,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             PanningMode = PanningMode.HorizontalOnly };
-        scroll.ScrollChanged += (_, _) => PreviewViewportChanged?.Invoke();
+        scroll.ScrollChanged += (_, _) =>
+        {
+            PreviewViewportChanged?.Invoke();
+            if (Visibility == Visibility.Hidden) RevealPreparedViewport(null, EventArgs.Empty);
+        };
         scroll.PreviewMouseWheel += (_, e) =>
         {
             if (tiles.Length == 0 || !double.IsFinite(tiles[0].Width) || scroll.ScrollableWidth <= 0 || e.Delta == 0) return;
+            PreviewViewportChanged?.Invoke();
             scroll.ScrollToHorizontalOffset(Pan(scroll.HorizontalOffset, scroll.ScrollableWidth, tiles[0].Width + 4,
                 e.Delta / (double)Mouse.MouseWheelDeltaForOneLine));
             e.Handled = true;
@@ -85,8 +113,6 @@ internal class VirtualDesktopStrip : Border
     private void OnSystemChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(SystemParameters.HighContrast)) { ApplyPalette(SystemParameters.HighContrast); PreviewViewportChanged?.Invoke(); }
-        if (SystemParameters.HighContrast || !SystemParameters.ClientAreaAnimation)
-            foreach (var tile in tiles) tile.Face.StopCue();
     }
 
     internal void ApplyPalette(bool contrast)
@@ -132,26 +158,40 @@ internal class VirtualDesktopStrip : Border
         return Rect.Intersect(area, new Rect(viewport.RenderSize)) is { IsEmpty: false, Width: > 0, Height: > 0 };
     }
 
+    internal void RenderForOverview(DesktopSnapshot? snapshot, DesktopCapabilities capabilities, bool pending,
+        Func<DesktopSnapshot, Guid, Task> switchDesktop, Func<DesktopSnapshot, Guid, bool> canSwitchTo,
+        Func<DesktopSnapshot, Task> createDesktop, Guid? pendingTarget, IReadOnlyDictionary<Guid, DesktopLabel>? labels,
+        DesktopRailButton.Palette palette, IReadOnlyDictionary<Guid, int>? scenes)
+    {
+        Render(snapshot, pending, capabilities.HasFlag(DesktopCapabilities.Switch) ? switchDesktop : null,
+            capabilities.HasFlag(DesktopCapabilities.Move), canSwitchTo, capabilities.HasFlag(DesktopCapabilities.Create) ? createDesktop : null,
+            pendingTarget, labels, palette, scenes, capabilities.HasFlag(DesktopCapabilities.List));
+    }
+
     internal void Render(DesktopSnapshot? snapshot, bool pending, Func<DesktopSnapshot, Guid, Task>? switchDesktop = null,
         bool canMove = false, Func<DesktopSnapshot, Guid, bool>? canSwitchTo = null, Func<DesktopSnapshot, Task>? createDesktop = null,
-        Guid? pendingTarget = null, bool motion = false, bool continued = false, IReadOnlyDictionary<Guid, DesktopLabel>? labels = null,
-        DesktopRailButton.Palette? palette = null)
+        Guid? pendingTarget = null, IReadOnlyDictionary<Guid, DesktopLabel>? labels = null,
+        DesktopRailButton.Palette? palette = null, IReadOnlyDictionary<Guid, int>? scenes = null, bool canRename = true)
     {
-        byte[] permissions = snapshot?.Ordered.Select(id => (byte)(switchDesktop != null && (canSwitchTo?.Invoke(snapshot, id) ?? true) ? 1 : 0)).ToArray() ?? [];
+        byte[] permissions = pending && ReferenceEquals(snapshot, displayed) ? allowed :
+            snapshot?.Ordered.Select(id => (byte)(switchDesktop != null && (canSwitchTo?.Invoke(snapshot, id) ?? true) ? 1 : 0)).ToArray() ?? [];
         bool rebuild = !ReferenceEquals(snapshot, displayed) || (create == null) != (createDesktop == null) ||
             this.canMove != canMove || !allowed.AsSpan().SequenceEqual(permissions);
-        bool arrived = snapshot != null && snapshot.Active != displayed?.Active && (displayed != null || continued);
+        bool arrived = snapshot != null && snapshot.Active != displayed?.Active;
         if ((pending || rebuild) && IsKeyboardFocusWithin && Editing == null && displayed != null)
         {
             int i = Array.FindIndex(tiles, t => t.IsKeyboardFocusWithin);
             if (i >= 0) pendingFocus = (displayed.Ordered[i], tiles[i].NameButton.IsKeyboardFocused);
             else if (add?.IsKeyboardFocused == true) pendingFocus = (Guid.Empty, false);
         }
-        if (snapshot == null) pendingFocus = null;
+        if (snapshot == null || arrived) pendingFocus = null;
         change = switchDesktop; create = createDesktop; catalog = labels; this.canMove = canMove;
         IsEnabled = !pending;
         if (rebuild)
         {
+            LayoutUpdated -= RevealPreparedViewport;
+            Placement = null;
+            Visibility = Visibility.Collapsed;
             CancelEdit();
             PreviewViewportChanged?.Invoke();
             displayed = snapshot; allowed = permissions;
@@ -166,9 +206,9 @@ internal class VirtualDesktopStrip : Border
                     var face = new DesktopRailButton("", false, i == active, Choose(allowed, active, create != null, i, Gesture.Invoke) >= 0);
                     face.PointerInvoke = PointerInvoke;
                     var tile = tiles[i] = new(face) { Tag = canMove && i != active ? id : null };
-                    face.Available = () => ReferenceEquals(snapshot, displayed) && index < tiles.Length &&
+                    face.Available = () => OriginAvailable?.Invoke() != false && ReferenceEquals(snapshot, displayed) && index < tiles.Length &&
                         ReferenceEquals(tiles[index], tile) && VisiblePart(face);
-                    tile.NameButton.Available = () => ReferenceEquals(snapshot, displayed) && index < tiles.Length &&
+                    tile.NameButton.Available = () => OriginAvailable?.Invoke() != false && ReferenceEquals(snapshot, displayed) && index < tiles.Length &&
                         ReferenceEquals(tiles[index], tile) && VisiblePart(tile.NameButton);
                     Cards.Children.Add(tile);
                     if (i == active) face.ApertureChanged += () => PreviewViewportChanged?.Invoke();
@@ -187,7 +227,7 @@ internal class VirtualDesktopStrip : Border
                 if (create != null)
                 {
                     var button = add = new("New desktop", true, false, true) { Margin = new(4, 0, 0, 0), PointerInvoke = PointerInvoke };
-                    button.Available = () => ReferenceEquals(snapshot, displayed) && ReferenceEquals(button, add) && VisiblePart(button);
+                    button.Available = () => OriginAvailable?.Invoke() != false && ReferenceEquals(snapshot, displayed) && ReferenceEquals(button, add) && VisiblePart(button);
                     button.Click += async (_, _) =>
                     {
                         if (ReferenceEquals(snapshot, displayed) && VisiblePart(button) && ReferenceEquals(button, add) &&
@@ -200,25 +240,27 @@ internal class VirtualDesktopStrip : Border
                 rail.Children.Add(scroll); Child = rail;
             }
             else Child = null;
-            Visibility = Child == null ? Visibility.Collapsed : Visibility.Visible;
         }
-        bool animate = motion && !SystemParameters.HighContrast && SystemParameters.ClientAreaAnimation;
         for (int i = 0; i < tiles.Length; i++)
         {
             Guid id = snapshot!.Ordered[i];
             var label = labels?.GetValueOrDefault(id);
             var tile = tiles[i];
-            tile.Face.Scene = label?.Scene ?? -1; tile.Face.Colors = palette ?? DesktopRailButton.Green;
+            tile.Face.Scene = label?.Scene ?? scenes?.GetValueOrDefault(id, -1) ?? -1;
+            tile.Face.Colors = palette ?? DesktopRailButton.Green;
             tile.SetName(label?.Name(i) ?? $"Desktop {i + 1}");
-            tile.NameButton.IsEnabled = label != null && !pending;
-            tile.SetPalette(SystemParameters.HighContrast); tile.Face.SetWaiting(pending && pendingTarget == id, animate);
+            tile.NameButton.IsEnabled = canRename && label != null && !pending;
+            tile.SetPalette(SystemParameters.HighContrast); tile.Face.SetWaiting(pending && pendingTarget == id);
         }
-        add?.SetWaiting(pending && pendingTarget == Guid.Empty, animate);
-        if (arrived && animate && tiles.Length != 0) tiles[active].Face.RevealCue();
-        if (!pending && pendingFocus is { } restore)
+        add?.SetWaiting(pending && pendingTarget == Guid.Empty);
+    }
+
+    private void RestoreFocus(DesktopSnapshot snapshot)
+    {
+        if (IsEnabled && IsVisible && pendingFocus is { } restore)
         {
             pendingFocus = null;
-            if (!arrived && snapshot != null && Window.GetWindow(this)?.IsActive == true &&
+            if (Window.GetWindow(this)?.IsActive == true &&
                 (IsKeyboardFocusWithin || Keyboard.FocusedElement == null))
             {
                 int i = Array.IndexOf(snapshot.Ordered, restore.Id);
@@ -226,19 +268,11 @@ internal class VirtualDesktopStrip : Border
                 if (previous?.IsEnabled == true) previous.Focus();
             }
         }
-        if (rebuild && tiles.Length != 0 && !IsKeyboardFocusWithin)
-        {
-            var selected = tiles[active];
-            Dispatcher.BeginInvoke(() =>
-            {
-                if (IsVisible && !IsKeyboardFocusWithin && ReferenceEquals(snapshot, displayed) && selected.IsVisible) selected.BringIntoView();
-            }, DispatcherPriority.Loaded);
-        }
     }
 
     private void StartEdit(DesktopSnapshot snapshot, Guid id, int index)
     {
-        if (!ReferenceEquals(snapshot, displayed) || !IsVisible || !IsEnabled || !VisiblePart(tiles[index].NameButton) || Editing?.Id == id ||
+        if (!ReferenceEquals(snapshot, displayed) || !IsVisible || !tiles[index].NameButton.IsEnabled || !VisiblePart(tiles[index].NameButton) || Editing?.Id == id ||
             catalog?.GetValueOrDefault(id) is not { } entry || BeginEdit?.Invoke() != true) return;
         var tile = tiles[index];
         var input = tile.Edit(entry.Name(index));
@@ -256,7 +290,7 @@ internal class VirtualDesktopStrip : Border
 
     internal void CancelEdit(bool focus = false)
     {
-        var draft = Editing; Editing = null; composing = false; imeStroke = Key.None;
+        var draft = Editing; Editing = null; composing = false;
         draft?.Lifetime.Cancel(); draft?.Lifetime.Dispose();
         draft?.Tile.EndEdit(focus);
     }
@@ -283,15 +317,9 @@ internal class VirtualDesktopStrip : Border
         if (Editing is not { } draft) return false;
         if (!draft.Input.IsKeyboardFocusWithin && e.Key != Key.Escape) return false;
         var physical = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key == Key.System ? e.SystemKey : e.Key;
-        if (imeStroke != Key.None && physical == imeStroke)
-        {
-            if (!down) imeStroke = Key.None;
-            if (e.Key != Key.ImeProcessed && !composing) e.Handled = true;
-            return true;
-        }
         if (e.Key == Key.ImeProcessed || composing)
         {
-            if (down && physical is Key.Return or Key.Escape) imeStroke = physical;
+            if (down) ImeStroke.Arm(physical);
             return true;
         }
         if (e.Key is Key.Enter or Key.Escape)
@@ -312,17 +340,62 @@ internal class VirtualDesktopStrip : Border
 
     internal void Position(DesktopRailPlacement p)
     {
-        if (displayed == null) return;
+        if (displayed is not { } snapshot) return;
+        bool entering = Visibility == Visibility.Collapsed;
+        if (!entering && Placement == p) { RestoreFocus(snapshot); return; }
+        Placement = p;
+        PreviewViewportChanged?.Invoke();
+        if (entering) Visibility = Visibility.Hidden;
+        bool overflow = p.Width < 2 * p.Padding + (p.CardWidth + 4) * tiles.Length + (HasCreate ? 48 : 0) - 1e-8;
+        scroll.HorizontalScrollBarVisibility = overflow ? ScrollBarVisibility.Visible : ScrollBarVisibility.Disabled;
         Width = p.Width; Height = p.Height; Padding = new(p.Padding);
-        if (p.Height > p.CardHeight + 2 * p.Padding + .5 && !scroll.Resources.Contains("SettingsScrollBarStyle"))
+        if (overflow && !scroll.Resources.Contains("SettingsScrollBarStyle"))
             SettingsControlStyles.ApplyScrollBar(scroll.Resources, SystemParameters.HighContrast);
         Canvas.SetLeft(this, p.Left); Canvas.SetTop(this, p.Top);
         foreach (var tile in tiles) tile.Place(p, FontScale);
         add?.Place(44, 44);
+        if (!entering) { RestoreFocus(snapshot); return; }
+        // Establish the real viewport and offset while neither input nor composition can see the rail.
+        Measure(new(p.Width, p.Height));
+        Arrange(new(p.Left, p.Top, p.Width, p.Height));
+        LayoutUpdated -= RevealPreparedViewport;
+        LayoutUpdated += RevealPreparedViewport;
+        RevealPreparedViewport(null, EventArgs.Empty);
+        UpdateLayout();
+        RevealPreparedViewport(null, EventArgs.Empty);
     }
-    internal void SetVerifiedPreview(bool verified)
+
+    private void RevealPreparedViewport(object? sender, EventArgs e)
     {
-        if ((uint)active < (uint)tiles.Length) tiles[active].Face.SetVerified(verified);
+        if (Visibility != Visibility.Hidden || displayed is not { } snapshot || Placement is not { } p)
+        {
+            LayoutUpdated -= RevealPreparedViewport;
+            return;
+        }
+        if (!IsArrangeValid || Math.Abs(ActualWidth - p.Width) > 1 || Math.Abs(ActualHeight - p.Height) > 1 ||
+            scroll.Template?.FindName("PART_ScrollContentPresenter", scroll) is not ScrollContentPresenter viewport ||
+            viewport.ActualWidth <= 0 || !viewport.IsArrangeValid) return;
+        bool overflow = scroll.HorizontalScrollBarVisibility == ScrollBarVisibility.Visible;
+        if (overflow != (scroll.ComputedHorizontalScrollBarVisibility == Visibility.Visible)) return;
+        if (overflow)
+        {
+            if (viewport.ViewportWidth <= 0 || scroll.ScrollableWidth <= 0) return;
+            double offset = Math.Clamp((active + 1) * (p.CardWidth + 4) - viewport.ViewportWidth, 0,
+                Math.Max(0, viewport.ExtentWidth - viewport.ViewportWidth));
+            if (Math.Abs(offset - viewport.HorizontalOffset) > .01)
+            {
+                viewport.SetHorizontalOffset(offset);
+                return;
+            }
+            if (Math.Abs(viewport.HorizontalOffset - scroll.HorizontalOffset) > .01) return;
+        }
+        LayoutUpdated -= RevealPreparedViewport;
+        Visibility = Visibility.Visible;
+        RestoreFocus(snapshot);
+    }
+    internal void SetVerifiedPreview(bool verified, bool empty)
+    {
+        if ((uint)active < (uint)tiles.Length) tiles[active].Face.SetVerified(verified, empty);
     }
     internal bool CanApplyWallpapers(DesktopSnapshot snapshot) => IsVisible && ReferenceEquals(displayed, snapshot);
     internal void SetAssignedWallpapers(IReadOnlyDictionary<Guid, BitmapSource>? images)

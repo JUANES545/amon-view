@@ -3,6 +3,271 @@ using Xunit;
 
 public class OverviewDesktopsTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PrivateOpeningCannotPublishOnAnUnknownOrDifferentSurfaceOrAfterInvalidation(bool unknown)
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        var opening = state.PrepareOpening()!;
+        var current = (await opening.Read).Snapshot!;
+        Assert.Null(state.Snapshot);
+        Assert.False(state.TryPublishOpening(opening, unknown ? null : provider.Target));
+        Assert.Null(state.Snapshot);
+        state.SuspendObservation();
+        Assert.False(state.TryPublishOpening(opening, current.Active));
+        var fresh = state.PrepareOpening()!;
+        await fresh.Read;
+        Assert.True(state.TryPublishOpening(fresh, current.Active));
+        Assert.False(state.TryPublishOpening(fresh, current.Active));
+    }
+
+    [Fact]
+    public async Task ReopeningDuringTheCatalogBudgetPublishesOnlyTheLatestVerifiedList()
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        var owner = Task.FromResult(new DesktopSurfaceLocation(provider.Source));
+        var labels = new TaskCompletionSource();
+        var deadline = new TaskCompletionSource();
+        var old = state.PublishOpeningAsync(state.PrepareOpening()!, owner, () => true, _ => labels.Task, () => deadline.Task);
+        Assert.False(old.IsCompleted);
+        Assert.Null(state.Snapshot);
+        state.Close();
+        var newer = state.PrepareOpening()!;
+        var latest = state.PublishOpeningAsync(newer, owner, () => true, _ => Task.CompletedTask,
+            () => throw new InvalidOperationException("A ready catalog must not spend the budget."));
+        Assert.True(await latest);
+        deadline.SetResult(); labels.SetResult();
+        Assert.False(await old);
+        Assert.Same((await newer.Read).Snapshot, state.Snapshot);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CatalogOrBudgetCanReleaseTheFirstPublicationButNotBeforeLocation(bool catalogFirst)
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        var owner = new TaskCompletionSource<DesktopSurfaceLocation>();
+        var labels = new TaskCompletionSource();
+        var deadline = new TaskCompletionSource();
+        var started = new TaskCompletionSource();
+        var gate = state.PublishOpeningAsync(state.PrepareOpening()!, owner.Task, () => true,
+            _ => labels.Task, () => { started.SetResult(); return deadline.Task; });
+        Assert.False(started.Task.IsCompleted);
+        Assert.Null(state.Snapshot);
+        owner.SetResult(new(provider.Source));
+        await started.Task;
+        Assert.False(gate.IsCompleted);
+        (catalogFirst ? labels : deadline).SetResult();
+        Assert.True(await gate);
+        var published = state.Snapshot;
+        (catalogFirst ? deadline : labels).SetResult();
+        Assert.Same(published, state.Snapshot);
+    }
+
+    [Fact]
+    public async Task CurrentUnassignedToolWindowNeedsAFreshGestureAndCannotSupplyPreviewOrMoveAuthority()
+    {
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Create | DesktopCapabilities.Switch | DesktopCapabilities.Move };
+        var state = new OverviewDesktopState(provider);
+        var withoutId = Task.FromResult(new DesktopSurfaceLocation(null, true));
+        int paints = 0;
+        Task<bool> Open(OverviewDesktopState.Opening o, Task<DesktopSurfaceLocation> owner) => state.PublishOpeningAsync(o, owner,
+            () => true, _ => Task.CompletedTask, () => throw new InvalidOperationException(), _ => paints++);
+        var opening = state.PrepareOpening()!;
+        var original = (await opening.Read).Snapshot!;
+        Assert.True(await Open(opening, withoutId));
+        Assert.Same(original, state.DisplaySnapshot);
+        Assert.Null(state.Snapshot);
+        Assert.False(state.RailCapabilities(true).HasFlag(DesktopCapabilities.Move));
+        Assert.True(state.RailCapabilities(true).HasFlag(DesktopCapabilities.Create | DesktopCapabilities.Switch));
+        Assert.Equal((DesktopCapabilities)0, state.RailCapabilities(false));
+        Assert.Null(await state.ChangeAsync(provider.Target, null, original, 1));
+        Assert.Null(await state.CreateAsync(original, 1));
+        Assert.Null(await state.ChangeAsync(provider.Target, new(1,2,3)));
+        Assert.Equal(0, provider.Actions);
+        Assert.True(await Open(state.PrepareOpening()!, withoutId));
+        Assert.Equal(1, paints);
+        Assert.True(await Open(state.PrepareOpening()!, Task.FromResult(new DesktopSurfaceLocation(original.Active))));
+        Assert.Same(state.Snapshot, state.DisplaySnapshot);
+        Assert.Equal(2, paints);
+        state.Close();
+        Assert.Null(state.DisplaySnapshot);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task MembershipGestureSendsOneCheckedChordAndReusesOnlyVerifiedDestinationSurfaces(bool create, bool keepActive)
+    {
+        var metadata = new TestProvider();
+        var before = (await metadata.ReadAsync()).Snapshot!;
+        var added = Guid.NewGuid();
+        var after = new DesktopSnapshot(create ? [before.Ordered[0], added, before.Ordered[1]] : before.Ordered,
+            create ? keepActive ? before.Active : added : metadata.Target, "after");
+        int sent = 0;
+        var provider = new ShortcutDesktopSwitch(metadata, () => 7, _ => 0, (n, keys, _) =>
+        {
+            sent++;
+            Assert.Equal(6u, n);
+            Assert.Equal(create ? 0x44 : 0x27, keys[2].data.keyboard.virtualKey);
+            metadata.Read = Task.FromResult(new DesktopRead(after, null));
+            return n;
+        }, locateForeground: hwnd => hwnd == 7 ? new(null, true) : default);
+        provider.SetEnabled(true);
+        var state = new OverviewDesktopState(provider);
+        var location = Task.FromResult(new DesktopSurfaceLocation(null, true));
+        async Task Publish() => Assert.True(await state.PublishOpeningAsync(state.PrepareOpening()!, location, () => true,
+            _ => Task.CompletedTask, () => throw new InvalidOperationException()));
+        await Publish();
+        var ticket = state.DisplaySnapshot!;
+        var check = new TaskCompletionSource<bool>();
+        var action = create ? state.CreateAsync(ticket, 7, () => check.Task) :
+            state.ChangeAsync(metadata.Target, null, ticket, 7, () => check.Task);
+        Assert.True(state.Pending);
+        Assert.Null(await state.CreateAsync(ticket, 7, () => Task.FromResult(true)));
+        Assert.Equal(0, sent);
+        check.SetResult(true);
+        Assert.Equal(DesktopChange.Confirmed, await action);
+        Assert.Equal(1, sent);
+        if (keepActive) Assert.True(after.Matches(state.DisplaySnapshot!));
+        else { Assert.Null(state.DisplaySnapshot); Assert.True(after.Matches(state.ConfirmedArrival!)); }
+        Assert.Null(state.Snapshot);
+        Assert.Null(await state.ChangeAsync(metadata.Target, new(1, 2, 3)));
+        if (!keepActive)
+        {
+            state.Close();
+            var destination = await DesktopSurfacePlacement.ResumeCurrentAsync(after, () => Task.FromResult(true),
+                state.ObserveAsync, () => true, default);
+            Assert.True(after.Matches(destination!));
+            await Publish();
+            Assert.True(after.Matches(state.DisplaySnapshot!));
+            Assert.Null(state.Snapshot);
+        }
+    }
+
+    [Theory]
+    [InlineData("foreground lost")]
+    [InlineData("wrong desktop")]
+    [InlineData("unknown")]
+    [InlineData("cancelled")]
+    public async Task MembershipCreateRejectsMissingGestureEvidenceAndCannotReplayAnOldTicket(string reason)
+    {
+        var metadata = new TestProvider();
+        int sends = 0;
+        var provider = new ShortcutDesktopSwitch(metadata, () => reason == "foreground lost" ? 9 : 7, _ => 0,
+            (n,_,_) => { sends++; return n; }, locateForeground: _ => reason == "wrong desktop" ? new(metadata.Target) : default);
+        provider.SetEnabled(true);
+        var state = new OverviewDesktopState(provider);
+        var open = state.PrepareOpening()!;
+        Assert.True(await state.PublishOpeningAsync(open, Task.FromResult(new DesktopSurfaceLocation(null,true)), () => true,
+            _ => Task.CompletedTask, () => throw new InvalidOperationException()));
+        var old = state.DisplaySnapshot!;
+        var origin = new TaskCompletionSource<bool>();
+        var request = state.CreateAsync(old, 7, () => origin.Task);
+        if (reason == "cancelled") state.Close();
+        origin.SetResult(true);
+        var result = await request;
+        Assert.Equal(reason switch { "cancelled" => (DesktopChange?)null, "foreground lost" => DesktopChange.Rejected, _ => DesktopChange.StaleSelection }, result);
+        Assert.Equal(0, sends);
+        Assert.Null(state.Snapshot);
+        if (reason != "foreground lost") Assert.Null(state.DisplaySnapshot);
+    }
+
+    [Fact]
+    public async Task DowngradeMakesTheExactTicketAndAllPrivateAuthoritiesStale()
+    {
+        var metadata = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Create | DesktopCapabilities.Move };
+        var state = new OverviewDesktopState(metadata);
+        await state.OpenAsync();
+        var exact = state.Snapshot!;
+        Assert.True(state.RailCapabilities(true).HasFlag(DesktopCapabilities.Move));
+        Assert.True(state.SuspendObservation());
+        var weak = state.PrepareOpening()!;
+        Assert.True(await state.PublishOpeningAsync(weak, Task.FromResult(new DesktopSurfaceLocation(null,true)), () => true,
+            _ => Task.CompletedTask, () => throw new InvalidOperationException()));
+        Assert.Null(state.Snapshot);
+        Assert.NotSame(exact, state.DisplaySnapshot);
+        Assert.False(state.RailCapabilities(true).HasFlag(DesktopCapabilities.Move));
+        Assert.Null(await state.CreateAsync(exact, 7, () => throw new InvalidOperationException("Stale peer reached preflight")));
+        Assert.Null(await state.ChangeAsync(metadata.Target, new(1,2,3)));
+        Assert.Equal(0, metadata.Actions);
+    }
+
+    [Fact]
+    public void MixedSurfaceEvidenceNeverHidesAConflictingAssignmentOrGrantsExactAuthority()
+    {
+        var a = Guid.NewGuid(); var b = Guid.NewGuid();
+        var mixed = DesktopSurfaceLocation.Combine([new(a), new(null,true)]);
+        Assert.True(mixed.Corroborates(a)); Assert.True(mixed.CurrentWithoutId);
+        Assert.False(mixed.Corroborates(b));
+        Assert.False(DesktopSurfaceLocation.Combine([new(a), new(b)]).Corroborates(a));
+        Assert.False(DesktopSurfaceLocation.Combine([new(null,true), default]).Corroborates(a));
+        Assert.False(DesktopSurfaceLocation.Combine([]).Corroborates(a));
+    }
+
+    [Theory]
+    [InlineData("lost surface")]
+    [InlineData("changed list")]
+    [InlineData("cancelled")]
+    public async Task MembershipHandoffNeverReopensWhenARequiredCheckFails(string reason)
+    {
+        var source = Guid.NewGuid(); var dest = Guid.NewGuid();
+        var expected = new DesktopSnapshot([source, dest], dest, "after");
+        bool live = true;
+        int reads = 0;
+        var result = await DesktopSurfacePlacement.ResumeCurrentAsync(expected, () => Task.FromResult(reason != "lost surface"),
+            () =>
+            {
+                reads++;
+                if (reason == "cancelled" && reads == 2) live = false;
+                return Task.FromResult(new DesktopRead(reason == "changed list" && reads == 2 ? expected with { Active = source } : expected, null));
+            }, () => live, default);
+        Assert.Null(result);
+    }
+
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("other desktop")]
+    [InlineData("changed list")]
+    [InlineData("closed during recheck")]
+    public async Task UnknownConflictingOrStaleEvidenceCannotPublishEvenAnInformationalList(string scenario)
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        var opening = state.PrepareOpening()!;
+        var original = (await opening.Read).Snapshot!;
+        var reply = new TaskCompletionSource<DesktopRead>();
+        provider.Read = reply.Task;
+        var owner = scenario switch
+        {
+            "unknown" => default,
+            "other desktop" => new DesktopSurfaceLocation(provider.Target, true),
+            _ => new DesktopSurfaceLocation(null, true)
+        };
+        var gate = state.PublishOpeningAsync(opening, Task.FromResult(owner), () => true, _ => Task.CompletedTask,
+            () => throw new InvalidOperationException());
+        if (scenario == "closed during recheck") state.Close();
+        reply.SetResult(new(scenario == "changed list" ? original with { Active = provider.Target } : original, null));
+        Assert.False(await gate);
+        Assert.Null(state.DisplaySnapshot);
+        Assert.Null(state.Snapshot);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(unchecked((int)0x8002802B), true)]
+    [InlineData(unchecked((int)0x80070490), true)]
+    [InlineData(unchecked((int)0x80070005), false)]
+    [InlineData(1400, false)]
+    public void MissingAssignmentDoesNotIncludeDeniedOrRecycledHandles(int status, bool expected) =>
+        Assert.Equal(expected, DesktopSurfaceLocation.IsMissingAssignment(status, Guid.Empty));
+
     [Fact]
     public void PartialCardRegistrationKeepsHealthyThumbnailsUntilEligibilityOrOrderChanges()
     {
@@ -536,10 +801,12 @@ public class OverviewDesktopsTests
         await state.OpenAsync();
         var change = create ? state.CreateAsync(state.Snapshot!, 1) : state.ChangeAsync(provider.Target, null, state.Snapshot);
         state.Close();
-        await state.OpenAsync();
+        Assert.Null(state.PrepareOpening());
         Assert.Null(await state.ChangeAsync(provider.Target, null, state.Snapshot));
         provider.Completion.SetResult(DesktopChange.Confirmed);
         Assert.Null(await change);
+        Assert.Null(state.Snapshot);
+        await state.OpenAsync();
         Assert.Equal(provider.Source, state.Snapshot!.Active);
         Assert.False(state.Pending);
         Assert.Null(state.ActionNotice);
@@ -792,6 +1059,75 @@ public class OverviewDesktopsTests
     }
 
     [Fact]
+    public async Task BusyReaderCannotHideTheCurrentRailOrSupplyACommandPreflight()
+    {
+        var metadata = new TestProvider();
+        var clock = new ReaderClock();
+        int sends = 0;
+        var provider = new ShortcutDesktopSwitch(metadata, () => 1, _ => 0, (count, _, _) => { sends++; return count; }, clock);
+        provider.SetEnabled(true);
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var displayed = state.Snapshot!;
+        int version = state.ObservationVersion;
+        var native = new TaskCompletionSource<DesktopRead>(TaskCreationOptions.RunContinuationsAsynchronously);
+        metadata.Read = native.Task;
+        var verification = state.ObserveAsync();
+        var poll = await state.ObserveAsync();
+        Assert.True(poll.Deferred);
+        Assert.False(state.SuspendObservation(poll));
+        Assert.Equal(version, state.ObservationVersion);
+        Assert.Equal(DesktopChange.Rejected, await state.CreateAsync(displayed, 1));
+        Assert.Same(displayed, state.Snapshot);
+        Assert.Equal(0, sends);
+        Assert.Equal(2, metadata.ReadCalls); // Initial list and held verification, no extra native read.
+        native.SetResult(new(displayed, null));
+        Assert.True(displayed.Matches((await verification).Snapshot!));
+
+        native = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        metadata.Read = native.Task;
+        verification = state.ObserveAsync();
+        clock.Milliseconds = 251;
+        var expired = await state.ObserveAsync();
+        Assert.False(expired.Deferred);
+        Assert.NotNull(expired.Unavailable);
+        Assert.True(state.SuspendObservation(expired));
+        native.SetResult(new(displayed, null));
+        await verification;
+        Assert.Null(state.Snapshot);
+    }
+
+    private sealed class ReaderClock : TimeProvider
+    {
+        internal long Milliseconds;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => Milliseconds;
+        // The native read is held until the fixture releases it, regardless of runner scheduling.
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            new Timer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+    }
+
+    [Fact]
+    public async Task ReopenBurstsCannotMultiplyOrReuseThePreviousNativeRead()
+    {
+        var outstanding = new TaskCompletionSource<DesktopRead>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var metadata = new TestProvider { Read = outstanding.Task };
+        var provider = new ShortcutDesktopSwitch(metadata, () => 1, _ => 0, null);
+        var first = provider.ReadAsync();
+        try
+        {
+            for (int i = 0; i < 8; i++)
+                Assert.Null((await provider.ReadAsync()).Snapshot);
+            Assert.Equal(1, metadata.ReadCalls);
+        }
+        finally { outstanding.TrySetResult(new(null, "Old read")); }
+        await first;
+        metadata.Read = null;
+        Assert.Equal(metadata.Source, (await provider.ReadAsync()).Snapshot!.Active);
+        Assert.Equal(2, metadata.ReadCalls);
+    }
+
+    [Fact]
     public async Task FailedKeyCleanupDisablesFurtherExperimentalSwitches()
     {
         var metadata = new TestProvider();
@@ -864,11 +1200,15 @@ public class OverviewDesktopsTests
         internal Guid? SwitchTarget;
         internal int Actions;
         internal Task<DesktopRead>? Read;
+        internal int ReadCalls;
         public DesktopCapabilities Capabilities { get; init; } =
             DesktopCapabilities.List | DesktopCapabilities.Move | DesktopCapabilities.Switch;
 
-        public Task<DesktopRead> ReadAsync() =>
-            Read ?? Task.FromResult(new DesktopRead(new DesktopSnapshot([Source, Target], Source, "test-epoch"), null));
+        public Task<DesktopRead> ReadAsync()
+        {
+            Interlocked.Increment(ref ReadCalls);
+            return Read ?? Task.FromResult(new DesktopRead(new DesktopSnapshot([Source, Target], Source, "test-epoch"), null));
+        }
         public Task<DesktopChange> SwitchAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation,
             IntPtr expectedForeground = default)
         {
@@ -888,5 +1228,17 @@ public class OverviewDesktopsTests
             Actions++;
             return Completion.Task;
         }
+    }
+
+}
+
+internal static class DesktopOpeningFixture
+{
+    internal static async Task OpenAsync(this OverviewDesktopState state)
+    {
+        state.Close();
+        if (state.PrepareOpening() is not { } opening) return;
+        // The synthetic host belongs to the desktop reported by the fixture.
+        state.TryPublishOpening(opening, (await opening.Read).Snapshot?.Active);
     }
 }

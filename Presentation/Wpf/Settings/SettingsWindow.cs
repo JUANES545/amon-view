@@ -59,6 +59,7 @@ internal sealed partial class SettingsWindow : Window
     private string? appExposeHotkey;
     private bool syncingControls;
     internal bool IsRecordingShortcut { get; private set; }
+    internal event Action? RecordingChanged;
     internal int RecordingGeneration { get; private set; }
 
     internal SettingsWindow(AppSettings source, Func<AppSettings, bool> apply, UIElement updates, Func<bool> isAppExposeAvailable,
@@ -206,8 +207,8 @@ internal sealed partial class SettingsWindow : Window
         AddPreference(general, "reset", "Reset settings", reset,
             "Restore the default preferences after confirmation.", "restore defaults");
         AddPreference(shortcuts, "overview-shortcut", "Overview shortcut", shortcut,
-            "Record a shortcut with Ctrl, Alt or Win. Press Escape to cancel recording.", "hotkey keyboard");
-        void AddSystemShortcut(string chord, string id, string label, string help, string keywords)
+            "Press F13 on its own, or combine a key with Ctrl, Alt or Win. Escape cancels recording.", "hotkey keyboard");
+        void AddShortcutPreset(string chord, string id, string label, string help, string keywords)
         {
             var button = new Button { Content = $"Use {chord}" };
             AddPreference(shortcuts, id, label, button, help, keywords);
@@ -218,9 +219,11 @@ internal sealed partial class SettingsWindow : Window
                 ChangeOverviewShortcut(chord);
             };
         }
-        AddSystemShortcut("Alt+Tab", "windows-switcher", "Windows switcher",
+        AddShortcutPreset(AppSettings.DefaultOverviewHotkey, "default-shortcut", "Default shortcut",
+            "Use F13 for Overview without resetting other preferences.", "f13 default activation key");
+        AddShortcutPreset("Alt+Tab", "windows-switcher", "Windows switcher",
             "Use left Alt+Tab for Overview instead of the Windows switcher while Amon View is running.", "alt+tab alt tab");
-        AddSystemShortcut("Win+Tab", "task-view", "Task View",
+        AddShortcutPreset("Win+Tab", "task-view", "Task View",
             "Use Win+Tab for Overview instead of Task View while Amon View is running. Choose another Overview shortcut to restore Task View.", "win+tab win tab windows tab");
         AddPreference(shortcuts, "app-expose-shortcut", "App Exposé shortcut", appExposeShortcut,
             "Open windows from the app under the pointer. Add Shift to Overview, or record a custom shortcut. Changing Overview clears your custom shortcut.", "app expose hotkey keyboard");
@@ -240,10 +243,12 @@ internal sealed partial class SettingsWindow : Window
                 StopRecording();
                 activeRecorder = recorder;
                 IsRecordingShortcut = true;
+                RecordingChanged?.Invoke();
                 recorder.Content = "Recording...";
                 recorder.Tag = "Cancel";
                 feedback.Tag = null;
-                feedback.Text = "Use Ctrl, Alt or Win with a key. Escape cancels recording.";
+                feedback.Text = recorder == shortcut ? "Press F13 or use Ctrl, Alt or Win with a key. Escape cancels recording." :
+                    "Use Ctrl, Alt or Win with a key. Escape cancels recording.";
                 shortcutPreview.Visibility = appExposePreview.Visibility = Visibility.Collapsed;
                 RefreshRecorderNames();
             };
@@ -787,12 +792,14 @@ internal sealed partial class SettingsWindow : Window
     private void StopRecording()
     {
         RecordingGeneration++;
+        bool wasRecording = IsRecordingShortcut;
         IsRecordingShortcut = false;
         activeRecorder = null;
         shortcut.Tag = appExposeShortcut.Tag = "Record";
         shortcut.Content = hotkey;
         feedback.Text = "";
         RefreshShortcutHint();
+        if (wasRecording) RecordingChanged?.Invoke();
     }
 
     private void RefreshShortcutHint()
@@ -895,7 +902,7 @@ internal sealed partial class SettingsWindow : Window
         PersonalRecordKey(key, KeyInterop.VirtualKeyFromKey(key), modifiers, true);
 #else
         if (!IsRecordingShortcut) return;
-        if ((modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) == 0)
+        if (!CanRecordChord(key, modifiers))
         {
             ReportRecordingError("Include Ctrl, Alt or Win in the shortcut.");
             return;
@@ -903,6 +910,10 @@ internal sealed partial class SettingsWindow : Window
         SaveRecordedChord(key, modifiers);
 #endif
     }
+
+    private bool CanRecordChord(Key key, ModifierKeys modifiers) =>
+        (modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) != 0 ||
+        activeRecorder == shortcut && key == Key.F13 && modifiers == ModifierKeys.None;
 
     private void SaveRecordedChord(Key key, ModifierKeys modifiers)
     {

@@ -12,31 +12,63 @@ public partial class MainWindow
     private DesktopSnapshot? catalogFor;
     private DesktopSnapshot? loadedCatalogFor;
     private IReadOnlyDictionary<Guid, DesktopLabel>? desktopLabels;
+    private IReadOnlyDictionary<Guid, int>? desktopScenes;
+    private readonly SemaphoreSlim catalogAccess = new(1, 1);
+    private CancellationTokenSource? catalogRead;
+    private Task catalogLoading = Task.CompletedTask;
     private VirtualDesktopStrip? editingRail;
     private bool savingAlias;
     private Key aliasCommandStroke;
+    private readonly DesktopImeStroke aliasImeStroke = new();
     private (Point Point, long Time)? lastRailClick;
     private bool swallowAliasUp;
 
-    private void LoadDesktopLabels(DesktopSnapshot snapshot)
+    private void CancelCatalogRead()
     {
-        if (ReferenceEquals(catalogFor, snapshot)) return;
+        catalogRead?.Cancel();
+        catalogRead = null;
+        catalogFor = loadedCatalogFor = null;
+        desktopLabels = null;
+    }
+
+    private Task LoadDesktopLabels(DesktopSnapshot snapshot)
+    {
+        if (ReferenceEquals(catalogFor, snapshot)) return catalogLoading;
+        CancelCatalogRead();
         catalogFor = snapshot;
-        _ = Load();
+        var lifetime = catalogRead = new CancellationTokenSource();
+        var token = lifetime.Token;
+        return catalogLoading = Load();
         async Task Load()
         {
             IReadOnlyDictionary<Guid, DesktopLabel>? labels = null;
             try
             {
                 var store = aliasStore ??= DesktopAliasStore.ForCurrentUser();
-                labels = await Task.Run(() => store.Read(snapshot));
+                for (int attempt = 0; ; attempt++)
+                {
+                    await catalogAccess.WaitAsync(token);
+                    try { labels = await Task.Run(() => store.Read(snapshot, token), token); break; }
+                    catch (DesktopAliasStore.BusyException ex) when (attempt == 0) { TraceCatalogFailure(ex); }
+                    finally { catalogAccess.Release(); }
+                    await Task.Delay(50, token);
+                }
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
             catch (Exception ex) when (CatalogError(ex)) { TraceCatalogFailure(ex); }
-            if (!ReferenceEquals(snapshot, catalogFor) || !ReferenceEquals(snapshot, services.Desktops.Snapshot) ||
+            finally
+            {
+                if (ReferenceEquals(lifetime, catalogRead)) catalogRead = null;
+                lifetime.Dispose();
+            }
+            if (!ReferenceEquals(snapshot, catalogFor) || token.IsCancellationRequested || desktopCardsLocked ||
                 !scatterInteraction.IsOpen || !settings.EnableVirtualDesktopStrip) return;
             desktopLabels = labels;
+            TraceRail(labels != null ? "catalog-ready" : "catalog-unavailable", scatterInteraction.Generation);
+            if (labels != null) desktopScenes = labels.ToDictionary(p => p.Key, p => p.Value.Scene);
             loadedCatalogFor = snapshot;
-            foreach (var view in views) view.RenderVirtualDesktopStrip();
+            if (ReferenceEquals(snapshot, services.Desktops.DisplaySnapshot))
+                foreach (var view in views) view.RenderVirtualDesktopStrip();
         }
     }
 
@@ -47,8 +79,8 @@ public partial class MainWindow
 
     private bool BeginDesktopEdit(VirtualDesktopStrip rail)
     {
-        if (savingAlias || !CanChangeDesktop(DesktopCapabilities.List) || !ReferenceEquals(loadedCatalogFor, services.Desktops.Snapshot) ||
-            desktopLabels == null || !scatterInteraction.IsOwnWindow(Win32Interop.GetForegroundWindow())) return false;
+        if (savingAlias || !CanChangeDesktop(DesktopCapabilities.List) || !ReferenceEquals(loadedCatalogFor, services.Desktops.DisplaySnapshot) ||
+            desktopLabels == null || !views.Any(v => ReferenceEquals(v.virtualDesktopStrip, rail) && v.IsRailOrigin(Win32Interop.GetForegroundWindow()))) return false;
         CancelDesktopEdit();
         editingRail = rail;
         return true;
@@ -70,7 +102,7 @@ public partial class MainWindow
         var strip = editingRail;
         int generation = scatterInteraction.Generation;
         bool StillEditing() => CanObserveDesktops(generation) && ReferenceEquals(editingRail, strip) &&
-            ReferenceEquals(strip.Editing, draft) && ReferenceEquals(services.Desktops.Snapshot, draft.Snapshot);
+            ReferenceEquals(strip.Editing, draft) && ReferenceEquals(services.Desktops.DisplaySnapshot, draft.Snapshot);
         bool Refuse(string reason)
         {
             if (ReferenceEquals(strip.Editing, draft))
@@ -81,21 +113,38 @@ public partial class MainWindow
             return false;
         }
         if (strip.CommitBlocked) return Refuse("Finish composing the name first.");
+        if (!ReferenceEquals(draft.Snapshot, loadedCatalogFor) || desktopLabels == null)
+            return Refuse("Desktop names are unavailable. Reopen the name to edit it.");
         savingAlias = true;
         string text = draft.Input.Text;
         var token = draft.Lifetime.Token;
         draft.Input.IsReadOnly = true;
         try
         {
-            var observed = external ?? (await services.Desktops.ObserveAsync()).Snapshot;
-            if (!StillEditing()) return false;
-            if (strip.CommitBlocked || draft.Input.Text != text) return Refuse("The draft changed. Confirm its current text.");
-            if (observed == null || !DesktopLabel.MatchesEdit(draft.Id, draft.Snapshot, observed, external != null))
-                return Refuse("The desktop list changed. Reopen the name to edit it.");
-            if (external == null && !scatterInteraction.IsOwnWindow(Win32Interop.GetForegroundWindow())) return false;
+            var foreground = Win32Interop.GetForegroundWindow();
+            var origin = views.FirstOrDefault(v => v.IsRailOrigin(foreground));
+            int? focusRevision = origin?.railFocusRevision;
             if (aliasStore == null) return Refuse("Desktop names are unavailable.");
             var store = aliasStore;
-            var written = await Task.Run(() => store.Save(observed, draft.Id, draft.Original, text, token), token);
+            IReadOnlyDictionary<Guid, DesktopLabel> written;
+            await catalogAccess.WaitAsync(token);
+            try
+            {
+                if (!StillEditing()) return false;
+                if (external == null && (origin == null || !await VerifyRailGestureAsync(origin, foreground, draft.Snapshot, generation)))
+                    return Refuse("The desktop or focus changed. Confirm the name again.");
+                var location = external != null ? await ReadOverviewDesktopAsync(gesture: true) : default;
+                var observed = (await services.Desktops.ObserveAsync()).Snapshot;
+                if (!StillEditing()) return false;
+                if (strip.CommitBlocked || draft.Input.Text != text) return Refuse("The draft changed. Confirm its current text.");
+                if (observed == null || !DesktopLabel.MatchesEdit(draft.Id, draft.Snapshot, observed, external != null) ||
+                    external != null && !DesktopLabel.ConfirmsExternalRead(draft.Snapshot, external, observed, location))
+                    return Refuse("The desktop list changed. Reopen the name to edit it.");
+                if (external == null && (origin!.railFocusRevision != focusRevision || !origin.IsRailOrigin(foreground) ||
+                    Win32Interop.GetForegroundWindow() != foreground)) return false;
+                written = await Task.Run(() => store.Save(observed, draft.Id, draft.Original, text, token), token);
+            }
+            finally { catalogAccess.Release(); }
             if (!StillEditing() || token.IsCancellationRequested) return false;
             desktopLabels = written;
             editingRail = null; strip.CancelEdit(restoreFocus && external == null);
@@ -107,10 +156,10 @@ public partial class MainWindow
         {
             TraceCatalogFailure(ex);
             if (!StillEditing() || token.IsCancellationRequested) return false;
-            if (ex is InvalidOperationException && services.Desktops.Snapshot is { } current)
+            if (ex is InvalidOperationException or IOException && services.Desktops.DisplaySnapshot is { } current)
             {
                 catalogFor = loadedCatalogFor = null;
-                LoadDesktopLabels(current); // Keep the draft bound to its old revision.
+                _ = LoadDesktopLabels(current); // Keep the draft bound to its old revision.
             }
             return Refuse(ex is ArgumentException or InvalidOperationException ? ex.Message : "The name could not be saved.");
         }
@@ -124,6 +173,12 @@ public partial class MainWindow
     private bool RouteAliasKey(KeyEventArgs e, bool down)
     {
         var owner = coordinator;
+        var physical = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key == Key.System ? e.SystemKey : e.Key;
+        if (owner.aliasImeStroke.OwnsRemainder(physical, down, e.IsRepeat))
+        {
+            if (e.Key != Key.ImeProcessed) e.Handled = true;
+            return true;
+        }
         if (owner.aliasCommandStroke != Key.None && (e.Key == owner.aliasCommandStroke || e.SystemKey == owner.aliasCommandStroke))
         {
             if (!down) owner.aliasCommandStroke = Key.None;

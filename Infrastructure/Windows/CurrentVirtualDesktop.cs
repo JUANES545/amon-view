@@ -6,14 +6,24 @@ namespace WindowScatter;
 
 internal static class CurrentVirtualDesktop
 {
-    internal static Guid? ReadId(IntPtr window)
+    internal static DesktopSurfaceLocation ReadId(IntPtr window, bool visible = true)
     {
+        uint thread = GetWindowThreadProcessId(window, out uint pid);
+        bool StillOwned() => thread != 0 && pid == (uint)Environment.ProcessId && IsWindowVisible(window) == visible &&
+            (!visible || DwmGetWindowAttributeInt(window, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked == 0) &&
+            GetWindowThreadProcessId(window, out uint current) == thread && current == pid;
+        if (!StillOwned()) return default;
 #if RUST_HYBRID_UI
-        return RustWindowActions.DesktopId(RustWindowActions.amon_window_identity(window));
+        var target = new WindowActivationTarget(window, thread, pid);
+        int status = RustWindowActions.DesktopId(target, out var id);
+        bool OnCurrent() => RustWindowActions.OnCurrentDesktop(target) == true;
 #else
         var manager = (IVirtualDesktopManager)new VirtualDesktopManager();
-        return manager.GetWindowDesktopId(window, out Guid id) >= 0 && id != Guid.Empty ? id : null;
+        int status = manager.GetWindowDesktopId(window, out var id);
+        bool OnCurrent() { manager.IsWindowOnCurrentVirtualDesktop(window, out bool active); return active; }
 #endif
+        if (status == 0 && id != Guid.Empty) return StillOwned() ? new(id) : default;
+        return DesktopSurfaceLocation.IsMissingAssignment(status, id) && OnCurrent() && StillOwned() ? new(null, true) : default;
     }
 
     internal static HashSet<WindowActivationTarget> VerifyCardSources(Guid desktop, WindowActivationTarget[] candidates)
@@ -61,24 +71,28 @@ internal static class CurrentVirtualDesktop
 
     internal static bool PlaceOwnedSurfaces(Guid desktop, IReadOnlyList<IntPtr> surfaces, CancellationToken cancellation)
     {
-        if (cancellation.IsCancellationRequested) return false;
+        if (cancellation.IsCancellationRequested || desktop == Guid.Empty || surfaces.Count == 0) return false;
+        // Even a previously assigned host may lose its GUID while hidden. Never start a partial move in that case.
+        var origins = surfaces.Select(hwnd => ReadId(hwnd, visible: false).Assigned).ToArray();
+        if (origins.Any(id => !id.HasValue)) return false;
 #if RUST_HYBRID_UI
-        foreach (nint hwnd in surfaces)
+        for (int i = 0; i < surfaces.Count; i++)
         {
             if (cancellation.IsCancellationRequested) return false;
+            nint hwnd = surfaces[i];
             var target = RustWindowActions.amon_window_identity(hwnd);
             if (target.ProcessId != (uint)Environment.ProcessId || IsWindowVisible(hwnd) ||
-                RustWindowActions.DesktopId(target) is not { } current || cancellation.IsCancellationRequested ||
-                !RustWindowActions.PlaceOwned(target, current, desktop, cancellation)) return false;
+                !RustWindowActions.PlaceOwned(target, origins[i]!.Value, desktop, cancellation)) return false;
         }
 #else
         var manager = (IVirtualDesktopManager)new VirtualDesktopManager();
-        foreach (IntPtr hwnd in surfaces)
+        for (int i = 0; i < surfaces.Count; i++)
         {
+            nint hwnd = surfaces[i];
             uint thread = GetWindowThreadProcessId(hwnd, out uint pid);
             if (cancellation.IsCancellationRequested || thread == 0 ||
                 pid != (uint)Environment.ProcessId || IsWindowVisible(hwnd)) return false;
-            if (manager.GetWindowDesktopId(hwnd, out Guid current) < 0) return false;
+            if (manager.GetWindowDesktopId(hwnd, out Guid current) != 0 || current != origins[i]) return false;
             if (cancellation.IsCancellationRequested) return false;
             if (current != desktop && manager.MoveWindowToDesktop(hwnd, in desktop) < 0) return false;
             bool Hidden() => !IsWindowVisible(hwnd) && GetWindowThreadProcessId(hwnd, out uint owner) == thread && owner == pid;

@@ -91,8 +91,8 @@ internal static class RustWindowActions
     private static extern int amon_hotkey(nint hwnd, int id, uint modifiers, uint key, int register);
     [DllImport(Library, ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
     private static extern int amon_exact_system_tab(int modifiers, int key);
-    internal static bool Register(nint hwnd, int id, OverviewHotkey hotkey) =>
-        amon_hotkey(hwnd, id, hotkey.NativeModifiers, (uint)hotkey.Key, 1) == 0;
+    internal static int Register(nint hwnd, int id, OverviewHotkey hotkey) =>
+        amon_hotkey(hwnd, id, hotkey.NativeModifiers, (uint)hotkey.Key, 1);
     internal static bool Unregister(nint hwnd, int id) => amon_hotkey(hwnd, id, 0, 0, 0) == 0;
     internal static bool ExactSystemTab(OverviewHotkey key) => amon_exact_system_tab(key.Modifiers, key.Key) != 0;
 
@@ -145,8 +145,7 @@ internal static class RustWindowActions
     [DllImport(Library, ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
     private static extern int amon_desktop_place_owned(WindowActivationTarget target, Guid expected, Guid destination, Cancel cancel);
 
-    internal static Guid? DesktopId(WindowActivationTarget target) =>
-        amon_window_desktop_id(target, out var id) == 0 ? id : null;
+    internal static int DesktopId(WindowActivationTarget target, out Guid id) => amon_window_desktop_id(target, out id);
     internal static bool? OnCurrentDesktop(WindowActivationTarget target)
     {
         int hr = amon_window_on_desktop(target, out int current);

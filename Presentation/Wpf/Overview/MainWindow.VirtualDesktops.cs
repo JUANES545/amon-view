@@ -26,17 +26,36 @@ public partial class MainWindow
     private bool desktopObservationPending;
     private CancellationTokenSource? desktopHandoff;
     private readonly DesktopSurfacePlacement desktopPlacement = new();
-    private Task<Guid?>? desktopPlacementRead;
+    private Task<DesktopSurfaceLocation>? desktopPlacementRead;
+    private Task<DesktopSurfaceLocation>? desktopGestureRead;
+    private (int Generation, int Observation) placementTicket;
     private bool desktopBandRefreshQueued;
+    private int? desktopReservationCount;
+    private bool desktopReservationCreate;
+    private OverviewDesktopState.Opening? desktopOpening;
+    private Task<DesktopSurfaceLocation>? openingLocation;
+    private bool waitingForDesktopDrain;
+    private bool desktopLayoutDeferred;
+    private int railFocusRevision;
+    private int tracedPublication = -1, tracedAction = -1;
+    private static void TraceRail(string stage, int generation)
+    {
+        if (Environment.GetEnvironmentVariable("MISSIONVIEW_RAILTRACE") == "1")
+            System.Diagnostics.Trace.TraceInformation($"Desktop rail stage={stage}; generation={generation}; ticks={System.Diagnostics.Stopwatch.GetTimestamp()}; frequency={System.Diagnostics.Stopwatch.Frequency}");
+    }
+    private bool DesktopGestureArmed => coordinator.drag.IsPressed || desktopEnter.IsHeld || previewKey.IsHeld ||
+        System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed;
 
-    private bool CanChangeDesktop(DesktopCapabilities capability) => services.Desktops.Supports(capability) &&
+    private bool CanChangeDesktop(DesktopCapabilities capability) => (services.Desktops.RailCapabilities(coordinator.desktopCardNotifications) & capability) == capability &&
         scatterInteraction.IsOpen && coordinator.desktopChromeReady && !BlocksThumbnailInput &&
         !coordinator.isClosing && !isTransitioning && !isScatterActive && !AnyAnimating && !coordinator.movingWindow &&
-        !services.Desktops.Pending && services.Desktops.Snapshot is not null;
+        !services.Desktops.Pending && services.Desktops.DisplaySnapshot is { } snapshot && snapshot.Active == coordinator.overviewDesktop;
 
     private void ConfigureVirtualDesktopStrip()
     {
         var strip = virtualDesktopStrip = new SpacesStrip();
+        strip.OriginAvailable = () => IsRailOrigin(GetForegroundWindow());
+        strip.ImeStroke = coordinator.aliasImeStroke;
         strip.BeginEdit = () => coordinator.BeginDesktopEdit(strip);
         strip.CommitEdit = () => coordinator.SaveDesktopEditAsync(restoreFocus: true);
         strip.CancelOtherEdit = coordinator.CancelDesktopEdit;
@@ -76,19 +95,45 @@ public partial class MainWindow
     private void LayoutVirtualDesktopStrip(double width)
     {
         if (virtualDesktopStrip is not { } strip) return;
-        if (width > 0 && monitor != null && coordinator.desktopChromeReady && desktopBandEligible &&
+        if (!coordinator.desktopChromeReady || !scatterInteraction.IsOpen || !settings.EnableVirtualDesktopStrip ||
+            width <= 0 || monitor == null || Math.Abs(width - monitor.Width / currentDpiScale) > 1)
+        {
+            strip.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (desktopBandEligible &&
             Math.Abs(PlannedDesktopBand() - attemptedDesktopBand) > 1)
             coordinator.QueueDesktopBandRefresh();
         if (!reserveDesktopBand) strip.Visibility = Visibility.Collapsed;
         else
         {
-            if (width <= 0 || monitor == null || strip.DesktopCount == 0) return;
-            var placement = PlanDesktopStrip(width);
+            if (strip.DesktopCount == 0) return;
+            var placement = PlanDesktopStrip(width, strip.DesktopCount, strip.HasCreate);
             bool fits = placement.Bottom + 180 <= OverviewContentHeight / currentDpiScale &&
                 placement.Bottom <= appliedDesktopBand + 1;
-            strip.Visibility = fits ? Visibility.Visible : Visibility.Collapsed;
-            if (!fits && strip.Editing != null) coordinator.CancelDesktopEdit();
-            if (fits) strip.Position(placement);
+            if (fits && (strip.Placement != placement || strip.Visibility != Visibility.Visible) && DesktopGestureArmed)
+            {
+                desktopLayoutDeferred = true;
+                strip.Visibility = Visibility.Collapsed;
+            }
+            else if (fits)
+            {
+                desktopLayoutDeferred = false; strip.Position(placement);
+                int generation = scatterInteraction.Generation;
+                if (strip.IsVisible && tracedPublication != generation)
+                {
+                    tracedPublication = generation; TraceRail("first-visible", generation);
+                }
+                if (strip.IsVisible && tracedAction != generation && strip.FirstAction is { IsEnabled: true })
+                {
+                    tracedAction = generation; TraceRail("first-action", generation);
+                }
+            }
+            else
+            {
+                strip.Visibility = Visibility.Collapsed;
+                if (strip.Editing != null) coordinator.CancelDesktopEdit();
+            }
         }
     }
 
@@ -105,66 +150,105 @@ public partial class MainWindow
         }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
-    private DesktopRailPlacement PlanDesktopStrip(double width)
+    private DesktopRailPlacement PlanDesktopStrip(double width, int count, bool create)
     {
         var strip = virtualDesktopStrip!;
         double search = SearchPanel.IsVisible && SearchPanel.Opacity > 0 ? Canvas.GetTop(SearchPanel) + SearchPanel.ActualHeight : 0;
-        double right = resumeOverviewInput?.IsVisible == true ? Math.Max(124, resumeOverviewInput.ActualWidth + 24) : 12;
+        double right = IsCoordinator && coordinator.continuedOverview ? Math.Max(124, (resumeOverviewInput?.ActualWidth ?? 0) + 24) : 12;
         return strip.Layout(width, monitor.Height / currentDpiScale, (double)monitor.Width / monitor.Height, strip.FontScale,
-            services.Desktops.Snapshot?.Ordered.Length ?? 3, services.Desktops.Supports(DesktopCapabilities.Create), search, right);
+            count, create, search, right);
     }
 
     private double PlannedDesktopBand()
     {
-        if (!desktopBandEligible || !settings.EnableVirtualDesktopStrip || virtualDesktopStrip == null || monitor == null ||
-            (coordinator.desktopChromeReady && services.Desktops.Snapshot == null))
+        if (!desktopBandEligible || !settings.EnableVirtualDesktopStrip || virtualDesktopStrip == null || monitor == null)
             return WindowLayoutCalculator.ToolbarHeight;
-        var p = PlanDesktopStrip(Width);
-        return p.Bottom + 180 > OverviewContentHeight / currentDpiScale ? WindowLayoutCalculator.ToolbarHeight :
-            Math.Max(WindowLayoutCalculator.ToolbarHeight, Math.Ceiling(p.Bottom));
+        var p = PlanDesktopStrip(Width, desktopReservationCount ?? 1, desktopReservationCreate);
+        return p.ReserveBand(OverviewContentHeight / currentDpiScale, desktopReservationCount.HasValue, SystemParameters.HorizontalScrollBarHeight);
     }
 
     private void HideDesktopChrome()
     {
-        coordinator.InvalidateDesktopCards();
-        coordinator.InvalidateDesktopWallpapers();
         coordinator.desktopChromeReady = false;
+        coordinator.desktopOpening = null;
+        coordinator.openingLocation = null;
+        coordinator.waitingForDesktopDrain = false;
+        coordinator.CancelCatalogRead();
+        coordinator.desktopScenes = null;
         coordinator.continuedOverview = false;
         coordinator.overviewDesktop = null;
         coordinator.CancelDesktopEdit();
-        coordinator.catalogFor = coordinator.loadedCatalogFor = null;
-        coordinator.desktopLabels = null;
         desktopEnter.Disarm();
         foreach (var view in views)
         {
+            view.desktopLayoutDeferred = false;
             if (view.virtualDesktopStrip is { } strip) strip.Visibility = Visibility.Collapsed;
             if (view.resumeOverviewInput is { } resume) resume.Visibility = Visibility.Collapsed;
+        }
+        coordinator.InvalidateDesktopCards();
+        coordinator.InvalidateDesktopWallpapers();
+    }
+
+    private void PrepareDesktopOpening(DesktopSnapshot? destination = null)
+    {
+        desktopOpening = services.Desktops.PrepareOpening(destination);
+        waitingForDesktopDrain = services.Desktops.Pending;
+    }
+
+    private async Task WarmDesktopCatalogAsync(OverviewDesktopState.Opening opening, int generation)
+    {
+        var read = await opening.Read;
+        if (ReferenceEquals(desktopOpening, opening) && opening.Version == services.Desktops.ObservationVersion &&
+            scatterInteraction.IsOpen && generation == scatterInteraction.Generation && read.Snapshot is { } snapshot)
+        {
+            TraceRail("valid-list", generation);
+            await LoadDesktopLabels(snapshot);
         }
     }
 
     private async Task RefreshVirtualDesktopStripAsync(int generation)
     {
-        if (!desktopChromeReady) return;
+        if (!CanObserveDesktops(generation) || !views.Any(v => v.reserveDesktopBand)) return;
+        if (desktopOpening == null) PrepareDesktopOpening();
+        if (desktopOpening is not { } opening) return;
+        var budget = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            await services.Desktops.OpenAsync();
-            if (!CanObserveDesktops(generation)) return;
-            foreach (var view in views) view.RenderVirtualDesktopStrip();
-
+            var location = openingLocation ??= ReadOverviewDesktopAsync();
+            bool Current() => ReferenceEquals(opening, desktopOpening) && CanObserveDesktops(generation) && IsVisible;
+            Task Budget() => Task.Delay((int)Math.Max(0, 100 - budget.ElapsedMilliseconds));
+            bool shown = await services.Desktops.PublishOpeningAsync(opening, location, Current, LoadDesktopLabels, Budget, published =>
+            {
+                overviewDesktop = published.Active;
+                TraceRail(services.Desktops.Snapshot != null ? "assigned-host" : "current-host-rail", generation);
+                foreach (var view in views) view.RenderVirtualDesktopStrip();
+            });
+            if (!shown && Current() && services.Desktops.WithdrawMembership())
+            {
+                CancelDesktopEdit();
+                foreach (var view in views) view.RenderVirtualDesktopStrip();
+            }
         }
         catch (Exception error)
         {
             System.Diagnostics.Trace.TraceError($"Could not refresh the virtual desktop strip: {error}");
         }
+        finally
+        {
+            if (ReferenceEquals(opening, desktopOpening)) { desktopOpening = null; openingLocation = null; }
+        }
     }
 
     private bool CanObserveDesktops(int generation) => desktopChromeReady && settings.EnableVirtualDesktopStrip &&
-        !isClosing && scatterInteraction.IsOpen && generation == scatterInteraction.Generation;
+        !desktopCardsLocked && !isClosing && scatterInteraction.IsOpen && generation == scatterInteraction.Generation &&
+        generation != topologyCancellationGeneration;
 
     private async Task<bool> ObserveDesktopAsync()
     {
         int generation = scatterInteraction.Generation;
-        if (!CanObserveDesktops(generation)) return true;
+        if (!CanObserveDesktops(generation) || !views.Any(v => v.reserveDesktopBand)) return true;
+        foreach (var view in views)
+            if (view.desktopLayoutDeferred && !view.DesktopGestureArmed) view.LayoutVirtualDesktopStrip(view.chromeWindow.ActualWidth);
         if (desktopObservationPending || services.Desktops.Pending) return false;
         desktopObservationPending = true;
         int observation = services.Desktops.ObservationVersion;
@@ -174,32 +258,61 @@ public partial class MainWindow
             bool StillCurrent() => observation == services.Desktops.ObservationVersion && !services.Desktops.Pending &&
                 CanObserveDesktops(generation) && CanReconcileOverviewWindows;
             if (!StillCurrent()) return false;
+            if (read.Deferred) return true;
             if (read.Snapshot is not { } observed)
             {
+                if (desktopOpening != null) CancelCatalogRead();
+                CancelDesktopEdit();
                 InvalidateDesktopCards();
                 SuspendDesktopWallpapers();
-                if (services.Desktops.SuspendObservation())
+                if (services.Desktops.SuspendObservation(read))
                     foreach (var view in views) view.RenderVirtualDesktopStrip();
                 return true;
             }
-            if (overviewDesktop is null)
-            {
-                var placement = await ReadOverviewDesktopAsync();
-                if (!StillCurrent()) return false;
-                overviewDesktop = placement;
-            }
-            if (editingRail?.Editing is { } draft && !draft.Snapshot.Matches(observed))
-            {
-                if (draft.Snapshot.Active != observed.Active && !savingAlias)
-                    await SaveDesktopEditAsync(observed);
-                if (ReferenceEquals(editingRail?.Editing, draft)) CancelDesktopEdit();
-                if (!StillCurrent()) return false;
-            }
+            var placement = await ReadOverviewDesktopAsync();
+            if (!StillCurrent()) return false;
             if (overviewDesktop is { } source && source != observed.Active)
             {
-                await ContinueOverviewOnDesktopAsync(observed.Active);
+                bool exact = services.Desktops.Snapshot != null && !placement.CurrentWithoutId &&
+                    (placement.Assigned == source || placement.Assigned == observed.Active);
+                if (!services.Desktops.CanAcceptObservation(observed) || !exact && !placement.Corroborates(observed.Active))
+                {
+                    CancelSessionImmediately(reactivatePrevious: false);
+                    return false;
+                }
+                InvalidateDesktopCards();
+                InvalidateDesktopWallpapers();
+                if (editingRail?.Editing != null && !savingAlias && desktopCardNotifications) await SaveDesktopEditAsync(observed);
+                if (!StillCurrent()) return false;
+                await ContinueOverviewOnDesktopAsync(observed, exact);
                 return false;
             }
+            if (!placement.Corroborates(observed.Active) || placement.CurrentWithoutId && services.Desktops.Snapshot != null)
+            {
+                CancelDesktopEdit();
+                InvalidateDesktopCards();
+                InvalidateDesktopWallpapers();
+                services.Desktops.SuspendObservation();
+                overviewDesktop = null;
+                foreach (var view in views) view.RenderVirtualDesktopStrip();
+                if (!placement.Corroborates(observed.Active)) return true;
+            }
+            if (overviewDesktop is null || services.Desktops.Snapshot == null)
+            {
+                var previous = services.Desktops.DisplaySnapshot;
+                bool same = previous?.Matches(observed) == true;
+                if (!same && services.Desktops.WithdrawMembership())
+                {
+                    CancelDesktopEdit();
+                    foreach (var view in views) view.RenderVirtualDesktopStrip();
+                }
+                // Changing authority replaces the view ticket even if Explorer's list is equivalent.
+                PrepareDesktopOpening(same && placement.CurrentWithoutId ? previous : observed);
+                openingLocation = Task.FromResult(placement);
+                await RefreshVirtualDesktopStripAsync(generation);
+                return CanObserveDesktops(generation);
+            }
+            if (editingRail?.Editing is { } draft && !draft.Snapshot.Matches(observed)) CancelDesktopEdit();
             if (services.Desktops.UpdateObservation(observed, out bool resumed))
             {
                 InvalidateDesktopCards();
@@ -213,16 +326,47 @@ public partial class MainWindow
         finally { desktopObservationPending = false; }
     }
 
-    private async Task<Guid?> ReadOverviewDesktopAsync()
+    private async Task<DesktopSurfaceLocation> ReadOverviewDesktopAsync(bool gesture = false)
     {
-        if (desktopPlacementRead is { IsCompleted: false }) return null;
-        var read = desktopPlacementRead = Task.Run(() => CurrentVirtualDesktop.ReadId(hostHandle));
+        var ticket = (scatterInteraction.Generation, services.Desktops.ObservationVersion);
+        var read = gesture ? desktopGestureRead : desktopPlacementRead;
+        if (read is { IsCompleted: false })
+        {
+            if (gesture || ticket != placementTicket) return default;
+        }
+        else
+        {
+            var handles = views.SelectMany(v => new[] { v.hostHandle, v.chromeHandle }).ToArray();
+            read = Task.Run(() =>
+            {
+                try { return DesktopSurfaceLocation.Combine(handles.Select(h => CurrentVirtualDesktop.ReadId(h))); }
+                catch (Exception error)
+                {
+                    System.Diagnostics.Trace.TraceWarning($"Could not locate the Overview surface: {error.GetType().Name}.");
+                    return default(DesktopSurfaceLocation);
+                }
+            });
+            if (gesture) desktopGestureRead = read;
+            else { desktopPlacementRead = read; placementTicket = ticket; }
+        }
         try { return await read.WaitAsync(TimeSpan.FromMilliseconds(250)); }
-        catch (Exception error) when (error is TimeoutException or System.Runtime.InteropServices.COMException)
+        catch (TimeoutException error)
         {
             System.Diagnostics.Trace.TraceWarning($"Could not read the overview desktop: {error.Message}");
-            return null;
+            return default;
         }
+
+    }
+
+    private async Task<DesktopRead> ConfirmPrivateDesktopAsync(DesktopSnapshot snapshot, int generation)
+    {
+        bool Current() => CanObserveDesktops(generation) && ReferenceEquals(snapshot, services.Desktops.Snapshot);
+        var unavailable = new DesktopRead(null, "No exact desktop assignment for previews.");
+        if (!Current()) return unavailable;
+        var read = await services.Desktops.ObserveAsync();
+        if (!Current() || read.Snapshot is not { } latest || !snapshot.Matches(latest)) return unavailable;
+        var placement = await ReadOverviewDesktopAsync();
+        return Current() && placement.Assigned == snapshot.Active && !placement.CurrentWithoutId ? read : unavailable;
     }
 
     private Task<bool> PlaceOverviewAsync(Guid target, IntPtr[] surfaces, CancellationToken cancellation)
@@ -238,7 +382,22 @@ public partial class MainWindow
         }, cancellation);
     }
 
-    private async Task ContinueOverviewOnDesktopAsync(Guid target)
+    private bool IsRailOrigin(IntPtr foreground) => foreground != IntPtr.Zero && IsVisible && chromeWindow.IsVisible &&
+        (foreground == chromeHandle || foreground == hostHandle) && !chromeClosed;
+
+    private async Task<bool> VerifyRailGestureAsync(MainWindow origin, IntPtr foreground, DesktopSnapshot displayed, int generation)
+    {
+        int focus = origin.railFocusRevision;
+        bool Current() => CanObserveDesktops(generation) && desktopCardNotifications && views.Contains(origin) &&
+            ReferenceEquals(displayed, services.Desktops.DisplaySnapshot) && foreground == GetForegroundWindow() &&
+            focus == origin.railFocusRevision && origin.IsRailOrigin(foreground) && origin.virtualDesktopStrip?.IsVisible == true;
+        if (!Current()) return false;
+        var location = await ReadOverviewDesktopAsync(gesture: true);
+        return Current() && location.Corroborates(displayed.Active) &&
+            (services.Desktops.Snapshot == null || !location.CurrentWithoutId);
+    }
+
+    private async Task ContinueOverviewOnDesktopAsync(DesktopSnapshot observed, bool exact)
     {
         if (!settings.EnableVirtualDesktopStrip || desktopHandoff is not null || !scatterInteraction.IsOpen) return;
         if (session.TakeCloseRequest(busy: false, visible: true) != OverviewCloseRequest.None)
@@ -247,6 +406,7 @@ public partial class MainWindow
             return;
         }
         if (!scatterInteraction.TryBeginClose(null, out _)) return;
+        var scenes = desktopScenes;
         int generation = scatterInteraction.Generation;
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         desktopHandoff = cancellation;
@@ -258,8 +418,11 @@ public partial class MainWindow
             var surfaces = new[] { hostHandle, chromeHandle };
             bool Current() => ReferenceEquals(desktopHandoff, cancellation) && !isClosing &&
                 generation == scatterInteraction.Generation && !scatterInteraction.IsOpen && settings.EnableVirtualDesktopStrip;
-            var destination = await DesktopSurfacePlacement.FollowAsync(target,
-                (id, token) => PlaceOverviewAsync(id, surfaces, token), services.Desktops.ObserveAsync, Current, cancellation.Token);
+            var destination = exact ? await DesktopSurfacePlacement.FollowAsync(observed.Active,
+                (id, token) => PlaceOverviewAsync(id, surfaces, token), services.Desktops.ObserveAsync, Current, cancellation.Token) :
+                await DesktopSurfacePlacement.ResumeCurrentAsync(observed,
+                    () => desktopPlacement.PlaceAsync(() => surfaces.All(h => CurrentVirtualDesktop.ReadId(h, visible: false).Corroborates(observed.Active)),
+                        cancellation.Token), services.Desktops.ObserveAsync, Current, cancellation.Token);
             if (cancellation.IsCancellationRequested || !Current()) return;
             if (destination is null)
             {
@@ -268,7 +431,8 @@ public partial class MainWindow
             }
             desktopHandoff = null;
             isTransitioning = false;
-            StartScatter(continuedDesktop: destination);
+            StartScatter(continuedDesktop: destination,
+                continuedScenes: scenes?.Where(p => destination.Ordered.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value));
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -285,20 +449,23 @@ public partial class MainWindow
                 desktopHandoff = null;
                 isTransitioning = false;
             }
+            RefreshShortcutOwnership();
         }
     }
 
     private void RenderVirtualDesktopStrip()
     {
         var state = services.Desktops;
-        bool visible = reserveDesktopBand && coordinator.desktopChromeReady && scatterInteraction.IsOpen && settings.EnableVirtualDesktopStrip;
-        if (visible && state.Snapshot is { } current) coordinator.LoadDesktopLabels(current);
-        virtualDesktopStrip!.Render(visible ? state.Snapshot : null, state.Pending,
-            state.Supports(DesktopCapabilities.Switch) ? (snapshot, id) => coordinator.ChangeVirtualDesktopAsync(id, displayed: snapshot, origin: this) : null,
-            state.Supports(DesktopCapabilities.Move), state.CanSwitchTo,
-            state.Supports(DesktopCapabilities.Create) ? snapshot => coordinator.ChangeVirtualDesktopAsync(null, displayed: snapshot, origin: this) : null,
-            state.PendingRailAction, settings.AllowsMotion(SystemParameters.ClientAreaAnimation), coordinator.continuedOverview,
-            coordinator.desktopLabels, DesktopRailButton.Theme(settings.SelectionBorderColor, SystemParameters.WindowGlassColor));
+        var display = reserveDesktopBand && coordinator.CanObserveDesktops(scatterInteraction.Generation) &&
+            state.DisplaySnapshot?.Active == coordinator.overviewDesktop ? state.DisplaySnapshot : null;
+        var capabilities = state.RailCapabilities(coordinator.desktopCardNotifications);
+        if (display != null) _ = coordinator.LoadDesktopLabels(display);
+        virtualDesktopStrip!.RenderForOverview(display, capabilities, state.Pending,
+            (snapshot, id) => coordinator.ChangeVirtualDesktopAsync(id, displayed: snapshot, origin: this), state.CanSwitchTo,
+            snapshot => coordinator.ChangeVirtualDesktopAsync(null, displayed: snapshot, origin: this),
+            state.PendingRailAction,
+            ReferenceEquals(coordinator.loadedCatalogFor, display) ? coordinator.desktopLabels : null,
+            DesktopRailButton.Theme(settings.SelectionBorderColor, SystemParameters.WindowGlassColor), coordinator.desktopScenes);
         LayoutSearchPanel(chromeWindow.ActualWidth, chromeWindow.ActualHeight);
     }
 
@@ -349,7 +516,8 @@ public partial class MainWindow
             window is null ? DesktopCapabilities.Switch : DesktopCapabilities.Move)) return;
         if (target is null && displayed is null) return;
         var foreground = window is null ? GetForegroundWindow() : IntPtr.Zero;
-        if (window is null && !scatterInteraction.IsOwnWindow(foreground)) return;
+        if (window is null && (origin == null || displayed == null || !ReferenceEquals(displayed, services.Desktops.DisplaySnapshot) ||
+            !origin.IsRailOrigin(foreground))) return;
         if (window is { } selection && (windowActivation.Capture(selection.Handle) != selection ||
             !AllThumbs().Any(thumb => thumb.Identity == selection && !thumb.IsFiltered && !thumb.WasMinimized))) return;
         int generation = scatterInteraction.Generation;
@@ -360,23 +528,28 @@ public partial class MainWindow
             {
                 if (target == null || window != null) { CancelDesktopEdit(); return; }
                 if (!await SaveDesktopEditAsync() || !CanObserveDesktops(generation) ||
-                    !ReferenceEquals(displayed, services.Desktops.Snapshot) || foreground != GetForegroundWindow() ||
+                    !ReferenceEquals(displayed, services.Desktops.DisplaySnapshot) || foreground != GetForegroundWindow() ||
                     !CanChangeDesktop(DesktopCapabilities.Switch)) return;
             }
             InvalidateDesktopCards();
             InvalidateDesktopWallpapers();
-            var task = target is { } destination ? services.Desktops.ChangeAsync(destination, window, displayed, foreground) :
-                services.Desktops.CreateAsync(displayed!, foreground);
+            bool exact = services.Desktops.Snapshot != null;
+            Func<Task<bool>>? verify = window == null ? () => VerifyRailGestureAsync(origin!, foreground, displayed!, generation) : null;
+            var task = target is { } destination ? services.Desktops.ChangeAsync(destination, window, displayed, foreground, verify) :
+                services.Desktops.CreateAsync(displayed!, foreground, verify);
             foreach (var view in views) view.RenderVirtualDesktopStrip();
             if (services.Desktops.Pending && window is null) origin?.virtualDesktopStrip?.AnnouncePending(target);
             var result = await task;
             if (!scatterInteraction.IsOpen || generation != scatterInteraction.Generation) return;
+            if (window is null && result == DesktopChange.Confirmed && services.Desktops.ConfirmedArrival is { } after)
+            {
+                await ContinueOverviewOnDesktopAsync(after, exact);
+                return;
+            }
             foreach (var view in views) view.RenderVirtualDesktopStrip();
             if (window is null)
             {
-                if (result == DesktopChange.Confirmed && services.Desktops.Snapshot is { } after && after.Active != displayed?.Active)
-                    await ContinueOverviewOnDesktopAsync(after.Active);
-                else if (result is DesktopChange.Unconfirmed or DesktopChange.Rejected or DesktopChange.StaleSelection)
+                if (result is DesktopChange.Unconfirmed or DesktopChange.Rejected or DesktopChange.StaleSelection)
                     origin?.AnnounceRailFailure();
             }
             else if (result == DesktopChange.Confirmed)
@@ -412,7 +585,7 @@ public partial class MainWindow
         {
             // Keep pending until the old dispatch drains, then refresh any newer strip.
             if (!isClosing && scatterInteraction.IsOpen && generation != scatterInteraction.Generation &&
-                desktopChromeReady && settings.EnableVirtualDesktopStrip && !services.Desktops.Pending)
+                waitingForDesktopDrain && desktopChromeReady && settings.EnableVirtualDesktopStrip && !services.Desktops.Pending)
                 _ = RefreshVirtualDesktopStripAsync(scatterInteraction.Generation);
         }
     }

@@ -36,7 +36,7 @@ public partial class MainWindow
         try
         {
             await assignedWallpapers.RefreshAsync(snapshot, observed, Current,
-                (ids, token) => Task.Run(() => DesktopWallpaperImages.Read(ids, token)), services.Desktops.ObserveAsync,
+                (ids, token) => Task.Run(() => DesktopWallpaperImages.Read(ids, token)), () => ConfirmPrivateDesktopAsync(snapshot, generation),
                 images =>
                 {
                     foreach (var view in views)

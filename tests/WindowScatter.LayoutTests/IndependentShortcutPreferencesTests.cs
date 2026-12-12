@@ -35,7 +35,12 @@ public sealed class IndependentShortcutPreferencesTests : IDisposable
     public void DefaultAndExplicitNullPreserveFactoryDerivationWithoutReadingARealProfile()
     {
         var factory = Store.Load();
-        Assert.Equal("Win+Tab", factory.Hotkey);
+        Assert.Equal("F13", factory.Hotkey);
+        var registered = new Dictionary<int, OverviewHotkey>();
+        var bindings = new OverviewHotkeys(registered.TryAdd, registered.Remove);
+        Assert.True(bindings.TryInitialize(factory.Hotkey, factory.AppExposeHotkey, out var error), error);
+        Assert.Equal(new OverviewHotkey(0, 0x7C), registered[OverviewHotkeys.NormalId]);
+        Assert.Equal(new OverviewHotkey(OverviewHotkey.Shift, 0x7C), registered[OverviewHotkeys.AppExposeId]);
         Assert.Null(factory.AppExposeHotkey);
         Assert.Equal(factory.Hotkey, Store.Load().Hotkey);
         const string json = """{"Hotkey":"Win+F12","AppExposeHotkey":null}""";

@@ -5,7 +5,6 @@ using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 
 namespace WindowScatter;
@@ -14,6 +13,7 @@ internal class RailActionButton : Button
 {
     internal Func<bool>? Available { get; set; }
     private int revision;
+    internal void RevokeInvoke() => revision++;
     internal RailActionButton()
     {
         IsVisibleChanged += (_, _) => revision++;
@@ -21,6 +21,14 @@ internal class RailActionButton : Button
         Unloaded += (_, _) => revision++;
     }
     private bool CanInvoke => IsEnabled && IsVisible && (Available?.Invoke() ?? true);
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        // A captured button can contain the pointer in its own coordinates outside the scroller's clip.
+        if (IsMouseCaptured && PresentationSource.FromVisual(this)?.RootVisual is UIElement root &&
+            (root.InputHitTest(e.GetPosition(root)) is not Visual hit || hit != this && !IsAncestorOf(hit)))
+            ReleaseMouseCapture();
+        base.OnMouseLeftButtonUp(e);
+    }
     protected override AutomationPeer OnCreateAutomationPeer() => new ActionPeer(this);
     private sealed class ActionPeer(RailActionButton owner) : ButtonAutomationPeer(owner), IInvokeProvider
     {
@@ -64,13 +72,12 @@ internal sealed class DesktopRailButton : RailActionButton
         _ when systemAccent.B > systemAccent.R + 20 && systemAccent.B >= systemAccent.G => Blue,
         _ => Green
     };
-    private static readonly DependencyProperty CueOpacityProperty = DependencyProperty.Register("CueOpacity", typeof(double),
-        typeof(DesktopRailButton), new FrameworkPropertyMetadata(1d, FrameworkPropertyMetadataOptions.AffectsRender));
     internal bool IsCurrent { get; }
     internal bool IsAdd { get; }
     internal bool Actionable { get; }
     internal bool IsWaiting { get; private set; }
     internal bool Verified { get; private set; }
+    private bool verifiedEmpty;
     internal int Scene { get; set; } = -1;
     internal Palette Colors { get; set; } = Green;
     internal bool HighContrast { get; set; } = SystemParameters.HighContrast;
@@ -109,18 +116,12 @@ internal sealed class DesktopRailButton : RailActionButton
         base.OnClick();
     }
 
-    internal void SetWaiting(bool waiting, bool motion)
+    internal void SetWaiting(bool waiting)
     {
-        if (!motion) StopCue();
         if (waiting == IsWaiting) return;
         IsWaiting = waiting;
         AutomationProperties.SetItemStatus(this, waiting ? IsAdd ? "Creating desktop" : "Switching desktop" : "");
     }
-    internal void RevealCue()
-    {
-        if (IsVisible) BeginAnimation(CueOpacityProperty, new DoubleAnimation(.8, 1, TimeSpan.FromMilliseconds(95)) { FillBehavior = FillBehavior.Stop });
-    }
-    internal void StopCue() { if (HasAnimatedProperties) BeginAnimation(CueOpacityProperty, null); }
 
     internal void Place(double width, double height)
     {
@@ -134,10 +135,12 @@ internal sealed class DesktopRailButton : RailActionButton
         Aperture = area;
         ApertureChanged?.Invoke();
     }
-    internal void SetVerified(bool value)
+    internal void SetVerified(bool value, bool empty)
     {
-        if (Verified == value) return;
+        if (Verified == value && verifiedEmpty == empty) return;
         Verified = value;
+        verifiedEmpty = empty;
+        DescribeSource();
         InvalidateVisual();
     }
     internal void SetWallpaper(BitmapSource? image)
@@ -145,7 +148,14 @@ internal sealed class DesktopRailButton : RailActionButton
         if (ReferenceEquals(wallpaper?.ImageSource, image)) return;
         wallpaper = image is null ? null : new ImageBrush(image) { Stretch = Stretch.UniformToFill };
         wallpaper?.Freeze();
+        DescribeSource();
         InvalidateVisual();
+    }
+    internal void DescribeSource()
+    {
+        string source = HighContrast ? "Preview unavailable" : Verified ? verifiedEmpty ? "Verified empty desktop" : "Live preview" :
+            wallpaper != null ? "Assigned wallpaper" : "Preview unavailable";
+        if (AutomationProperties.GetHelpText(this) != source) AutomationProperties.SetHelpText(this, source);
     }
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
@@ -179,7 +189,6 @@ internal sealed class DesktopRailButton : RailActionButton
         }
         var aperture = hc ? Rect.Empty : Rect.Inflate(bounds, -2, -2);
         UpdateAperture(aperture);
-        dc.PushOpacity((double)GetValue(CueOpacityProperty));
         dc.DrawRoundedRectangle(hc ? SystemColors.WindowBrush : Backdrop,
             hc ? Line(SystemColors.GrayTextBrush, 1) : null, bounds, 7, 7);
         if (hc || !Verified && wallpaper is null)
@@ -196,7 +205,6 @@ internal sealed class DesktopRailButton : RailActionButton
             }
             dc.Pop(); dc.Pop();
         }
-        dc.Pop();
         if (focus) Outline(dc, bounds, ink, 1.5, true);
     }
     internal static Pen Line(Brush ink, double width) => new(ink, width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
@@ -292,6 +300,7 @@ internal sealed class DesktopTile : Grid
     internal void SetPalette(bool contrast)
     {
         Face.HighContrast = contrast;
+        Face.DescribeSource();
         caption.Foreground = contrast ? SystemColors.WindowTextBrush : SharedBrushes.Text;
         NameButton.Foreground = caption.Foreground;
         if (Editor != null)

@@ -73,6 +73,7 @@ public partial class MainWindow
 
     private bool CanReconcileOverviewWindows => scatterInteraction.IsOpen && !isClosing &&
         !isScatterActive && !isTransitioning && !AnyAnimating && !movingWindow && !drag.IsPressed &&
+        !(desktopChromeReady && settings.EnableVirtualDesktopStrip && DesktopGestureArmed) &&
         !navigationPending && fileDrag == null && !services.Desktops.Pending &&
         !views.Any(v => v.animationManager.IsPreviewAnimating || v.openMoveMenus.Count != 0);
 

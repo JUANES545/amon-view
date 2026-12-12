@@ -53,7 +53,7 @@ public sealed class PersonalPreferencesTests : IDisposable
     public void LockedTargetPreventsReplacementAndCleansUpTemporaryFile()
     {
         var settings = Store.Load();
-        Assert.Equal("Win+Tab", settings.Hotkey);
+        Assert.Equal("F13", settings.Hotkey);
         var prior = File.ReadAllBytes(Preview);
         settings.HotCornerDelay++;
         using (File.Open(Preview, FileMode.Open, FileAccess.Read, FileShare.Read))

@@ -93,8 +93,8 @@ internal static class RustSettingsModel
     }
 
     internal static WindowAction WindowKey(int key, int modifiers, KeyContext context) => amon_settings_window_key(key, modifiers, context);
-    internal static RecorderAction RecorderKey(int key, bool down, bool hasChordModifier) =>
-        amon_settings_record_key(key, down ? 1 : 0, hasChordModifier ? 1 : 0);
+    internal static RecorderAction RecorderKey(int key, bool down, bool canRecordChord) =>
+        amon_settings_record_key(key, down ? 1 : 0, canRecordChord ? 1 : 0);
 
     internal static EditAction Edit(Gesture gesture, bool syncing, double committed, double proposed, ref int dragging)
     {

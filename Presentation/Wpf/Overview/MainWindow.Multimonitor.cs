@@ -33,7 +33,10 @@ namespace WindowScatter
             Width = monitor.Width / currentDpiScale;
             Height = monitor.Height / currentDpiScale;
             desktopBandEligible = desktopsEligible && VirtualDesktopStrip.FitsDisplay(Width, Height);
-            reserveDesktopBand = desktopBandEligible;
+            desktopReservationCount = coordinator.desktopOpening?.Read is { IsCompletedSuccessfully: true } list
+                ? list.Result.Snapshot?.Ordered.Length : null;
+            desktopReservationCreate = services.Desktops.Supports(DesktopCapabilities.Create);
+            reserveDesktopBand = desktopBandEligible && settings.EnableVirtualDesktopStrip;
             Left = monitor.Left / currentDpiScale;
             Top = monitor.Top / currentDpiScale;
             LayoutSearchPanel(Width, Height);
@@ -44,7 +47,7 @@ namespace WindowScatter
             bool captured = desktopCaptureManager.TryCaptureDesktop(desktopSource);
             wallpaperManager.SetWallpaperBackground(captured ? null : wallpaper);
             if (desktopSource != IntPtr.Zero && !captured) coordinator.desktopBackdrop.Invalidate();
-            RebuildThumbnails(sourceOrder, windows, settled: false);
+            RebuildThumbnails(sourceOrder, windows, settled: coordinator.continuedOverview);
         }
 
         private void ShowView()
@@ -59,7 +62,6 @@ namespace WindowScatter
 
         private void HideAllViews()
         {
-            foreach (var view in views) view.RenderVirtualDesktopStrip();
             HideSearchForTransition();
             StopWindowObservation();
             CloseMoveMenus();

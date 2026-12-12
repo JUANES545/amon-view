@@ -29,6 +29,8 @@ namespace WindowScatter
             interaction.ActivationKeyUp();
         }
 
+        internal void DrainHeldKey(int key) => pressedKeys.Add(key);
+
         internal static bool IsExactSystemTab(OverviewHotkey chord, Func<int, bool> held) =>
             !held(VK_CONTROL) && held(VK_SHIFT) == chord.HasShift &&
             (chord.IsWinTabChord ? (held(VK_LWIN) || held(VK_RWIN)) && !held(VK_MENU) :
@@ -36,7 +38,8 @@ namespace WindowScatter
 
         public OverviewShortcutEvent Process(int key, bool down, bool recording, OverviewHotkeys? bindings,
             bool injected = false, Func<OverviewHotkey, bool, bool>? canUseSystemTab = null,
-            Func<bool>? maskWinTab = null, Func<bool, WindowActivationTarget, DesktopShortcutRoute>? desktopRoute = null)
+            Func<bool>? maskWinTab = null, Func<bool, WindowActivationTarget, DesktopShortcutRoute>? desktopRoute = null,
+            Func<bool>? registeredOpening = null, Action<bool>? observed = null, Func<OverviewHotkey, bool, bool>? hookAllowed = null)
         {
             // Injected input passes through; it must not release or latch a physical shortcut.
             if (injected) return new(false, false, false, modifiers.Modifiers, default);
@@ -70,6 +73,11 @@ namespace WindowScatter
             var chord = new OverviewHotkey(modifiers.Modifiers, key);
             bool normal = bindings?.Normal == chord;
             bool app = bindings?.AppExpose == chord;
+            if (normal || app) observed?.Invoke(app);
+            if (normal && bindings!.NormalRegistered && registeredOpening?.Invoke() == true)
+                return new(false, false, false, modifiers.Modifiers, default);
+            if ((normal || app) && hookAllowed?.Invoke(chord, app) == false)
+                return new(false, false, false, modifiers.Modifiers, default);
             bool systemTab = chord.IsSystemTab;
             if ((!normal && !app) || systemTab && canUseSystemTab?.Invoke(chord, app) != true)
                 return new(false, false, false, modifiers.Modifiers, default);

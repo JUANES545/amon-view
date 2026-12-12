@@ -14,8 +14,34 @@ internal sealed record DesktopSnapshot(Guid[] Ordered, Guid Active, string Epoch
             after.Ordered.Where(id => id != added[0]).SequenceEqual(Ordered);
     }
 }
-internal sealed record DesktopRead(DesktopSnapshot? Snapshot, string? Unavailable);
+internal sealed record DesktopRead(DesktopSnapshot? Snapshot, string? Unavailable, bool Deferred = false)
+{
+    internal static readonly DesktopRead ReaderBusy = new(null, null, Deferred: true);
+}
 internal enum DesktopChange { Confirmed, Rejected, Unconfirmed, StaleSelection }
+internal readonly record struct DesktopSurfaceLocation(Guid? Assigned, bool CurrentWithoutId = false)
+{
+    internal bool Corroborates(Guid active) => active != Guid.Empty && (Assigned is { } id ? id == active : CurrentWithoutId);
+    internal static DesktopSurfaceLocation Combine(IEnumerable<DesktopSurfaceLocation> surfaces)
+    {
+        Guid? assigned = null;
+        bool membership = false;
+        foreach (var surface in surfaces)
+        {
+            if (surface.Assigned is { } id)
+            {
+                if (id == Guid.Empty || assigned.HasValue && assigned != id) return default;
+                assigned = id;
+            }
+            else if (!surface.CurrentWithoutId) return default;
+            membership |= surface.CurrentWithoutId;
+        }
+        return new(assigned, membership);
+    }
+
+    internal static bool IsMissingAssignment(int status, Guid id) =>
+        status == 0 && id == Guid.Empty || status is unchecked((int)0x8002802B) or unchecked((int)0x80070490);
+}
 [Flags]
 internal enum DesktopCapabilities { List = 1, Switch = 2, Move = 4, Create = 8 }
 
@@ -42,6 +68,19 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
     private int generation;
     private CancellationTokenSource? switchCancellation;
     internal DesktopSnapshot? Snapshot { get; private set; }
+    // Snapshot requires exact placement; membership can authorize rail gestures, never pixels or window moves.
+    private DesktopSnapshot? membershipSnapshot;
+    internal DesktopSnapshot? DisplaySnapshot => Snapshot ?? membershipSnapshot;
+    internal DesktopSnapshot? ConfirmedArrival { get; private set; }
+    internal DesktopCapabilities RailCapabilities(bool sessionVerified) =>
+        !sessionVerified || DisplaySnapshot == null ? 0 : Snapshot != null ? provider.Capabilities :
+        provider.Capabilities & (DesktopCapabilities.List | DesktopCapabilities.Switch | DesktopCapabilities.Create);
+    internal bool WithdrawMembership()
+    {
+        if (membershipSnapshot is null) return false;
+        membershipSnapshot = null;
+        return true;
+    }
     internal string? Unavailable { get; private set; }
     internal string? ActionNotice { get; private set; }
     private DesktopSnapshot? suspendedSnapshot;
@@ -55,11 +94,12 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
     internal bool CanSwitchTo(DesktopSnapshot snapshot, Guid target) => provider.CanSwitchTo(snapshot, target);
     internal Task<DesktopRead> ObserveAsync() => ReadSnapshotAsync();
 
-    internal bool SuspendObservation()
+    internal bool SuspendObservation(DesktopRead? read = null)
     {
-        if (Pending) return false;
+        if (Pending || read?.Deferred == true) return false;
+        ConfirmedArrival = null;
         ObservationVersion++;
-        if (Snapshot is null) return false;
+        if (Snapshot is null) return WithdrawMembership();
         suspendedSnapshot = Snapshot;
         Snapshot = null;
         return true;
@@ -67,19 +107,22 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
 
     internal bool UpdateObservation(DesktopSnapshot observed) => UpdateObservation(observed, out _);
 
+    internal bool CanAcceptObservation(DesktopSnapshot observed) => unconfirmedSource is not { } source ||
+        (unconfirmedTarget is { } target ? observed.Active == target && observed.Ordered.SequenceEqual(source.Ordered)
+            : source.ConfirmsCreation(observed));
+
     internal bool UpdateObservation(DesktopSnapshot observed, out bool resumed)
     {
         resumed = false;
         if (Pending || Snapshot?.Matches(observed) == true) return false;
-        if (unconfirmedSource is { } source && !(unconfirmedTarget is { } target
-            ? observed.Active == target && observed.Ordered.SequenceEqual(source.Ordered)
-            : source.ConfirmsCreation(observed))) return false;
+        if (!CanAcceptObservation(observed)) return false;
         ObservationVersion++;
         unconfirmedSource = null;
         ActionNotice = null;
         // Preserve the wallpaper read budget and cache only for the same verified snapshot.
         resumed = suspendedSnapshot?.Matches(observed) == true;
         Snapshot = resumed ? suspendedSnapshot : observed;
+        membershipSnapshot = null;
         suspendedSnapshot = null;
         Unavailable = null;
         return true;
@@ -88,36 +131,75 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
     internal void Close()
     {
         generation++;
+        ConfirmedArrival = null;
         ObservationVersion++;
         switchCancellation?.Cancel();
         suspendedSnapshot = null;
         Snapshot = null;
+        membershipSnapshot = null;
         Unavailable = null;
         ActionNotice = null;
         unconfirmedSource = null;
     }
 
-    internal async Task OpenAsync()
+    internal sealed record Opening(int Version, Task<DesktopRead> Read);
+
+    internal Opening? PrepareOpening(DesktopSnapshot? verifiedDestination = null) =>
+        Pending || Snapshot != null || !Supports(DesktopCapabilities.List) ? null :
+        new(ObservationVersion, verifiedDestination == null ? ReadSnapshotAsync() :
+            Task.FromResult(new DesktopRead(verifiedDestination, null)));
+
+    internal bool TryPublishOpening(Opening opening, Guid? surfaceDesktop)
     {
-        Close();
-        if (!Supports(DesktopCapabilities.List)) return;
-        // A poll or user action may supersede this read without closing Overview.
-        int version = ObservationVersion;
-        var result = await ReadSnapshotAsync();
-        if (version != ObservationVersion) return;
-        Snapshot = result.Snapshot;
-        Unavailable = result.Unavailable;
+        if (opening.Version != ObservationVersion || Pending || !opening.Read.IsCompletedSuccessfully) return false;
+        var result = opening.Read.Result;
+        if (result.Snapshot is not { } snapshot) { Unavailable = result.Unavailable; return false; }
+        return surfaceDesktop == snapshot.Active && UpdateObservation(snapshot);
+    }
+
+    internal async Task<bool> PublishOpeningAsync(Opening opening, Task<DesktopSurfaceLocation> location, Func<bool> eligible,
+        Func<DesktopSnapshot, Task> catalog, Func<Task> remainingBudget, Action<DesktopSnapshot>? publish = null)
+    {
+        var read = await opening.Read;
+        var owner = await location;
+        bool Current() => opening.Version == ObservationVersion && eligible();
+        if (!Current() || read.Snapshot is not { } snapshot) return false;
+        if (!owner.Corroborates(snapshot.Active)) return false;
+        var labels = catalog(snapshot);
+        if (!labels.IsCompleted) await Task.WhenAny(labels, remainingBudget());
+        if (!Current()) return false;
+        if (owner.CurrentWithoutId)
+        {
+            var fresh = await ObserveAsync();
+            if (!Current() || Pending || Snapshot != null) return false;
+            if (fresh.Deferred) return membershipSnapshot?.Matches(snapshot) == true;
+            if (fresh.Snapshot is not { } observed || !observed.Matches(snapshot) || !CanAcceptObservation(observed)) return false;
+            if (membershipSnapshot?.Matches(snapshot) != true)
+            {
+                ObservationVersion++;
+                suspendedSnapshot = null;
+                unconfirmedSource = null;
+                Unavailable = ActionNotice = null;
+                membershipSnapshot = snapshot;
+                publish?.Invoke(snapshot);
+            }
+            return true;
+        }
+        if (!TryPublishOpening(opening, owner.Assigned)) return false;
+        publish?.Invoke(Snapshot!);
+        return true;
     }
 
     private async Task<DesktopRead> ReadSnapshotAsync()
     {
         DesktopRead result;
-        try { result = await provider.ReadAsync(); }
+        try { result = await provider.ReadAsync().ConfigureAwait(false); }
         catch (Exception error)
         {
             System.Diagnostics.Trace.TraceError($"Could not read the desktop list: {error}");
             return new(null, "Windows did not return the desktop list.");
         }
+        if (result.Deferred) return DesktopRead.ReaderBusy;
         var snapshot = result.Snapshot;
         if (snapshot is not null && snapshot.Active != Guid.Empty && snapshot.Ordered.Contains(snapshot.Active)
             && snapshot.Ordered.All(id => id != Guid.Empty) && snapshot.Ordered.Distinct().Count() == snapshot.Ordered.Length
@@ -126,29 +208,42 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
         return new(null, result.Unavailable ?? "Windows did not return a valid desktop list.");
     }
 
-    internal Task<DesktopChange?> CreateAsync(DesktopSnapshot displayed, IntPtr expectedForeground) =>
-        RunActionAsync(null, null, displayed, expectedForeground);
+    internal Task<DesktopChange?> CreateAsync(DesktopSnapshot displayed, IntPtr expectedForeground, Func<Task<bool>>? verifyOrigin = null) =>
+        RunActionAsync(null, null, displayed, expectedForeground, verifyOrigin);
 
     internal Task<DesktopChange?> ChangeAsync(Guid target, WindowActivationTarget? window, DesktopSnapshot? displayed = null,
-        IntPtr expectedForeground = default) => RunActionAsync(target, window, displayed, expectedForeground);
+        IntPtr expectedForeground = default, Func<Task<bool>>? verifyOrigin = null) => RunActionAsync(target, window, displayed, expectedForeground, verifyOrigin);
 
     private async Task<DesktopChange?> RunActionAsync(Guid? target, WindowActivationTarget? window, DesktopSnapshot? displayed,
-        IntPtr expectedForeground)
+        IntPtr expectedForeground, Func<Task<bool>>? verifyOrigin)
     {
         if (!Supports(target is null ? DesktopCapabilities.Create :
                 window is null ? DesktopCapabilities.Switch : DesktopCapabilities.Move) ||
-            Pending || Snapshot is not { } snapshot ||
+            Pending || (window == null ? DisplaySnapshot : Snapshot) is not { } snapshot ||
+            (Snapshot == null && (verifyOrigin == null || expectedForeground == 0)) ||
             (target is { } id && (id == snapshot.Active || !snapshot.Ordered.Contains(id))) ||
             (window is null && (!ReferenceEquals(displayed, snapshot) ||
                 (target is { } destination && !CanSwitchTo(snapshot, destination)))))
             return null;
         PendingRailAction = window is null ? target ?? Guid.Empty : null;
+        ConfirmedArrival = null;
         ObservationVersion++;
         ActionNotice = null;
         Pending = true;
         int version = generation;
         try
         {
+            if (verifyOrigin != null)
+            {
+                bool verified = await verifyOrigin();
+                if (version != generation) return null;
+                if (!verified || !ReferenceEquals(DisplaySnapshot, displayed))
+                {
+                    Snapshot = membershipSnapshot = suspendedSnapshot = null;
+                    Unavailable = "Windows could not verify the desktop action's origin.";
+                    return DesktopChange.StaleSelection;
+                }
+            }
             var result = window is { } selection && target is { } moveTarget
                 ? await provider.MoveAsync(snapshot, selection, moveTarget)
                 : await ConfirmDesktopActionAsync(snapshot, target, version, expectedForeground);
@@ -160,12 +255,12 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
                 Snapshot = null;
                 Unavailable = "Windows did not confirm the desktop action. Reopen Overview to refresh.";
             }
-            else if (window is null && Snapshot is not null)
+            else if (window is null && DisplaySnapshot is { } available)
                 ActionNotice = result switch
                 {
                     DesktopChange.Rejected when target is null => Supports(DesktopCapabilities.Create)
                         ? "Couldn't add a desktop. Try again." : "Use Task View to add a desktop.",
-                    DesktopChange.Rejected => target is { } retryTarget && CanSwitchTo(Snapshot, retryTarget)
+                    DesktopChange.Rejected => target is { } retryTarget && CanSwitchTo(available, retryTarget)
                         ? "Couldn't switch desktops. Try again." : "Use Task View to switch desktops.",
                     DesktopChange.StaleSelection => "The desktop list changed. Select again.",
                     _ => null
@@ -178,7 +273,7 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
     internal void InvalidateRailAction(DesktopSnapshot source, Guid? target)
     {
         suspendedSnapshot = null;
-        Snapshot = null;
+        Snapshot = membershipSnapshot = null;
         ActionNotice = null;
         unconfirmedSource = source;
         unconfirmedTarget = target;
@@ -192,9 +287,11 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
     {
         var before = await ReadSnapshotAsync();
         if (version != generation) return null;
+        if (before.Deferred) return DesktopChange.Rejected;
         if (before.Snapshot is not { } current || !current.Matches(displayed))
         {
-            Snapshot = before.Snapshot;
+            if (membershipSnapshot != null) membershipSnapshot = null;
+            else Snapshot = before.Snapshot;
             Unavailable = before.Unavailable;
             return DesktopChange.StaleSelection;
         }
@@ -220,12 +317,24 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
 
         var after = await ReadSnapshotAsync();
         if (version != generation) return null;
+        if (after.Deferred && result == DesktopChange.Rejected) return result;
         if (result == DesktopChange.Confirmed && (after.Snapshot is not { } confirmed ||
             (target is { } destination
                 ? confirmed.Active != destination || !current.Ordered.SequenceEqual(confirmed.Ordered)
                 : !current.ConfirmsCreation(confirmed))))
             return DesktopChange.Unconfirmed;
-        Snapshot = after.Snapshot?.Matches(displayed) == true ? displayed : after.Snapshot;
+        var next = after.Snapshot?.Matches(displayed) == true ? displayed : after.Snapshot;
+        // A command readback confirms an action, not an assignment for the tool window.
+        if (result == DesktopChange.StaleSelection)
+        {
+            Snapshot = membershipSnapshot = suspendedSnapshot = null;
+            Unavailable = "Windows could not verify the desktop action's origin or list.";
+            return result;
+        }
+        if (result == DesktopChange.Confirmed && next != null && next.Active != displayed.Active) ConfirmedArrival = next;
+        if (membershipSnapshot != null)
+            membershipSnapshot = ConfirmedArrival == null && (result == DesktopChange.Confirmed || ReferenceEquals(next, displayed)) ? next : null;
+        else Snapshot = next;
         Unavailable = after.Unavailable;
         return result;
     }

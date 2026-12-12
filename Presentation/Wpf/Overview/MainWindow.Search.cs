@@ -104,6 +104,8 @@ public partial class MainWindow
         searchInputView = null;
         foreach (var view in views)
         {
+            // Drop old peers and card widths before hiding search synchronously requests another layout.
+            view.virtualDesktopStrip?.Render(null, false);
             view.thumbnailManager?.BeginTransition(() => { });
             view.minimizedStrip?.SetSelectionOutlinesVisible(false);
             view.RefreshSearchPresentation();
