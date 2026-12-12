@@ -4,7 +4,8 @@ namespace WindowScatter
 {
     public class AppSettings
     {
-        public string Hotkey { get; set; } = "Win+Tab";
+        internal const string DefaultOverviewHotkey = "F13";
+        public string Hotkey { get; set; } = DefaultOverviewHotkey;
         public string? AppExposeHotkey { get; set; }
         public bool EnableHotCorners { get; set; } = true;
         public string HotCornerPosition { get; set; } = "TopLeft";

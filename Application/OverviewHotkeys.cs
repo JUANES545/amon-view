@@ -8,6 +8,8 @@ namespace WindowScatter
         private readonly Func<bool> canIntercept;
         private readonly Dictionary<int, OverviewHotkey> registered = new();
         private Dictionary<int, OverviewHotkey> intercepted = new();
+        private bool primaryParked;
+        internal bool NormalRegistered => !IsFaulted && Normal != null && registered.ContainsKey(NormalId);
         public OverviewHotkey? Normal { get; private set; }
         public OverviewHotkey? AppExpose { get; private set; }
         public bool IsFaulted { get; private set; }
@@ -33,15 +35,19 @@ namespace WindowScatter
         public bool TryApply(string text, out string error) => TryApply(text, null, out error);
 
         public bool TryApply(string text, string? appExposeText, out string error)
+            => TryApply(text, appExposeText, false, false, out error);
+
+        internal bool TryApply(string text, string? appExposeText, bool parkPrimary, bool withoutHook, out string error)
         {
             if (!OverviewShortcutPair.TryParse(text, appExposeText, out var pair, out error)) return false;
             var normal = pair.Normal;
             var desired = new Dictionary<int, OverviewHotkey>();
             var nextIntercepted = new Dictionary<int, OverviewHotkey>();
-            (normal.IsSystemTab ? nextIntercepted : desired).Add(NormalId, normal);
-            if (pair.AppExpose is { } app)
+            if (!(parkPrimary && withoutHook))
+                (normal.IsSystemTab || parkPrimary ? nextIntercepted : desired).Add(NormalId, normal);
+            if (!withoutHook && pair.AppExpose is { } app)
                 (app.IsSystemTab ? nextIntercepted : desired).Add(AppExposeId, app);
-            if ((nextIntercepted.Count != 0 || intercepted.Count != 0) && !canIntercept())
+            if ((nextIntercepted.Count != 0 || !withoutHook && intercepted.Count != 0) && !canIntercept())
             {
                 error = "The overview keyboard handler is unavailable. The previous shortcuts are unchanged.";
                 return false;
@@ -58,7 +64,8 @@ namespace WindowScatter
             }
             foreach (var item in desired.Where(p => !registered.ContainsKey(p.Key)))
             {
-                if (intercepted.TryGetValue(item.Key, out var current) && current == item.Value)
+                if (!(item.Key == NormalId && primaryParked) && !withoutHook &&
+                    intercepted.TryGetValue(item.Key, out var current) && current == item.Value)
                 {
                     nextIntercepted.Add(item.Key, item.Value);
                     continue;
@@ -75,7 +82,8 @@ namespace WindowScatter
                 added.Add(item.Key);
             }
             Normal = normal;
-            AppExpose = pair.AppExpose;
+            AppExpose = withoutHook ? null : pair.AppExpose;
+            primaryParked = parkPrimary && (primaryParked || previous.ContainsKey(NormalId) || !intercepted.ContainsKey(NormalId));
             intercepted = nextIntercepted;
             Revision++;
             IsFaulted = false;
@@ -101,11 +109,20 @@ namespace WindowScatter
                 IsFaulted = true;
                 Normal = AppExpose = null;
                 intercepted.Clear();
-                Revision++;
+                primaryParked = false;
             }
+            Revision++;
             error = restored ? reason + " The previous shortcuts are unchanged." :
                 reason + " Windows also rejected rollback. Shortcuts are disabled; use the tray and retry Settings.";
             return false;
+        }
+
+        internal bool Pause()
+        {
+            var priorFallbacks = new Dictionary<int, OverviewHotkey>(intercepted);
+            if (!Release()) return false;
+            intercepted = priorFallbacks;
+            return true;
         }
 
         public bool Release()

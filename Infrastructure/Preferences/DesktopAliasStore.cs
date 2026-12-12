@@ -15,8 +15,8 @@ internal sealed class DesktopAliasStore(string directory)
         return new(Path.Combine(root, "MissionView"));
     }
 
-    internal Dictionary<Guid, DesktopLabel> Read(DesktopSnapshot snapshot) =>
-        Transaction(snapshot, null, null, null, default);
+    internal Dictionary<Guid, DesktopLabel> Read(DesktopSnapshot snapshot, CancellationToken cancellation = default) =>
+        Transaction(snapshot, null, null, null, cancellation);
 
     internal Dictionary<Guid, DesktopLabel> Save(DesktopSnapshot snapshot, Guid origin, DesktopLabel original, string draft,
         CancellationToken cancellation = default) => Transaction(snapshot, origin, original, draft, cancellation);
@@ -99,8 +99,11 @@ internal sealed class DesktopAliasStore(string directory)
         finally { if (db != 0) sqlite3_close(db); } // Closing rolls back an unfinished transaction.
     }
 
+    internal sealed class BusyException(int status) : IOException($"Desktop catalog is busy (SQLite {status}).") { }
+
     private static void Check(int status)
     {
+        if ((status & 0xff) is 5 or 6) throw new BusyException(status);
         if (status != 0) throw new IOException($"Desktop catalog operation failed (SQLite {status}).");
     }
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

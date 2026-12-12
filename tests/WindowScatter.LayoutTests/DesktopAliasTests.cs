@@ -43,12 +43,30 @@ public sealed class DesktopAliasTests : IDisposable
     }
 
     [Fact]
+    public void MembershipAliasSurvivesExternalSwitchOnlyForItsRecheckedListAndOriginalRevision()
+    {
+        var source = List;
+        var label = Store.Read(source)[source.Active];
+        var target = source with { Active = ids[1], Epoch = "changed" };
+        var location = new DesktopSurfaceLocation(null, true);
+        Assert.True(DesktopLabel.MatchesEdit(source.Active, source, target, external: true));
+        Assert.True(DesktopLabel.ConfirmsExternalRead(source, target, target, location));
+        Assert.False(DesktopLabel.ConfirmsExternalRead(source, target, source, location));
+        Assert.False(DesktopLabel.ConfirmsExternalRead(source, target, target, default));
+        Assert.False(DesktopLabel.ConfirmsExternalRead(source, target, target, new(ids[2])));
+        Store.Save(target, source.Active, label, "Workspace");
+        Assert.Throws<InvalidOperationException>(() => Store.Save(target, source.Active, label, "Old draft"));
+        Assert.Equal("Workspace", Store.Read(target)[source.Active].Alias);
+        Assert.Null(Store.Read(target)[target.Active].Alias);
+    }
+
+    [Fact]
     public void CancelledOrUnwritableSaveKeepsTheOriginalRevision()
     {
         var original = Store.Read(List)[ids[0]];
         Assert.Throws<OperationCanceledException>(() => Store.Save(List, ids[0], original, "Later", new CancellationToken(true)));
         using (File.Open(Path.Combine(root.FullName, "desktop-labels.sqlite"), FileMode.Open, FileAccess.Read, FileShare.None))
-            Assert.Throws<IOException>(() => Store.Save(List, ids[0], original, "Blocked"));
+            Assert.ThrowsAny<IOException>(() => Store.Save(List, ids[0], original, "Blocked"));
         Assert.Equal(original, Store.Read(List)[ids[0]]);
     }
 

@@ -39,6 +39,7 @@ namespace WindowScatter
             List<WindowLayout> layouts;
             reserveDesktopBand = desktopBandEligible;
             appliedDesktopBand = attemptedDesktopBand = PlannedDesktopBand();
+            reserveDesktopBand &= appliedDesktopBand > WindowLayoutCalculator.ToolbarHeight;
             if (reserveDesktopBand)
             {
                 layouts = calculator.CalculateLayoutsWithOptionalToolbar(normal, monitor.Width, OverviewContentHeight,

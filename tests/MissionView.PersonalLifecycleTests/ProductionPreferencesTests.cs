@@ -12,6 +12,18 @@ public sealed class ProductionPreferencesTests : IDisposable
     private JsonSettingsStore Store => new(root.FullName);
 
     [Fact]
+    public void FreshProductionProfileUsesF13ButUpdatingKeepsTheSavedTaskViewBinding()
+    {
+        Assert.Equal("F13", Store.Load().Hotkey);
+        File.WriteAllText(Canonical, """{"Hotkey":"Win+Tab","EnableVirtualDesktopStrip":true}""");
+        var original = File.ReadAllBytes(Canonical);
+        var updated = Store.Load();
+        Assert.Equal("Win+Tab", updated.Hotkey);
+        Assert.True(updated.EnableVirtualDesktopStrip);
+        Assert.Equal(original, File.ReadAllBytes(Canonical));
+    }
+
+    [Fact]
     public void ImportKeepsTheOldFileAndDoesNotTransferPermissionForSystemActions()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Old)!);

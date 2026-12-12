@@ -126,6 +126,216 @@ public class DesktopButtonTests
         Assert.Same(SystemColors.HighlightBrush, editor.BorderBrush);
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReopenedRailNeverPublishesOldDimensionsOrATransientScrollbar(bool canCreate) => RunSta(() =>
+    {
+        var host = new Canvas();
+        using var source = new System.Windows.Interop.HwndSource(new("Synthetic rail lifecycle") { WindowStyle = 0 });
+        source.RootVisual = host;
+        var strip = new VirtualDesktopStrip();
+        host.Children.Add(strip);
+        const double width = 1280, height = 480;
+        DesktopRailPlacement expected = default;
+        int publications = 0, invocations = 0;
+        Task Invoke() { invocations++; return Task.CompletedTask; }
+        Func<DesktopSnapshot, Task>? create = canCreate ? _ => Invoke() : null;
+        var session = new OverviewSession();
+        void Check()
+        {
+            if (!strip.IsVisible) return;
+            var scroll = Assert.Single(((DockPanel)strip.Child).Children.OfType<ScrollViewer>());
+            Assert.Equal(expected.Width, strip.ActualWidth, 4);
+            Assert.Equal(expected.Height, strip.ActualHeight, 4);
+            bool overflow = (expected.CardWidth + 4) * strip.DesktopCount > width - 24 - 2 * expected.Padding - (canCreate ? 48 : 0);
+            Assert.Equal(overflow, scroll.ComputedHorizontalScrollBarVisibility == Visibility.Visible);
+            Assert.Equal(overflow, scroll.ScrollableWidth > 0.01);
+        }
+        strip.IsVisibleChanged += (_, _) => { if (strip.IsVisible) { publications++; Check(); } };
+        void Layout()
+        {
+            host.Measure(new(width, height)); host.Arrange(new Rect(0, 0, width, height));
+            host.UpdateLayout(); Check();
+        }
+        int openings = 0;
+        foreach (int count in new[] { 4, 12, 1, 3, 12, 1 })
+        {
+            session.Interaction.BeginSession(default);
+            Guid[] ids = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToArray();
+            var snapshot = new DesktopSnapshot(ids, ids[^1], "fixture");
+            expected = strip.Layout(width, height, width / height, 13, count, canCreate, 0, 12);
+            strip.Render(snapshot, false, (_, _) => Invoke(), createDesktop: create);
+            Layout(); // The model exists, but its final viewport has not been committed.
+            Assert.False(strip.IsVisible);
+            strip.Position(expected); Layout();
+            Assert.Equal(++openings, publications);
+            var tile = (DesktopTile)strip.Cards.Children[count - 1];
+            var scroll = Assert.Single(((DockPanel)strip.Child).Children.OfType<ScrollViewer>());
+            Assert.InRange(tile.TranslatePoint(new(), scroll).X, -0.01, scroll.ViewportWidth - tile.ActualWidth + .01);
+            if (count == 12)
+            {
+                var first = ((DesktopTile)strip.Cards.Children[0]).Face;
+                var invoke = Assert.IsAssignableFrom<IInvokeProvider>(UIElementAutomationPeer.CreatePeerForElement(first)!.GetPattern(PatternInterface.Invoke));
+                Assert.Throws<ElementNotEnabledException>(invoke.Invoke);
+                var plus = ((DockPanel)strip.Child).Children.OfType<Button>().SingleOrDefault();
+                double? fixedX = plus?.TranslatePoint(new(), host).X;
+                var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, 120 * count) { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+                scroll.RaiseEvent(wheel);
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                Assert.True(wheel.Handled);
+                Assert.Equal(0d, scroll.HorizontalOffset);
+                Assert.Equal(fixedX, plus?.TranslatePoint(new(), host).X);
+                scroll.ScrollToRightEnd();
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            }
+            strip.Render(snapshot, false, (_, _) => Invoke(), createDesktop: create);
+            strip.Position(expected); Layout();
+            Assert.Same(tile, strip.Cards.Children[count - 1]);
+            var action = canCreate ? ((DockPanel)strip.Child).Children.OfType<Button>().Single() :
+                count > 1 ? ((DesktopTile)strip.Cards.Children[count - 2]).Face : null;
+            if (action != null)
+                Assert.IsAssignableFrom<IInvokeProvider>(UIElementAutomationPeer.CreatePeerForElement(action)!.GetPattern(PatternInterface.Invoke)).Invoke();
+            Assert.True(session.TryBeginClose(null, false, out _));
+            strip.Render(null, false);
+            var obsolete = strip.Layout(width, height, width / height, 13, 3, canCreate, 0, 12);
+            strip.Position(obsolete); Layout(); // The synchronous search-size pass used to resurrect the previous tiles.
+            Assert.False(strip.IsVisible);
+            Assert.Equal(openings, publications);
+        }
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.False(strip.IsVisible);
+        Assert.Equal(0, invocations);
+    });
+
+    [Theory]
+    [InlineData(5120, 1440, 1.25, 0, 1)]
+    [InlineData(5120, 1440, 1.25, 0, 3)]
+    [InlineData(1920, 720, 1.5, -1920, 3)]
+    public void PaintedCardsCenterOnTheirMonitorIndependentlyOfCreation(int pixels, int screenHeight, double dpi,
+        int origin, int count) => RunSta(() =>
+    {
+        var host = new Canvas();
+        var strip = new VirtualDesktopStrip();
+        host.Children.Add(strip);
+        var ids = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToArray();
+        strip.Render(new(ids, ids[^1], "fixture"), false, createDesktop: _ => Task.CompletedTask);
+        double width = pixels / dpi, height = screenHeight / dpi;
+        Position(strip, width, 0, height, width / height);
+        host.Measure(new(width, height)); host.Arrange(new(0, 0, width, height)); host.UpdateLayout();
+        var first = (DesktopTile)strip.Cards.Children[0];
+        var last = (DesktopTile)strip.Cards.Children[count - 1];
+        double left = first.TranslatePoint(new(), host).X;
+        double right = last.TranslatePoint(new(last.ActualWidth, 0), host).X;
+        Assert.InRange(Math.Abs(origin + (left + right) * dpi / 2 - (origin + pixels / 2d)), 0, dpi);
+        var add = Assert.Single(((DockPanel)strip.Child).Children.OfType<Button>());
+        Assert.True(add.TranslatePoint(new(), host).X > right);
+    });
+
+    [Fact]
+    public void UnknownListReservesOneBandIncludingOverflowWithoutConsumingTheLast180Dip()
+    {
+        const double width = 1280, height = 480, scrollbar = 17;
+        DesktopRailPlacement Fit(int count) => DesktopRailPlacement.Fit(width, height, width / height,
+            13, scrollbar, count, true, 0, 12, 84);
+        double band = Fit(1).ReserveBand(height, false, scrollbar);
+        foreach (int count in new[] { 1, 3, 12 })
+        {
+            var actual = Fit(count);
+            Assert.True(actual.Bottom <= band);
+            Assert.Equal(band, actual.ReserveBand(height, false, scrollbar));
+        }
+        Assert.Equal(WindowLayoutCalculator.ToolbarHeight, Fit(1).ReserveBand(band + 179, false, scrollbar));
+        Assert.Equal(band, Fit(1).ReserveBand(band + 180, false, scrollbar));
+        Assert.Equal(band, Fit(1).ReserveBand(band + 181, false, scrollbar));
+    }
+
+    [Fact]
+    public void TwoInformationalDesktopsRevealWithoutScrollableMetricsOrActions() => RunSta(() =>
+    {
+        var host = new Canvas();
+        using var source = new System.Windows.Interop.HwndSource(new("Unassigned Overview fixture") { WindowStyle = 0 });
+        source.RootVisual = host;
+        var strip = new VirtualDesktopStrip { BeginEdit = () => throw new InvalidOperationException("Read-only editor invoked") };
+        host.Children.Add(strip);
+        Guid[] ids = [Guid.NewGuid(), Guid.NewGuid()];
+        var list = new DesktopSnapshot(ids, ids[1], "verified");
+        strip.Render(list, false, labels: ids.ToDictionary(id => id, _ => new DesktopLabel(null, 1, 0)), canRename: false);
+        var scroll = Assert.Single(((DockPanel)strip.Child).Children.OfType<ScrollViewer>());
+        // A logical scroll client leaves the physical presenter's IScrollInfo empty despite its valid arranged bounds.
+        scroll.CanContentScroll = true;
+        var placement = strip.Layout(1280, 480, 8d / 3, 13, 2, false, 0, 12);
+        Assert.False(strip.IsVisible);
+        strip.Position(placement);
+        host.Measure(new(1280, 480)); host.Arrange(new Rect(0, 0, 1280, 480)); host.UpdateLayout();
+        var viewport = Assert.IsType<ScrollContentPresenter>(scroll.Template.FindName("PART_ScrollContentPresenter", scroll));
+        Assert.True(viewport.ActualWidth > 0);
+        Assert.Equal(0d, viewport.ViewportWidth);
+        Assert.True(strip.IsVisible);
+        Assert.Equal(Visibility.Collapsed, scroll.ComputedHorizontalScrollBarVisibility);
+        Assert.False(strip.HasCreate);
+        Assert.Null(strip.FirstAction);
+        var active = (DesktopTile)strip.Cards.Children[1];
+        Assert.True(active.Face.IsCurrent);
+        Assert.False(active.Face.Actionable);
+        Assert.False(active.NameButton.IsEnabled);
+        active.NameButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Null(strip.Editing);
+        strip.Render(null, false);
+        strip.Position(placement);
+        Assert.False(strip.IsVisible);
+    });
+
+    [Fact]
+    public void MembershipRailPaintsOnePlusAndEditsAndInvokesOnlyTheRenderedTargets() => RunSta(() =>
+    {
+        using var source = new System.Windows.Interop.HwndSource(new("Membership rail fixture") { WindowStyle = 0 });
+        var host = new Canvas(); source.RootVisual = host;
+        var strip = new VirtualDesktopStrip { BeginEdit = () => true };
+        host.Children.Add(strip);
+        Guid[] ids = [Guid.NewGuid(), Guid.NewGuid()];
+        var list = new DesktopSnapshot(ids, ids[0], "fixture");
+        Guid? changed = null;
+        int creates = 0;
+        const DesktopCapabilities access = DesktopCapabilities.List | DesktopCapabilities.Switch | DesktopCapabilities.Create;
+        void Paint(DesktopCapabilities permissions)
+        {
+            strip.RenderForOverview(list, permissions, false, (s,id) => { Assert.Same(list,s); changed = id; return Task.CompletedTask; },
+                (s,id) => AdjacentDesktopHop.Plan(s,s,id) != null,
+                s => { Assert.Same(list,s); creates++; return Task.CompletedTask; }, null,
+                ids.ToDictionary(id => id, _ => new DesktopLabel("Name", 1, 0)), DesktopRailButton.Green, null);
+            Position(strip, 1280, 0);
+            host.Measure(new(1280, 480)); host.Arrange(new Rect(0,0,1280,480)); host.UpdateLayout();
+        }
+        Paint(access);
+        var add = Assert.Single(((DockPanel)strip.Child).Children.OfType<DesktopRailButton>());
+        Assert.True(add.IsVisible && add.IsAdd && add.ActualWidth > 0);
+        var ink = new DrawingGroup();
+        using (var context = ink.Open()) add.DrawFace(context, false, false, false);
+        var strokes = ink.Children.OfType<GeometryDrawing>().Select(d => d.Geometry).OfType<LineGeometry>().ToArray();
+        Assert.Contains(strokes, l => l.StartPoint.Y == l.EndPoint.Y && l.StartPoint.X < l.EndPoint.X);
+        Assert.Contains(strokes, l => l.StartPoint.X == l.EndPoint.X && l.StartPoint.Y < l.EndPoint.Y);
+        var tiles = strip.Cards.Children.Cast<DesktopTile>().ToArray();
+        Assert.Equal(new[] { false, true }, tiles.Select(t => t.Face.Actionable));
+        Assert.All(tiles, t => Assert.Null(t.Tag));
+        tiles[0].NameButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(ids[0], strip.Editing!.Id);
+        strip.CancelEdit();
+        tiles[1].Face.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Assert.Equal(ids[1], changed);
+        add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Assert.Equal(1, creates);
+        var invoke = Assert.IsAssignableFrom<IInvokeProvider>(UIElementAutomationPeer.CreatePeerForElement(add)!.GetPattern(PatternInterface.Invoke));
+        invoke.Invoke();
+        strip.RevokeQueuedInput(); // Deactivation, then return to the same button.
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.Equal(1, creates);
+        invoke.Invoke();
+        Paint(0);
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.Equal(1, creates);
+        Assert.False(strip.HasCreate);
+        Assert.Null(strip.FirstAction);
+    });
+
     [Fact]
     public void FullInventorySearchAndUltrawideAlterTheActualRequiredBand() => RunSta(() =>
     {
@@ -348,7 +558,7 @@ public class DesktopButtonTests
             var p = new DesktopRailPlacement(0, 0, width, 105, width, width - 10, 64, 26, 4, 8);
             tile.Place(p, 13);
             tile.Measure(new(width, 105)); tile.Arrange(new(0, 0, width, p.CardHeight)); tile.UpdateLayout();
-            button.SetWaiting(waiting, motion: false);
+            button.SetWaiting(waiting);
             static IEnumerable<GlyphRun> Runs(Drawing d) => d switch {
                 GlyphRunDrawing glyph => [glyph.GlyphRun],
                 DrawingGroup group => group.Children.SelectMany(Runs),
@@ -441,6 +651,21 @@ public class DesktopButtonTests
             }
             finally { host.Close(); }
         });
+
+    [Fact]
+    public void DestroyingTheEditorDoesNotTransferItsImeReleaseToAnotherSurface() => RunSta(() =>
+    {
+        var from = new VirtualDesktopStrip();
+        var to = new VirtualDesktopStrip { ImeStroke = from.ImeStroke };
+        foreach (var key in new[] { Key.Escape, Key.Return })
+        {
+            from.ImeStroke.Arm(key);
+            from.CancelEdit();
+            Assert.True(to.ImeStroke.OwnsRemainder(key, down: true, repeat: true));
+            Assert.True(to.ImeStroke.OwnsRemainder(key, down: false, repeat: false));
+            Assert.False(to.ImeStroke.OwnsRemainder(key, down: true, repeat: false));
+        }
+    });
 
     [Fact]
     public void RailEnterNeedsANewPressAfterFocusLossDisableRemovalOrDeactivation() => RunSta(() =>

@@ -44,8 +44,7 @@ internal sealed partial class SettingsWindow
     private bool PersonalRecordKey(Key key, int vk, ModifierKeys modifiers, bool down)
     {
         if (!IsRecordingShortcut) return false;
-        var action = RustSettingsModel.RecorderKey(vk, down,
-            (modifiers & (ModifierKeys.Alt | ModifierKeys.Control | ModifierKeys.Windows)) != 0);
+        var action = RustSettingsModel.RecorderKey(vk, down, CanRecordChord(key, modifiers));
         switch (action)
         {
             case RustSettingsModel.RecorderAction.Traverse: StopRecording(); return false;
