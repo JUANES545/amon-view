@@ -87,8 +87,38 @@ internal class VirtualDesktopStrip : Border
         return captionMeasure.Width;
     }
     internal event Action? PreviewViewportChanged;
-    internal event Action? BackdropChanged;
-    internal Brush? ActiveBackdrop => (uint)active < (uint)tiles.Length ? tiles[active].Face.Backdrop : null;
+    private DesktopTile? dropTile;
+    internal DesktopRailButton? SetDropTarget(Guid? target)
+    {
+        var next = target is { } id ? Array.Find(tiles, t => t.Tag is Guid key && key == id) : null;
+        if (next != dropTile)
+        {
+            dropTile?.SetDropTarget(false);
+            dropTile = next;
+            next?.SetDropTarget(true);
+        }
+        return next?.Face;
+    }
+
+    internal IEnumerable<Rect> CloseBounds()
+    {
+        if (!IsVisible) yield break;
+        foreach (var tile in tiles)
+            if (tile.CloseButton is { IsHitTestVisible: true } && tile.CloseBounds() is { } bounds)
+                yield return bounds;
+    }
+    internal DesktopRailButton? ActiveFace => (uint)active < (uint)tiles.Length ? tiles[active].Face : null;
+
+    internal void DescribePreviewOptions(bool current, bool others)
+    {
+        foreach (var tile in tiles)
+        {
+            var face = tile.Face;
+            face.PreviewEnabled = face.IsCurrent ? current : others;
+            face.DescribeSource();
+            face.InvalidateVisual();
+        }
+    }
     internal enum Gesture { Invoke, First, Left, Right }
 
     internal VirtualDesktopStrip()
@@ -216,6 +246,7 @@ internal class VirtualDesktopStrip : Border
         IsEnabled = !pending;
         if (rebuild)
         {
+            SetDropTarget(null);
             LayoutUpdated -= RevealPreparedViewport;
             Placement = null;
             Visibility = Visibility.Collapsed;
@@ -477,13 +508,9 @@ internal class VirtualDesktopStrip : Border
         return null;
     }
 
-    internal void SetVerifiedPreview(bool verified, bool empty)
-    {
-        if ((uint)active < (uint)tiles.Length) tiles[active].Face.SetVerified(verified, empty);
-    }
     internal void ClearLayouts()
     {
-        foreach (var tile in tiles) tile.Face.SetLayout(null, false);
+        foreach (var tile in tiles) if (!tile.Face.IsCurrent) tile.Face.SetLayout(null, false);
     }
     internal IEnumerable<(Guid Desktop, DesktopRailButton Face)> VisibleLayouts(DesktopSnapshot snapshot)
     {
@@ -497,7 +524,6 @@ internal class VirtualDesktopStrip : Border
     {
         if (displayed == null) return;
         for (int i = 0; i < tiles.Length; i++) tiles[i].Face.SetWallpaper(images?.GetValueOrDefault(displayed.Ordered[i]));
-        BackdropChanged?.Invoke();
     }
     internal Rect VisiblePreviewBounds(DesktopRailButton? face = null)
     {
@@ -508,14 +534,6 @@ internal class VirtualDesktopStrip : Border
             PresentationSource.FromVisual(card) == null || PresentationSource.FromVisual(clip) == null) return Rect.Empty;
         var bounds = new Rect(card.PointToScreen(card.Aperture.TopLeft), card.PointToScreen(card.Aperture.BottomRight));
         var viewport = new Rect(clip.PointToScreen(new()), clip.PointToScreen(new(clip.ActualWidth, clip.ActualHeight)));
-        if (!viewport.Contains(bounds)) return Rect.Empty;
-        // The DWM preview is a separate topmost window, above even the last WPF child.
-        if (tiles[index].CloseButton is { IsVisible: true } button)
-        {
-            double left = Math.Max(bounds.Left, button.PointToScreen(new(button.ActualWidth + 1, 0)).X);
-            if (left >= bounds.Right) return Rect.Empty;
-            bounds = new Rect(left, bounds.Top, bounds.Right - left, bounds.Height);
-        }
-        return bounds;
+        return viewport.Contains(bounds) ? bounds : Rect.Empty;
     }
 }

@@ -79,6 +79,7 @@ void Inspect(string directory, bool rust)
     string cardWorker = methods.Values.Single(n => n.StartsWith("<RefreshDesktopCardsAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string iconWorker = methods.Values.Single(n => n.StartsWith("<ReadDesktopIconsAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string desktopPoll = methods.Values.Single(n => n.StartsWith("<ObserveDesktopAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
+    string cardContent = methods.Values.Single(n => n.StartsWith("<RefreshCardContentAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string desktopAction = methods.Values.Single(n => n.StartsWith("<ChangeVirtualDesktopAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string aliasSave = methods.Values.Single(n => n.StartsWith("<SaveDesktopEditAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string shortcutWorker = methods.Values.Single(n => n.StartsWith("<<QueueShortcut>", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
@@ -140,7 +141,8 @@ void Inspect(string directory, bool rust)
         ("MainWindow.HookCallback", "DesktopToggle.ObservePassedStroke"),
         (cardWorker, "DesktopCardGeometry.SelectSources"), (cardWorker, "DesktopCardReadback.ConfirmAsync"),
         (desktopPoll, "MainWindow.SuspendDesktopWallpapers"), (desktopPoll, "MainWindow.InvalidateDesktopWallpapers"),
-        (desktopPoll, "MainWindow.RefreshDesktopWallpapersAsync"), ("MainWindow.SuspendDesktopWallpapers", "MainWindow.ClearDesktopWallpaperImages"),
+        (desktopPoll, "MainWindow.RefreshCardContentAsync"), (cardContent, "MainWindow.RefreshDesktopCardsAsync"),
+        (cardContent, "MainWindow.RefreshDesktopWallpapersAsync"), ("MainWindow.SuspendDesktopWallpapers", "MainWindow.ClearDesktopWallpaperImages"),
         ("MainWindow.AnnounceRailFailure", "AutomationPeer.RaiseNotificationEvent"), (desktopPoll, "OverviewDesktopState.SuspendObservation"),
         (desktopAction, "MainWindow.AnnounceRailFailure"), (desktopAction, "OverviewDesktopState.InvalidateRailAction"),
         (desktopAction, "MainWindow.SaveDesktopEditAsync"), (desktopAction, "VirtualDesktopStrip.AnnouncePending"),

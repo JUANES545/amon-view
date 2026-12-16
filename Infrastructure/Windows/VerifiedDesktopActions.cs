@@ -77,6 +77,46 @@ internal sealed class VerifiedDesktopActions
         return new(hwnd, pid, explorer.StartTime.Ticks);
     }
 
+    private sealed record MoveSource(IViews Views, IView View, IDesktop[] Desktops)
+    {
+        // Pinned and shared views must never qualify, even when Windows reports a source GUID.
+        internal bool Unique(DesktopSnapshot snapshot, WindowActivationTarget selection, Guid id) =>
+            View.GetThumbnailWindow() == selection.Handle && ReferenceEquals(Views.GetViewForHwnd(selection.Handle), View) &&
+            Desktops.Select(d => d.GetId()).SequenceEqual(snapshot.Ordered) &&
+            Desktops.All(d => d.IsViewVisible(View) == (d.GetId() == id));
+    }
+
+    private static MoveSource? ResolveMove(IManager manager, DesktopSnapshot current, WindowActivationTarget selection)
+    {
+        if (!CurrentVirtualDesktop.AssignedTo(selection, current.Active, false)) return null;
+        var service = typeof(IViews).GUID;
+        var views = (IViews)((IServices)new ImmersiveShell()).QueryService(in service, in service);
+        var view = views.GetViewForHwnd(selection.Handle);
+        if (view == null || !manager.CanViewMoveDesktops(view)) return null;
+        var list = manager.GetDesktops();
+        var iid = typeof(IDesktop).GUID;
+        var desktops = Enumerable.Range(0, current.Ordered.Length).Select(i => (IDesktop)list.GetAt(i, in iid)).ToArray();
+        var source = new MoveSource(views, view, desktops);
+        return source.Unique(current, selection, current.Active) &&
+            CurrentVirtualDesktop.AssignedTo(selection, current.Active, false) ? source : null;
+    }
+
+    internal bool CanMove(DesktopSnapshot before, WindowActivationTarget selection)
+    {
+        try
+        {
+            if (!AvailableFor(before) || Verified is not { } shell || !Supported() || shell != CurrentShell()) return false;
+            var manager = Connect();
+            return Read(manager) is { } current && before.Matches(current) && ResolveMove(manager, current, selection) != null &&
+                shell == CurrentShell();
+        }
+        catch (Exception error) when (NativeFailure(error))
+        {
+            Trace.TraceWarning($"Could not verify the drag source: 0x{error.HResult:X8}.");
+            return false;
+        }
+    }
+
     internal DesktopChange Dispatch(DesktopSnapshot before, Guid? targetId, Func<bool> origin, CancellationToken cancellation,
         WindowActivationTarget? window = null)
     {
@@ -92,33 +132,20 @@ internal sealed class VerifiedDesktopActions
             if (window is { } selection)
             {
                 if (targetId is not { } destination || destination == current.Active || !current.Ordered.Contains(destination) ||
-                    !CurrentVirtualDesktop.AssignedTo(selection, current.Active, false)) return DesktopChange.Rejected;
-                var service = typeof(IViews).GUID;
-                var views = (IViews)((IServices)new ImmersiveShell()).QueryService(in service, in service);
-                var view = views.GetViewForHwnd(selection.Handle);
-                var list = manager.GetDesktops();
-                var iid = typeof(IDesktop).GUID;
-                var desktops = Enumerable.Range(0, current.Ordered.Length)
-                    .Select(i => (IDesktop)list.GetAt(i, in iid)).ToArray();
-                var to = desktops[Array.IndexOf(current.Ordered, destination)];
-                // Pinned and shared views must never qualify, even when Windows reports a source GUID.
-                bool Unique(Guid id) => view != null && view.GetThumbnailWindow() == selection.Handle &&
-                    ReferenceEquals(views.GetViewForHwnd(selection.Handle), view) &&
-                    desktops.Select(d => d.GetId()).SequenceEqual(current.Ordered) &&
-                    desktops.All(d => d.IsViewVisible(view) == (d.GetId() == id));
+                    ResolveMove(manager, current, selection) is not { } source) return DesktopChange.Rejected;
+                var to = source.Desktops[Array.IndexOf(current.Ordered, destination)];
                 bool StillHere() => Read(manager) is { } latest && current.Matches(latest) && Ready();
-                if (!Unique(current.Active) || !manager.CanViewMoveDesktops(view) ||
-                    !CurrentVirtualDesktop.AssignedTo(selection, current.Active, false) || !StillHere())
-                    return DesktopChange.Rejected;
+                if (!StillHere()) return DesktopChange.Rejected;
                 sent = true;
-                manager.MoveViewToDesktop(view, to);
+                manager.MoveViewToDesktop(source.View, to);
                 bool Arrived(bool inactive)
                 {
                     var wait = Stopwatch.StartNew();
                     while (!cancellation.IsCancellationRequested && wait.ElapsedMilliseconds < 450)
                     {
                         if (RustWindowActions.amon_window_identity(selection.Handle) != selection) return false;
-                        if (CurrentVirtualDesktop.AssignedTo(selection, destination, inactive)) return Unique(destination);
+                        if (CurrentVirtualDesktop.AssignedTo(selection, destination, inactive))
+                            return source.Unique(current, selection, destination);
                         Thread.Sleep(15);
                     }
                     return false;

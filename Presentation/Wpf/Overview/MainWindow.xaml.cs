@@ -142,6 +142,8 @@ namespace WindowScatter
             {
                 ReconcileRailEnter();
                 coordinator.RefreshResumeOverviewInput();
+                if (coordinator.continuedOverview && services.Desktops.DisplaySnapshot is { } snapshot)
+                    _ = coordinator.RefreshCardContentAsync(scatterInteraction.Generation, snapshot);
                 if (!CanUseSearch || coordinator.searchInputView == this) return;
                 SetSearchInputView();
                 SearchBox.Focus();
@@ -328,6 +330,7 @@ namespace WindowScatter
             if (msg == WM_SETTINGCHANGE && IsCoordinator)
             {
                 InvalidateDesktopIcons();
+                InvalidateDesktopCards();
                 InvalidateDesktopWallpapers();
                 wallpaperBackdrop.Invalidate();
                 wallpaperBackdrop.Warm();
@@ -869,7 +872,9 @@ namespace WindowScatter
                     CancelSessionImmediately();
                     return;
                 }
-                if (continuedDesktop is null) activeView!.FocusOverviewInput();
+                if (continuedDesktop is null || continuedSelection is { } followed && selectedWindowHandle == followed.Handle &&
+                    windowActivation.Capture(GetForegroundWindow()) == followed)
+                    activeView!.FocusOverviewInput();
                 TraceShortcut(GetForegroundWindow() == activeView!.chromeHandle ? "focus-acquired" : "focus-not-acquired");
                 desktopToggle.ForgetRestore();
                 ApplyWorkingSetFloor();

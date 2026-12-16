@@ -32,6 +32,8 @@ internal sealed class ShortcutDesktopSwitch(
     private volatile DesktopCapabilities verifiedActions;
 #if AMON_PRODUCTION
     private readonly VerifiedDesktopActions shell = new();
+    internal bool CanMove(DesktopSnapshot snapshot, WindowActivationTarget window) =>
+        Capabilities.HasFlag(DesktopCapabilities.Move) && shell.CanMove(snapshot, window);
 #endif
     public DesktopCapabilities Capabilities => Volatile.Read(ref permission) == Disabled || Volatile.Read(ref cleanupFailed) != 0
         ? DesktopCapabilities.List : DesktopCapabilities.List | DesktopCapabilities.Switch | DesktopCapabilities.Create | verifiedActions;

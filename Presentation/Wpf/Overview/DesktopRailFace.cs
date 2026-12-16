@@ -87,11 +87,12 @@ internal sealed class DesktopRailButton : RailActionButton
     internal bool Actionable { get; }
     internal bool IsWaiting { get; private set; }
     internal bool Verified { get; private set; }
+    internal bool? PreviewEnabled { get; set; }
     private bool verifiedEmpty;
     private Drawing? layout;
     internal void SetLayout(Drawing? drawing, bool empty, bool live = false)
     {
-        if (IsCurrent || IsAdd || layout == drawing && verifiedEmpty == empty && Verified == (live || empty || drawing != null)) return;
+        if (IsAdd || layout == drawing && verifiedEmpty == empty && Verified == (live || empty || drawing != null)) return;
         layout = drawing;
         SetVerified(live || drawing != null || empty, empty);
         DescribeSource();
@@ -158,8 +159,12 @@ internal sealed class DesktopRailButton : RailActionButton
     }
     internal void DescribeSource()
     {
-        string source = HighContrast ? "Preview unavailable" : layout != null ? "Window layout and app icons" :
+        string source = HighContrast ? "Preview unavailable" : PreviewEnabled == false ?
+            IsCurrent ? "Show current desktop previews in Settings > Experimental" :
+            "Show windows from other desktops in Settings > Experimental" :
+            layout != null ? "Window layout and app icons" :
             Verified ? verifiedEmpty ? "Verified empty desktop" : "Live preview" :
+            PreviewEnabled == true ? "Window previews unavailable" :
             wallpaper != null ? "Assigned wallpaper" : "Preview unavailable";
         if (AutomationProperties.GetHelpText(this) != source) AutomationProperties.SetHelpText(this, source);
     }
@@ -198,7 +203,7 @@ internal sealed class DesktopRailButton : RailActionButton
         dc.DrawRoundedRectangle(hc ? SystemColors.WindowBrush : Backdrop,
             hc ? Line(SystemColors.GrayTextBrush, 1) : null, bounds, 7, 7);
         if (!hc && layout != null) dc.DrawDrawing(layout);
-        if (hc || !Verified && wallpaper is null)
+        if (hc || !Verified && (wallpaper is null || PreviewEnabled.HasValue))
         {
             double scale = Math.Min(1, Math.Min(ActualWidth * .55 / 24, ActualHeight * .55 / 20));
             dc.PushTransform(new TranslateTransform(ActualWidth / 2, ActualHeight / 2));
@@ -275,9 +280,19 @@ internal sealed class DesktopCloseButton : RailActionButton
 
 internal sealed class DesktopTile : Grid
 {
+    internal bool IsDropTarget { get; private set; }
+    internal void SetDropTarget(bool value)
+    {
+        if (value == IsDropTarget) return;
+        IsDropTarget = value;
+        AutomationProperties.SetItemStatus(Face, value ? "Release to move here" : "");
+        InvalidateVisual();
+    }
     internal DesktopRailButton Face { get; }
     internal RailActionButton NameButton { get; }
     internal DesktopCloseButton? CloseButton { get; }
+    internal Rect? CloseBounds() => CloseButton is { IsVisible: true } close && PresentationSource.FromVisual(close) != null
+        ? new Rect(close.PointToScreen(new()), close.PointToScreen(new(close.ActualWidth, close.ActualHeight))) : null;
     private readonly TextBlock caption;
     internal TextBox? Editor { get; private set; }
     internal DesktopTile(DesktopRailButton face, bool canClose = false)
@@ -389,7 +404,13 @@ internal sealed class DesktopTile : Grid
         base.OnRender(dc);
         if (ActualWidth < 4 || ActualHeight < 4) return;
         bool hc = Face.HighContrast;
-        if (Face.IsCurrent || IsMouseOver)
+        if (IsDropTarget)
+        {
+            var ink = hc ? SystemColors.HighlightBrush : Face.Colors.Lit;
+            DesktopRailButton.Outline(dc, new Rect(RenderSize), ink, 4, true);
+            dc.DrawRoundedRectangle(ink, null, new Rect(ActualWidth * .30, ActualHeight - 5, ActualWidth * .40, 5), 2, 2);
+        }
+        else if (Face.IsCurrent || IsMouseOver)
             DesktopRailButton.Outline(dc, new Rect(RenderSize), Face.IsCurrent ? hc ? SystemColors.HighlightBrush : Face.Accent :
                 hc ? SystemColors.WindowTextBrush : DesktopRailButton.Hover, Face.IsCurrent ? 3 : 1.5, false);
     }

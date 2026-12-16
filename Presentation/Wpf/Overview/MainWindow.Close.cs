@@ -83,6 +83,14 @@ public partial class MainWindow
     {
         if (!scatterInteraction.IsOpen || isClosing) { StopWindowObservation(); return; }
         RefreshDesktopIcons();
+        if (drag.IsDragging && dragDesktop is { } snapshot)
+        {
+#if AMON_PRODUCTION
+            _ = CheckDragAsync();
+#endif
+            _ = RefreshCardContentAsync(scatterInteraction.Generation, snapshot);
+            return;
+        }
         if (windowRefreshQueued || !CanReconcileOverviewWindows) return;
         try
         {

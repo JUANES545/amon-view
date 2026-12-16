@@ -359,11 +359,13 @@ namespace WindowScatter
             """;
 #endif
 
-        internal static ImageSource? ReadWindowIcon(IntPtr window)
+        internal static ImageSource? ReadPreviewIcon(IntPtr window) => ReadIcon(window, 8);
+        private static ImageSource? ReadWindowIcon(IntPtr window) => ReadIcon(window, 50);
+        private static ImageSource? ReadIcon(IntPtr window, uint timeout)
         {
             // Borrow only the icon handle; never ask an application to restore for a preview.
             IntPtr icon = IntPtr.Zero;
-            if (SendMessageTimeout(window, 0x007F, new IntPtr(2), IntPtr.Zero, 2, 50, out var result) != IntPtr.Zero)
+            if (SendMessageTimeout(window, 0x007F, new IntPtr(2), IntPtr.Zero, 2, timeout, out var result) != IntPtr.Zero)
                 icon = result;
             if (icon == IntPtr.Zero) icon = GetClassLongPtr(window, -34); // GCLP_HICONSM
             if (icon == IntPtr.Zero) icon = GetClassLongPtr(window, -14); // GCLP_HICON

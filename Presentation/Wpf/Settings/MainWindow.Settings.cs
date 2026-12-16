@@ -147,9 +147,14 @@ public partial class MainWindow
             if (scatterInteraction.IsOpen && settings.EnableVirtualDesktopStrip && fileDrag is null && appExposeRequest is null)
                 _ = RefreshVirtualDesktopStripAsync(scatterInteraction.Generation);
         }
-        if (applied && (settings.ShowLiveDesktopCardPreviews != previous.ShowLiveDesktopCardPreviews ||
-            settings.ShowOtherDesktopPreviews != previous.ShowOtherDesktopPreviews))
+        if (applied && (desktopsChanged || settings.ShowLiveDesktopCardPreviews != previous.ShowLiveDesktopCardPreviews ||
+            settings.ShowOtherDesktopPreviews != previous.ShowOtherDesktopPreviews ||
+            settings.ShowAssignedDesktopWallpapers != previous.ShowAssignedDesktopWallpapers))
+        {
             InvalidateDesktopCards();
+            foreach (var view in views)
+                view.virtualDesktopStrip?.DescribePreviewOptions(settings.ShowLiveDesktopCardPreviews, settings.ShowOtherDesktopPreviews);
+        }
         if (applied && settings.InteractiveDesktopIcons != previous.InteractiveDesktopIcons)
             InvalidateDesktopIcons();
         if (applied && (desktopsChanged || settings.ShowAssignedDesktopWallpapers != previous.ShowAssignedDesktopWallpapers))

@@ -13,26 +13,24 @@ public partial class MainWindow
     private bool desktopCardsLocked => sessionLocked || sessionDisconnected;
     private Task<HashSet<WindowActivationTarget>>? desktopCardVerification;
     private CancellationTokenSource? desktopCardBudget;
-    private bool desktopCardRefreshPending;
     private int desktopCardVersion;
     private int cardViewportVersion;
 
     private void OnDesktopCardViewportChanged()
     {
+#if AMON_PRODUCTION
+        if (coordinator.drag.IsDragging) coordinator.CancelDrag();
+#endif
         cardViewportVersion++;
         ClearDesktopCard();
     }
 
     private bool verifiedCard;
-    private void MarkDesktopCard(bool verified)
-    {
-        verifiedCard = verified;
-        virtualDesktopStrip?.SetVerifiedPreview(verified, verified && overviewSources.Count == 0);
-    }
     private void ClearActiveCard()
     {
         desktopCardSurface.Dispose();
-        MarkDesktopCard(false);
+        verifiedCard = false;
+        virtualDesktopStrip?.ActiveFace?.SetLayout(null, false);
     }
     private void ClearDesktopCard()
     {
@@ -76,19 +74,34 @@ public partial class MainWindow
         foreach (var (face, surface) in otherCardSurfaces)
         {
             if (!surface.IsShowing) continue;
-            surface.DiscardIfMoved(CardAperture(face));
+            surface.DiscardIfMoved(CardAperture(face), (face.Parent as DesktopTile)?.CloseBounds());
             if (!surface.IsShowing) face.SetLayout(null, false);
         }
         if (!settings.ShowLiveDesktopCardPreviews) { ClearActiveCard(); return; }
         var aperture = CardAperture();
-        desktopCardSurface.DiscardIfMoved(aperture);
-        if (aperture == null || (!desktopCardSurface.IsShowing && overviewSources.Count != 0)) MarkDesktopCard(false);
+        desktopCardSurface.DiscardIfMoved(aperture, (virtualDesktopStrip.ActiveFace?.Parent as DesktopTile)?.CloseBounds());
+        if (aperture == null) ClearActiveCard();
     }
 
     private bool CanPreviewDesktopCards(int generation) => CanObserveDesktops(generation) &&
         desktopCardNotifications && !desktopCardsLocked && (settings.ShowLiveDesktopCardPreviews || settings.ShowOtherDesktopPreviews) &&
-        !SystemParameters.HighContrast && CanReconcileOverviewWindows &&
+        !SystemParameters.HighContrast && (CanReconcileOverviewWindows || drag.IsDragging && !services.Desktops.Pending &&
+            ReferenceEquals(dragDesktop, services.Desktops.DisplaySnapshot)) &&
         scatterInteraction.IsOwnWindow(GetForegroundWindow());
+
+    private bool refreshingCardContent;
+    private async Task RefreshCardContentAsync(int generation, DesktopSnapshot observed)
+    {
+        if (refreshingCardContent || !CanObserveDesktops(generation)) return;
+        refreshingCardContent = true;
+        try
+        {
+            // The provider has a single metadata reader. Serialize the two confirmations.
+            await RefreshDesktopCardsAsync(generation);
+            if (CanObserveDesktops(generation)) await RefreshDesktopWallpapersAsync(generation, observed);
+        }
+        finally { refreshingCardContent = false; }
+    }
 
     private async Task RefreshDesktopCardsAsync(int generation)
     {
@@ -103,8 +116,7 @@ public partial class MainWindow
             InvalidateDesktopCards();
             return;
         }
-        if (desktopCardRefreshPending || desktopCardVerification is { IsCompleted: false }) return;
-        desktopCardRefreshPending = true;
+        if (desktopCardVerification is { IsCompleted: false }) return;
         int version = desktopCardVersion;
         try
         {
@@ -126,7 +138,6 @@ public partial class MainWindow
                 var sources = view.overviewSources;
                 if (aperture is { } emptyBounds && sources.Count == 0 && windowEnumerator.LastScanComplete)
                 {
-                    view.desktopCardSurface.Dispose();
                     candidates.Add(new(view, sources, view.cardViewportVersion, emptyBounds, []));
                     continue;
                 }
@@ -134,7 +145,7 @@ public partial class MainWindow
                 var selected = DesktopCardGeometry.SelectSources(aperture, view.monitor.Width, view.monitor.Height,
                     sources, Math.Min(remaining, MaxCardWindowsPerDisplay), BackToFront);
                 if (aperture is not { } bounds || selected.Length == 0) { view.ClearActiveCard(); continue; }
-                view.desktopCardSurface.DiscardIfMoved(aperture);
+                view.desktopCardSurface.DiscardIfMoved(aperture, (view.virtualDesktopStrip?.ActiveFace?.Parent as DesktopTile)?.CloseBounds());
                 candidates.Add(new(view, sources, view.cardViewportVersion, bounds, selected));
                 remaining -= selected.Length;
             }
@@ -145,11 +156,15 @@ public partial class MainWindow
 #endif
             if (candidates.Count == 0 && !hasLayouts) return;
             var ids = candidates.SelectMany(c => c.Selected.Select(s => s.Window)).Distinct().ToArray();
+            var icons = new Dictionary<WindowActivationTarget, System.Windows.Media.ImageSource?>();
             desktopCardBudget = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
             var token = desktopCardBudget.Token;
             var verification = desktopCardVerification = Task.Run(() =>
             {
                 var members = CurrentVirtualDesktop.VerifyCardSources(snapshot.Active, ids);
+                foreach (var id in members)
+                    if (!token.IsCancellationRequested && (GetWindowLong(id.Handle, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) != 0)
+                        icons[id] = MinimizedWindowStrip.ReadPreviewIcon(id.Handle);
 #if AMON_PRODUCTION
                 if (hasLayouts)
                 {
@@ -186,11 +201,14 @@ public partial class MainWindow
                 {
                     var view = batch.View;
                     if (!batch.IsCurrent()) { view.ClearActiveCard(); continue; }
-                    if (batch.Sources.Count == 0) { view.MarkDesktopCard(true); continue; }
+                    if (view.virtualDesktopStrip?.ActiveFace is not { } face) { view.ClearActiveCard(); continue; }
+                    var sources = batch.Selected.Where(w => verified.Contains(w.Window)).ToArray();
                     view.desktopCardSurface.Show(view.chromeHandle, batch.Aperture, view.monitor.Width, view.monitor.Height,
-                        batch.Selected.Where(w => verified.Contains(w.Window)).ToArray());
-                    view.desktopCardSurface.SetBackdrop(view.virtualDesktopStrip?.ActiveBackdrop);
-                    view.MarkDesktopCard(view.desktopCardSurface.IsShowing);
+                        sources, (face.Parent as DesktopTile)?.CloseBounds(),
+                        backdrop: settings.ShowAssignedDesktopWallpapers ? view.desktopCaptureManager.CardBackground() : null);
+                    var drawing = view.desktopCardSurface.Fallback(face, batch.Aperture, view.monitor, sources, icons, false);
+                    face.SetLayout(drawing, batch.Sources.Count == 0, view.desktopCardSurface.HasWindows);
+                    view.verifiedCard = face.Verified;
                 }
 #if AMON_PRODUCTION
                 foreach (var card in layouts)
@@ -209,10 +227,11 @@ public partial class MainWindow
                     inventory.Show(card.Desktop, card.Face, view.monitor, MaxCardWindowsPerDisplay, surface,
                         view.chromeHandle, view.CardAperture(card.Face));
                 }
+                if (drag.IsDragging && pointerKnown) RenderDragFrame(this, EventArgs.Empty);
 #endif
             }
             await DesktopCardReadback.ConfirmAsync(verification.WaitAsync(TimeSpan.FromMilliseconds(350)), StillVisible,
-                () => ConfirmPrivateDesktopAsync(snapshot, generation, cards: true), snapshot, InvalidateDesktopCards, Show);
+                () => ConfirmPrivateDesktopAsync(snapshot, generation), snapshot, InvalidateDesktopCards, Show);
         }
         catch (Exception error)
         {
@@ -224,7 +243,6 @@ public partial class MainWindow
             desktopCardBudget?.Dispose();
             desktopCardBudget = null;
             if (desktopCardVerification?.IsCompleted == true) desktopCardVerification = null;
-            desktopCardRefreshPending = false;
         }
     }
 }

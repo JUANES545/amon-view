@@ -3,6 +3,45 @@ using Xunit;
 
 public class DragPreviewGeometryTests
 {
+    [Fact]
+    public void CardHoverReversesFromTheCurrentFrameAndSettlesWithoutRepeatedMoves()
+    {
+        var scale = new DragPreviewScale();
+        Assert.Equal(1, scale.At(1000, .15, true));
+        var partial = scale.At(1040, .15, true);
+        Assert.InRange(partial, .16, .99);
+        Assert.Equal(partial, scale.At(1040, 1, true));
+        Assert.True(scale.At(1080, 1, true) > partial);
+        Assert.Equal(1, scale.At(1200, 1, true));
+        Assert.False(scale.Running);
+        scale.At(1300, .2, true);
+        for (int t = 1301; t < 1450; t++) scale.At(t, .2, true);
+        Assert.False(scale.Running);
+        Assert.Equal(.2, scale.At(1450, .2, true));
+        Assert.Equal(1, scale.At(1450, 1, false));
+        Assert.False(scale.Running);
+    }
+
+    [Fact]
+    public void NativePixelsLeaveTheCloseButtonAndFallbackWindowUncovered()
+    {
+        var area = Rect(0, 0, 160, 80);
+        var button = Rect(-2, -3, 30, 31);
+        var outline = Rect(60, 30, 50, 40);
+        var pieces = DesktopCardGeometry.Except(area, button).SelectMany(p => DesktopCardGeometry.Except(p, outline)).ToArray();
+        var source = Rect(240, 100, 1600, 800);
+        Assert.Equal(160 * 80 - 28 * 28 - 50 * 40, pieces.Sum(p => (p.Right - p.Left) * (p.Bottom - p.Top)));
+        foreach (var part in pieces)
+        {
+            Assert.Equal(new[] { part }, DesktopCardGeometry.Except(part, button));
+            Assert.Equal(new[] { part }, DesktopCardGeometry.Except(part, outline));
+            var mapped = DesktopCardGeometry.Map(part, area, source);
+            Assert.Equal(240 + part.Left * 10, mapped.Left);
+            Assert.Equal(100 + part.Bottom * 10, mapped.Bottom);
+        }
+        Assert.Empty(DesktopCardGeometry.Except(area, area));
+    }
+
     [Theory]
     [InlineData(950, 150, 50)]
     [InlineData(999, 101, 99)]

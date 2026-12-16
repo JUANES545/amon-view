@@ -38,9 +38,9 @@ internal sealed partial class SettingsWindow : Window
     private readonly ComboBox selectionBorder = new();
     private readonly ComboBox overviewMonitors = new();
     private readonly CheckBox desktopStrip = new() { Content = "Show virtual desktops in Overview" };
-    private readonly CheckBox liveDesktopCardPreviews = new() { Content = "Show live window previews on the current desktop card" };
-    private readonly CheckBox otherDesktopPreviews = new() { Content = "Show live window previews on other desktop cards" };
-    private readonly CheckBox assignedDesktopWallpapers = new() { Content = "Show assigned wallpapers on desktop cards" };
+    private readonly CheckBox liveDesktopCardPreviews = new() { Content = "Show current desktop windows" };
+    private readonly CheckBox otherDesktopPreviews = new() { Content = "Show windows from other desktops" };
+    private readonly CheckBox assignedDesktopWallpapers = new() { Content = "Show desktop backgrounds" };
     private readonly CheckBox interactiveDesktopIcons = new() { Content = "Interactive desktop icons" };
     private readonly ComboBox thumbnailSize = new();
     private readonly Slider dimming = new() { Minimum = 0, Maximum = 100, TickFrequency = 5,
@@ -157,14 +157,14 @@ internal sealed partial class SettingsWindow : Window
         interactiveDesktopIcons.IsChecked = source.InteractiveDesktopIcons;
         AddPreference(experimental, "virtual-desktop-strip", "Virtual desktops", desktopStrip,
             "Select a neighboring desktop to switch. On supported builds, drop a window on another card to move and follow it.", "virtual desktop switch spaces move");
-        AddPreference(experimental, "desktop-card-previews", "Live desktop card previews", liveDesktopCardPreviews,
-            "Requires the virtual desktop strip. Shows eligible windows without capturing the screen or saving images.", "virtual desktop live thumbnail preview");
+        AddPreference(experimental, "desktop-card-previews", "Current desktop preview", liveDesktopCardPreviews,
+            "Shows eligible windows on the current card only. Turn on the next option to see other desktops.", "virtual desktop live thumbnail preview");
 #if AMON_PRODUCTION
-        AddPreference(experimental, "other-desktop-previews", "Other desktops", otherDesktopPreviews,
-            "Reveals eligible windows on other desktops, including private content. Shows layouts and app icons when live previews are unavailable. Requires the virtual desktop strip.", "virtual desktop layout inactive preview");
+        AddPreference(experimental, "other-desktop-previews", "Other desktop previews", otherDesktopPreviews,
+            "Shows live previews on the other cards. This can reveal private content without switching desktops.", "virtual desktop layout inactive preview live thumbnail");
 #endif
         AddPreference(experimental, "desktop-card-wallpapers", "Desktop card wallpapers", assignedDesktopWallpapers,
-            "Requires the virtual desktop strip. Shows assigned local wallpapers, not windows from inactive desktops.", "virtual desktop wallpaper background");
+            "Shows the Windows background on each card when available. Window previews have separate controls.", "virtual desktop wallpaper background");
         AddPreference(experimental, "interactive-desktop-icons", "Interactive desktop icons", interactiveDesktopIcons,
             "Open items or drag icons to empty space in Overview. Changes to icon positions also appear on your desktop.", "Explorer shortcut folder");
         startup.IsChecked = source.RunOnStartup;
@@ -553,6 +553,12 @@ internal sealed partial class SettingsWindow : Window
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var captionText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         captionText.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        if (control == otherDesktopPreviews)
+        {
+            var notice = new TextBlock { Text = "May reveal private windows.", TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+            notice.SetResourceReference(TextBlock.ForegroundProperty, "SecondaryText");
+            captionText.Children.Add(notice);
+        }
         if (control == dimming)
         {
             var summary = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap,

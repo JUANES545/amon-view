@@ -6,6 +6,67 @@ namespace WindowScatter;
 public partial class MainWindow
 {
     private DesktopSnapshot? dragDesktop;
+#if AMON_PRODUCTION
+    private DragPreviewSurface? dragSurface;
+    private DragPreviewScale? dragScale;
+    private POINT dragPointer;
+    private bool checkingDrag;
+    private bool verifiedDrag;
+    private bool pointerKnown;
+
+    private async Task CheckDragAsync()
+    {
+        if (checkingDrag) return;
+        checkingDrag = true;
+        try
+        {
+            // A new drag can replace the old one while Explorer is busy. Only sample the latest gesture.
+            while (drag.IsDragging && dragDesktop is { } snapshot && dragScale is { } gesture)
+            {
+                var target = drag.Target;
+                var check = Task.Run(() => services.DesktopSwitch.CanMove(snapshot, target));
+                if (await Task.WhenAny(check, Task.Delay(300)) != check && ReferenceEquals(gesture, dragScale))
+                {
+                    verifiedDrag = false;
+                    if (pointerKnown) RenderDragFrame(this, EventArgs.Empty);
+                }
+                bool allowed = await check;
+                if (!ReferenceEquals(gesture, dragScale)) continue;
+                if (!drag.IsDragging || drag.Target != target || !ReferenceEquals(dragDesktop, snapshot)) return;
+                verifiedDrag = allowed;
+                if (pointerKnown) RenderDragFrame(this, EventArgs.Empty);
+                return;
+            }
+        }
+        catch (Exception error)
+        {
+            verifiedDrag = false;
+            if (pointerKnown && drag.IsDragging) RenderDragFrame(this, EventArgs.Empty);
+            System.Diagnostics.Trace.TraceWarning($"Drag verification unavailable: {error.GetType().Name}.");
+        }
+        finally { checkingDrag = false; }
+    }
+    private System.Windows.Threading.DispatcherTimer? dragTimer;
+    private void RenderDrag(bool enabled)
+    {
+        if (!enabled) { dragTimer?.Stop(); return; }
+        if (dragTimer == null)
+        {
+            dragTimer = new(System.Windows.Threading.DispatcherPriority.Render, Dispatcher)
+                { Interval = TimeSpan.FromMilliseconds(12) };
+            dragTimer.Tick += RenderDragFrame;
+        }
+        if (!dragTimer.IsEnabled) dragTimer.Start();
+    }
+
+    private void RenderDragFrame(object? sender, EventArgs e)
+    {
+        if (!drag.IsDragging || !scatterInteraction.IsOpen || !scatterInteraction.IsOwnWindow(GetForegroundWindow()))
+        { CancelDrag(); return; }
+        try { UpdateDragPreview(dragPointer); }
+        catch (Exception error) { CancelDrag(); ReportMoveError(error); }
+    }
+#endif
     private PhysicalWindowRect DragMonitorBounds => new()
     {
         Left = monitor.Left, Top = monitor.Top, Right = monitor.Right, Bottom = monitor.Bottom
@@ -35,6 +96,9 @@ public partial class MainWindow
     private void StartDragPreview()
     {
         previewKey.Release();
+#if AMON_PRODUCTION
+        dragScale = new();
+#endif
         dragGeometry = new(dragThumb!.TargetWidth, dragThumb.TargetHeight,
 #if RUST_OVERVIEW_ENGINE
             dragSource!.monitor.Width, dragSource.monitor.Height, dragGrabX, dragGrabY, views.Count);
@@ -45,30 +109,53 @@ public partial class MainWindow
         {
             view.ResetPreview();
             view.animationManager.StopAllAnimations();
+#if AMON_PRODUCTION
+            view.dragSurface = new(view.chromeHandle, drag.Target);
+            view.dragPreview = new(view.dragSurface.Handle, drag.Target);
+#else
             view.dragPreview = new(new WindowInteropHelper(view).Handle, drag.Target);
+#endif
             view.thumbnailManager.BeginTransition(() => { });
         }
         if (!dragSource.animationManager.UpdateThumbnailPosition(dragThumb, 72))
             throw new InvalidOperationException("DWM could not mark the dragged thumbnail.");
+#if AMON_PRODUCTION
+        if (dragDesktop != null && CanChangeDesktop(DesktopCapabilities.Move)) _ = CheckDragAsync();
+#endif
     }
 
     private void UpdateDragPreview(POINT cursor)
     {
+        var desktop = VirtualDesktopAt(cursor);
 #if RUST_OVERVIEW_ENGINE
         var geometry = dragGeometry!;
         if (views.Count != geometry.Count) throw new InvalidOperationException("The drag display set changed. Try again.");
+        double scale = 1;
+#if AMON_PRODUCTION
+        dragPointer = cursor;
+        pointerKnown = true;
+        var pointed = DragDestination(cursor);
+        foreach (var view in views)
+        {
+            var face = view.virtualDesktopStrip?.SetDropTarget(view == pointed ? desktop.Target : null);
+            if (face != null) scale = geometry.Fit(face.ActualWidth * view.currentDpiScale * .56,
+                face.ActualHeight * view.currentDpiScale * .64);
+        }
+        scale = dragScale!.At(System.Diagnostics.Stopwatch.GetElapsedTime(0).TotalMilliseconds, scale, !System.Windows.SystemParameters.HighContrast &&
+            settings.AllowsMotion(System.Windows.SystemParameters.ClientAreaAnimation));
+        RenderDrag(dragScale.Running);
+#endif
         for (int i = 0; i < views.Count; i++)
         {
             var view = views[i];
             geometry.SetSurface(i, view.DragMonitorBounds, view.dragPreview!.ValidatedSourceSize());
         }
-        int hit = geometry.Frame(cursor.X, cursor.Y, out _);
+        int hit = geometry.Frame(cursor.X, cursor.Y, out _, scale);
         var destination = hit < 0 ? null : views[hit];
 #else
         var image = dragGeometry!.At(cursor.X, cursor.Y);
         var destination = DragDestination(cursor);
 #endif
-        var desktop = VirtualDesktopAt(cursor);
         for (int i = 0; i < views.Count; i++)
         {
             var view = views[i];
@@ -79,7 +166,9 @@ public partial class MainWindow
                 : inside ? ReferenceEquals(view, dragSource)
                 ? views.Count > 1 ? "Move to another display; Esc cancels" : "Only this display is shown; Esc cancels" :
                 valid ? "Release to move here" : "Display already shows 20 windows" : view.IdleMoveStatus;
-#if RUST_OVERVIEW_ENGINE
+#if AMON_PRODUCTION
+            view.dragPreview!.ApplyFragment(view.dragSurface!.Place(geometry.FragmentAt(i), view.DragMonitorBounds, view.virtualDesktopStrip));
+#elif RUST_OVERVIEW_ENGINE
             view.dragPreview!.ApplyFragment(geometry.FragmentAt(i));
 #else
             view.dragPreview!.Update(image, view.DragMonitorBounds);
@@ -89,6 +178,12 @@ public partial class MainWindow
 
     private void CancelDrag()
     {
+#if AMON_PRODUCTION
+        RenderDrag(false);
+        dragScale = null;
+        verifiedDrag = false;
+        pointerKnown = false;
+#endif
         drag.Cancel();
         dragDesktop = null;
         dragGeometry = null;
@@ -100,6 +195,11 @@ public partial class MainWindow
             bool hadGhost = view.dragPreview != null;
             view.dragPreview?.Dispose();
             view.dragPreview = null;
+#if AMON_PRODUCTION
+            view.dragSurface?.Dispose();
+            view.dragSurface = null;
+            view.virtualDesktopStrip?.SetDropTarget(null);
+#endif
             if (view.monitor != null) view.MoveStatus.Text = view.IdleMoveStatus;
             if (hadGhost && scatterInteraction.IsOpen && !isTransitioning && !isClosing && !movingWindow)
             {
