@@ -51,7 +51,7 @@ if (-not $CompilerPath) {
 if (-not (Test-Path -LiteralPath $CompilerPath -PathType Leaf)) { throw 'ISCC.exe was not found' }
 New-Item -ItemType Directory -Path $output | Out-Null
 $variant = if ($ProtectedInstall) { '-Protected' } else { '' }
-$defines = if ($ProtectedInstall) { @('/DProtectedInstall=1') } else { @() }
+$defines = @(if ($ProtectedInstall) { '/DProtectedInstall=1' })
 & $CompilerPath @defines "/DAppVersion=$version" "/DPublishDir=$app" "/DOutputDir=$output" `
     (Join-Path $root 'installer\MissionView.iss')
 if ($LASTEXITCODE) { throw "Inno Setup compilation failed ($LASTEXITCODE)" }
