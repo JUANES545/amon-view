@@ -124,7 +124,7 @@ public class DesktopButtonTests
 
     private static DesktopRailPlacement Position(VirtualDesktopStrip strip, double width, double bottom, double height = 700, double aspect = 16d / 9)
     {
-        var p = strip.Layout(width, height, aspect, strip.FontScale, strip.DesktopCount, strip.HasCreate, bottom, 12);
+        var p = strip.Layout(width, height, aspect, strip.FontScale, strip.DesktopCount, strip.HasCreate, bottom, 12, strip.HasPrepend);
         strip.Position(p); strip.Measure(new(width, height));
         return p;
     }
@@ -441,6 +441,49 @@ public class DesktopButtonTests
         Assert.Equal(1, creates);
         Assert.False(strip.HasCreate);
         Assert.Null(strip.FirstAction);
+    });
+
+    [Fact]
+    public void FixedLeftAndRightActionsSurroundOnlyTheScrollingCardsAndRejectStaleInvokes() => RunSta(() =>
+    {
+        using var source = new System.Windows.Interop.HwndSource(new("Rail fixture") { WindowStyle = 0 });
+        var host = new Canvas(); source.RootVisual = host;
+        var strip = new VirtualDesktopStrip();
+        host.Children.Add(strip);
+        var ids = Enumerable.Range(0, 8).Select(_ => Guid.NewGuid()).ToArray();
+        var snapshot = new DesktopSnapshot(ids, ids[4], "fixture");
+        int left = 0, right = 0;
+        void Paint(bool enable, bool pending = false)
+        {
+            var actions = DesktopCapabilities.List | DesktopCapabilities.Create;
+            if (enable) actions |= DesktopCapabilities.Prepend;
+            strip.RenderForOverview(snapshot, actions, pending, (_, _) => Task.CompletedTask, (_, _) => false,
+                _ => { right++; return Task.CompletedTask; }, Guid.Empty, null, DesktopRailButton.Green, null,
+                _ => { left++; return Task.CompletedTask; }, pending);
+            Position(strip, 320, 0);
+            host.Measure(new(320, 700)); host.Arrange(new Rect(0, 0, 320, 700)); host.UpdateLayout();
+        }
+        Paint(true);
+        var rail = (DockPanel)strip.Child;
+        var first = Assert.IsType<DesktopRailButton>(strip.FirstAction);
+        var last = rail.Children.OfType<DesktopRailButton>().Single(b => DockPanel.GetDock(b) == Dock.Right);
+        var scroll = rail.Children.OfType<ScrollViewer>().Single();
+        var peer = UIElementAutomationPeer.CreatePeerForElement(first)!;
+        Assert.Equal("New desktop at the far left", peer.GetName());
+        Assert.True(scroll.ScrollableWidth > 0);
+        Assert.True(first.TranslatePoint(new(first.ActualWidth, 0), rail).X <= scroll.TranslatePoint(new(), rail).X);
+        Assert.True(scroll.TranslatePoint(new(scroll.ActualWidth, 0), rail).X <= last.TranslatePoint(new(), rail).X);
+        first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        last.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var invoke = Assert.IsAssignableFrom<IInvokeProvider>(peer.GetPattern(PatternInterface.Invoke));
+        invoke.Invoke();
+        Paint(true, true);
+        Assert.True(first.IsWaiting);
+        Assert.False(last.IsWaiting);
+        Paint(false);
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.Single(rail.Children.OfType<DesktopRailButton>());
+        Assert.Equal((1, 1), (left, right));
     });
 
     [Fact]

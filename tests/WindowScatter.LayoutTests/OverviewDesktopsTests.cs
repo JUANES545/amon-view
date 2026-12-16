@@ -599,12 +599,79 @@ public class OverviewDesktopsTests
     }
 
     [Fact]
+    public async Task LeftCreationFromMiddleRequiresOneNewActiveFirstIdAndExcludesOtherRequests()
+    {
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Create | DesktopCapabilities.Prepend };
+        var state = new OverviewDesktopState(provider);
+        var ordered = new[] { Guid.NewGuid(), provider.Source, provider.Target };
+        provider.Read = Task.FromResult(new DesktopRead(new(ordered, provider.Source, "before"), null));
+        await state.OpenAsync();
+        var source = state.Snapshot!;
+        var request = state.CreateAsync(source, 1, prepend: true);
+        Assert.True(state.PendingPrepend);
+        Assert.Null(await state.CreateAsync(source, 1));
+        Assert.Null(await state.CreateAsync(source, 1, prepend: true));
+        var added = Guid.NewGuid();
+        var final = new DesktopSnapshot([added, .. ordered], added, "after");
+        Assert.False(source.ConfirmsCreation(final with { Ordered = [added, .. ordered.Reverse()] }, true));
+        Assert.False(source.ConfirmsCreation(final with { Active = provider.Source }, true));
+        Assert.False(source.ConfirmsCreation(final with { Ordered = [added, added, .. ordered] }, true));
+        provider.Read = Task.FromResult(new DesktopRead(final, null));
+        provider.Completion.SetResult(DesktopChange.Confirmed);
+        Assert.Equal(DesktopChange.Confirmed, await request);
+        Assert.True(final.Matches(state.ConfirmedArrival!));
+        Assert.Equal(1, provider.Prepends);
+        Assert.Equal(0, provider.Actions);
+    }
+
+    [Fact]
+    public async Task MembershipLeftCreationCannotSurviveClosingDuringOriginVerification()
+    {
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Create | DesktopCapabilities.Prepend };
+        var state = new OverviewDesktopState(provider);
+        Assert.True(await state.PublishOpeningAsync(state.PrepareOpening()!, Task.FromResult(new DesktopSurfaceLocation(null, true)),
+            () => true, _ => Task.CompletedTask, () => throw new InvalidOperationException()));
+        Assert.True(state.RailCapabilities(true).HasFlag(DesktopCapabilities.Prepend));
+        var displayed = state.DisplaySnapshot!;
+        Assert.Null(await state.CreateAsync(displayed, 1, prepend: true));
+        var origin = new TaskCompletionSource<bool>();
+        var action = state.CreateAsync(displayed, 1, () => origin.Task, prepend: true);
+        Assert.True(state.PendingPrepend);
+        state.Close();
+        origin.SetResult(true);
+        Assert.Null(await action);
+        Assert.False(state.PendingPrepend);
+        Assert.Equal(0, provider.Prepends);
+        Assert.Equal(0, provider.Actions);
+    }
+
+    [Fact]
+    public async Task WrongEndDoesNotConfirmOrRearmLeftCreation()
+    {
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Create | DesktopCapabilities.Prepend };
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var source = state.Snapshot!;
+        var request = state.CreateAsync(source, 1, prepend: true);
+        var added = Guid.NewGuid();
+        var wrong = new DesktopSnapshot([.. source.Ordered, added], added, "after");
+        provider.Read = Task.FromResult(new DesktopRead(wrong, null));
+        provider.Completion.SetResult(DesktopChange.Confirmed);
+        Assert.Equal(DesktopChange.Unconfirmed, await request);
+        Assert.False(state.UpdateObservation(wrong));
+        Assert.Null(state.ConfirmedArrival);
+        Assert.Null(await state.CreateAsync(source, 1, prepend: true));
+        Assert.Equal(1, provider.Prepends);
+    }
+
+    [Fact]
     public async Task UnconfirmedCreationDoesNotReenablePlusOnAnIdenticalPoll()
     {
         var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Create };
         var state = new OverviewDesktopState(provider);
         await state.OpenAsync();
         var baseline = state.Snapshot!;
+        Assert.Null(await state.CreateAsync(baseline, 1, prepend: true));
         var create = state.CreateAsync(baseline, 1);
         provider.Completion.SetResult(DesktopChange.Unconfirmed);
         Assert.Equal(DesktopChange.Unconfirmed, await create);
@@ -1199,6 +1266,7 @@ public class OverviewDesktopsTests
         internal WindowActivationTarget? Window;
         internal Guid? SwitchTarget;
         internal int Actions;
+        internal int Prepends;
         internal Task<DesktopRead>? Read;
         internal int ReadCalls;
         public DesktopCapabilities Capabilities { get; init; } =
@@ -1220,6 +1288,11 @@ public class OverviewDesktopsTests
         {
             Window = window;
             Actions++;
+            return Completion.Task;
+        }
+        public Task<DesktopChange> PrependAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground)
+        {
+            Prepends++;
             return Completion.Task;
         }
         public Task<DesktopChange> CreateAsync(DesktopSnapshot snapshot, CancellationToken cancellation,

@@ -135,7 +135,7 @@ Overview keeps the live Windows desktop when available, including animated wallp
 
 ### Virtual desktop strip (experimental)
 
-In **Settings → Experimental**, turn on **Show virtual desktops in Overview**. The thicker outline marks the desktop Windows has confirmed. Release your keys and select a neighboring picture to switch. The outline stays on the source until Windows replies. Scroll horizontally when the cards don't fit. The single **+** requests a new desktop; Windows decides its position. Amon View does not offer a desktop close button or directional creation. Turn the option off to hide the selector.
+In **Settings → Experimental**, turn on **Show virtual desktops in Overview**. The thicker outline marks the desktop Windows has confirmed. Release your keys and select a neighboring picture to switch. The outline stays on the source until Windows replies. Scroll horizontally when the cards don't fit. Turn the option off to hide the selector.
 
 The desktop strip and selected-window outline appear after the windows settle on all displays and hide before the windows return.
 
@@ -147,7 +147,9 @@ Overview does not wait for Explorer's live backdrop. If it is not ready, that op
 
 Use [Windows Task View](https://support.microsoft.com/en-us/windows/experience/configure-multiple-desktops-in-windows) from the taskbar to jump farther or move windows. To use Win+Tab for Task View, change the Overview shortcut or quit Amon View from the tray.
 
-Select **+** at the right edge of the strip to request one new Windows desktop. The button stays in place as you scroll the cards. Overview checks that Windows reports exactly one new desktop and keeps the existing desktops in order. Windows normally activates the new desktop, and Overview attempts to follow it. If creation isn't confirmed, check Task View before trying again; Amon View doesn't retry or delete anything. Windows still controls the desktop transition animation.
+The right **+** requests a new desktop and lets Windows choose its position. On Windows 11 x64 build `26200.9711`, a second **+** can appear on the left after Amon View verifies the desktop list with Explorer. It creates a desktop, moves only that new desktop to the start of the full list and switches to it. Both buttons stay in place as you scroll.
+
+Overview checks that Windows reports exactly one new desktop and keeps the existing desktops in order. It follows a confirmed change of active desktop. If a step fails, the new desktop may already exist. Check Task View before trying again. Amon View never retries creation or deletes a desktop.
 
 Each GUID keeps one of six bundled landscapes across renames and reordering. The hollow monitor watermark means no verified preview is available. An empty, verified eligible window list on the current display shows the landscape without that mark. High contrast uses system colors instead of artwork.
 

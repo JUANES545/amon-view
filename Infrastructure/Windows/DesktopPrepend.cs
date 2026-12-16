@@ -1,0 +1,189 @@
+#if AMON_PRODUCTION
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+using static WindowScatter.Win32Interop;
+
+namespace WindowScatter;
+
+// Private shell contract, Windows 11 x64 26200.9711 only. See docs/desktop-selector-v4.md.
+internal sealed class DesktopPrepend
+{
+    private sealed record Shell(nint Window, uint Pid, long Started);
+    private Task<Shell?>? probe;
+    private string? probedEpoch;
+    private readonly object gate = new();
+    private Shell? Verified => Volatile.Read(ref probe) is { IsCompletedSuccessfully: true } result ? result.Result : null;
+    internal bool AvailableFor(DesktopSnapshot snapshot)
+    {
+        lock (gate) return probedEpoch == snapshot.Epoch && Verified != null;
+    }
+
+    internal async Task CheckAsync(DesktopSnapshot snapshot)
+    {
+        Task<Shell?> check;
+        lock (gate)
+        {
+            if (probe is { IsCompleted: false }) return;
+            if (probe != null && probedEpoch == snapshot.Epoch)
+            {
+                if (Verified is not { } previous) return;
+                if (GetShellWindow() == previous.Window && GetWindowThreadProcessId(previous.Window, out var pid) != 0 &&
+                    pid == previous.Pid) return;
+            }
+            probedEpoch = snapshot.Epoch;
+            check = probe = Task.Run<Shell?>(() =>
+            {
+                try
+                {
+                    if (!Supported() || CurrentShell() is not { } shell) return null;
+                    return Read(Connect()) is { } observed && snapshot.Matches(observed) && shell == CurrentShell() ? shell : null;
+                }
+                catch (Exception e) when (NativeFailure(e))
+                {
+                    Trace.TraceWarning($"Desktop insertion unavailable: 0x{e.HResult:X8}.");
+                    return null;
+                }
+            });
+        }
+        if (await Task.WhenAny(check, Task.Delay(250)).ConfigureAwait(false) != check)
+        {
+            lock (gate)
+            {
+                if (probe == check) probe = Task.FromResult<Shell?>(null);
+            }
+            Trace.TraceWarning("Desktop insertion probe timed out.");
+        }
+    }
+
+    private static bool Supported()
+    {
+        if (AdministratorSession.Elevated || !Environment.UserInteractive ||
+            RuntimeInformation.OSArchitecture != Architecture.X64 || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
+            Environment.OSVersion.Version is not { Major: 10, Minor: 0, Build: 26200 }) return false;
+        using var os = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+        return os?.GetValue("CurrentBuildNumber") is "26200" && os.GetValue("UBR") is 9711;
+    }
+
+    private static Shell? CurrentShell()
+    {
+        var hwnd = GetShellWindow();
+        if (hwnd == 0 || GetWindowThreadProcessId(hwnd, out var pid) == 0) return null;
+        using var explorer = Process.GetProcessById((int)pid);
+        using var self = Process.GetCurrentProcess();
+        if (self.SessionId <= 0 || self.SessionId != explorer.SessionId || (uint)self.SessionId != WTSGetActiveConsoleSessionId() ||
+            !explorer.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return null;
+        return new(hwnd, pid, explorer.StartTime.Ticks);
+    }
+
+    internal DesktopChange Create(DesktopSnapshot before, Func<bool> origin, CancellationToken cancellation)
+    {
+        bool sent = false;
+        try
+        {
+            if (!AvailableFor(before) || Verified is not { } shell || before.Ordered.Length >= 128 || !Supported() || shell != CurrentShell())
+                return DesktopChange.Rejected;
+            var manager = Connect();
+            bool Ready() => !cancellation.IsCancellationRequested && shell == CurrentShell() && origin() && !cancellation.IsCancellationRequested;
+            if (Read(manager) is not { } current || !before.Matches(current) || !Ready()) return DesktopChange.StaleSelection;
+
+            sent = true;
+            var created = manager.CreateDesktop();
+            var id = created.GetId();
+            if (id == Guid.Empty || before.Ordered.Contains(id) ||
+                ReadAfter(manager, before, cancellation) is not { } added || added.Active != before.Active ||
+                !added.Ordered.Contains(id) || !before.ConfirmsCreation(added))
+                return DesktopChange.Unconfirmed;
+            if (added.Ordered[0] != id)
+            {
+                if (!Ready()) return DesktopChange.Unconfirmed;
+                manager.MoveDesktop(created, 0);
+                if (ReadAfter(manager, added, cancellation) is not { } moved || moved.Active != before.Active ||
+                    moved.Ordered[0] != id || !before.ConfirmsCreation(moved)) return DesktopChange.Unconfirmed;
+                added = moved;
+            }
+            if (!Ready()) return DesktopChange.Unconfirmed;
+            manager.SwitchDesktop(created);
+            return ReadAfter(manager, added, cancellation) is { } after && shell == CurrentShell() &&
+                after.Active == id && before.ConfirmsCreation(after, prepend: true) ? DesktopChange.Confirmed : DesktopChange.Unconfirmed;
+        }
+        catch (Exception e) when (NativeFailure(e))
+        {
+            Trace.TraceWarning($"Desktop insertion failed: 0x{e.HResult:X8}.");
+            return sent ? DesktopChange.Unconfirmed : DesktopChange.Rejected;
+        }
+    }
+
+    private static bool NativeFailure(Exception e) => e is COMException or InvalidCastException or Win32Exception
+        or InvalidOperationException or ArgumentException or UnauthorizedAccessException or System.Security.SecurityException;
+
+    // Explorer can publish its metadata after the COM call returns. Never replay the call.
+    private static DesktopSnapshot? ReadAfter(IManager manager, DesktopSnapshot previous, CancellationToken cancellation)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (!cancellation.IsCancellationRequested)
+        {
+            if (Read(manager) is { } next && !previous.Matches(next)) return next;
+            if (elapsed.ElapsedMilliseconds >= 500) break;
+            Thread.Sleep(15);
+        }
+        return null;
+    }
+
+    private static DesktopSnapshot? Read(IManager manager)
+    {
+        var expected = ExplorerDesktopMetadata.Read().Snapshot;
+        if (expected == null || manager.GetCount() != expected.Ordered.Length || manager.GetCurrentDesktop().GetId() != expected.Active) return null;
+        var desktops = manager.GetDesktops();
+        if (desktops.GetCount() != expected.Ordered.Length) return null;
+        var iid = typeof(IDesktop).GUID;
+        for (int i = 0; i < expected.Ordered.Length; i++)
+            if (((IDesktop)desktops.GetAt(i, in iid)).GetId() != expected.Ordered[i]) return null;
+        return ExplorerDesktopMetadata.Read().Snapshot is { } observed && observed.Matches(expected) ? observed : null;
+    }
+
+    private static IManager Connect()
+    {
+        var service = new Guid("C5E0CDCA-7B6E-41B2-9FC4-D93975CC467B");
+        var iid = typeof(IManager).GUID;
+        return (IManager)((IServices)new ImmersiveShell()).QueryService(in service, in iid);
+    }
+
+    [DllImport("user32.dll")] private static extern nint GetShellWindow();
+    [DllImport("kernel32.dll")] private static extern uint WTSGetActiveConsoleSessionId();
+    [ComImport, Guid("C2F03A33-21F5-47FA-B4BB-156362A2F239")]
+    private class ImmersiveShell { }
+    [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IServices
+    {
+        [return: MarshalAs(UnmanagedType.IUnknown)] object QueryService(in Guid service, in Guid iid);
+    }
+    [ComImport, Guid("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IObjects
+    {
+        int GetCount();
+        [return: MarshalAs(UnmanagedType.IUnknown)] object GetAt(int index, in Guid iid);
+    }
+    [ComImport, Guid("3F07F4BE-B107-441A-AF0F-39D82529072C"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDesktop
+    {
+        bool IsViewVisible(nint view);
+        Guid GetId();
+    }
+    [ComImport, Guid("53F5CA0B-158F-4124-900C-057158060B27"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IManager
+    {
+        int GetCount();
+        void MoveViewToDesktop(nint view, IDesktop desktop);
+        bool CanViewMoveDesktops(nint view);
+        IDesktop GetCurrentDesktop();
+        IObjects GetDesktops();
+        IDesktop GetAdjacentDesktop(IDesktop desktop, int direction);
+        void SwitchDesktop(IDesktop desktop);
+        void SwitchDesktopAndMoveForegroundView(IDesktop desktop);
+        IDesktop CreateDesktop();
+        void MoveDesktop(IDesktop desktop, int index);
+    }
+}
+#endif

@@ -6,9 +6,16 @@ The Windows 11 x64 production provider has the following capabilities. The build
 |---|---|
 | List and highlight current | A consistent ordered GUID list containing the active GUID. No visible rail when unavailable. |
 | Switch | One adjacent desktop, from a current Overview snapshot and eligible foreground, followed by readback. |
-| Create | One generic `+`. Exactly one new identity must appear with existing order preserved. No promise of a particular insertion point. |
+| Create | The right `+` requests one desktop through the existing Windows shortcut. Windows chooses the insertion point. |
+| Create at the far left | The optional left `+` requires a verified shell and a matching ordered list. The new GUID must be first and active, with all prior GUIDs in their original order. |
 | Rename | Local SQLite alias only. Never writes Explorer settings, renames Windows desktops or touches their windows. |
-| Close or create at a specific end | Not supported. No close button, extra `+`, private shell API or switch-to-close workaround. |
+| Close | Not supported. Use Task View. |
+
+## Left insertion
+
+Only the standard production session on a local Windows 11 x64 console at `26200.9711` can offer left insertion. The private COM declarations in `DesktopPrepend` follow the pinned [VirtualDesktopAccessor interfaces](https://github.com/Ciantic/VirtualDesktopAccessor/blob/ceb648849dcc5760a7f4ed223308ffe3de0b51c6/src/interfaces.rs) and [MScholtes declarations](https://github.com/MScholtes/VirtualDesktop/blob/a725cbd3cdb9e977678eeaf034a7cc96d2e74bc6/VirtualDesktop11-24H2.cs). These sources describe the ABI, not a compatibility guarantee for later revisions. The public Windows desktop manager cannot perform this operation.
+
+The provider compares the shell's count, ordered GUIDs and current GUID with the stable Rust metadata read before offering the action. Dispatch checks the Explorer generation, foreground owner, key state and cancellation. It calls `CreateDesktop` once, checks the returned identity against the new list, then calls `MoveDesktop` on that object only if it isn't already first. It rechecks order and origin before `SwitchDesktop`. It never calls the switch-and-move-foreground method. Only reads can repeat while metadata settles. A timeout or unexpected result after dispatch is unconfirmed; there is no compensating deletion, shortcut fallback or replay.
 
 Each monitor uses its physical aspect ratio and DIP viewport to compute the frame, caption, fixed creation slot and toolbar reservation. The optional selector yields to search, the Show desktop button and the minimum main content area. A clipped preview has no separate DWM destination. The current card can represent an empty preview only after a complete eligible-window inventory, a matching desktop readback and the normal capture checks. A skipped window-metadata error is not proof of an empty display. Inactive cards have no window cache. Only GUID, landscape number, alias and edit revision persist. The selected outline, keyboard focus and accessible pending state remain independent.
 
@@ -18,7 +25,7 @@ The name editor is a sibling of the image button, not its child. Save checks des
 
 Ordinary Overview starts one desktop-list read for its eligible displays while preparing the windows. Windows can report a visible, process-owned tool window as current without assigning it a desktop ID. In that case Overview checks all participating host and chrome surfaces and reads Explorer again. Matching metadata can enable the provider's generic **New desktop** button, neighboring image buttons and local name editor. Dispatch requires the originating view to own the foreground, a current session, fresh surface and list checks, one request and readback. A different ID, a stale handle, an access failure or an inconsistent list grants no authority. File drag and App Exposé do not start this preparation.
 
-Membership alone never enables live desktop cards, assigned wallpapers or cross-desktop window moves. A confirmed change from this mode hides and cleans the old surfaces. Before reopening, the app checks the same destination list on both sides of a read of the hidden surfaces. It issues no move or second shortcut. If that check fails, the user can reopen deliberately. Creation that leaves the source active needs no handoff. The provider cannot request an insertion position or close a specific desktop by GUID; use Windows Task View for those operations.
+Membership alone never enables live desktop cards, assigned wallpapers or cross-desktop window moves. A confirmed change from this mode hides and cleans the old surfaces. Before reopening, the app checks the same destination list on both sides of a read of the hidden surfaces. It issues no move or second shortcut. If that check fails, the user can reopen deliberately. Generic creation that leaves the source active needs no handoff.
 
 When the rail can appear, the local name and landscape catalog has up to 100 ms to join the first paint. If it is late, confirmed ordinals appear without editable names; a valid result decorates the same tiles.
 

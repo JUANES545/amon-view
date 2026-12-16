@@ -108,7 +108,7 @@ public partial class MainWindow
         else
         {
             if (strip.DesktopCount == 0) return;
-            var placement = PlanDesktopStrip(width, strip.DesktopCount, strip.HasCreate);
+            var placement = PlanDesktopStrip(width, strip.DesktopCount, strip.HasCreate, strip.HasPrepend);
             bool fits = placement.Bottom + 180 <= OverviewContentHeight / currentDpiScale &&
                 placement.Bottom <= appliedDesktopBand + 1;
             if (fits && (strip.Placement != placement || strip.Visibility != Visibility.Visible) && DesktopGestureArmed)
@@ -150,20 +150,21 @@ public partial class MainWindow
         }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
-    private DesktopRailPlacement PlanDesktopStrip(double width, int count, bool create)
+    private DesktopRailPlacement PlanDesktopStrip(double width, int count, bool create, bool prepend)
     {
         var strip = virtualDesktopStrip!;
         double search = SearchPanel.IsVisible && SearchPanel.Opacity > 0 ? Canvas.GetTop(SearchPanel) + SearchPanel.ActualHeight : 0;
         double right = IsCoordinator && coordinator.continuedOverview ? Math.Max(124, (resumeOverviewInput?.ActualWidth ?? 0) + 24) : 12;
         return strip.Layout(width, monitor.Height / currentDpiScale, (double)monitor.Width / monitor.Height, strip.FontScale,
-            count, create, search, right);
+            count, create, search, right, prepend);
     }
 
     private double PlannedDesktopBand()
     {
         if (!desktopBandEligible || !settings.EnableVirtualDesktopStrip || virtualDesktopStrip == null || monitor == null)
             return WindowLayoutCalculator.ToolbarHeight;
-        var p = PlanDesktopStrip(Width, desktopReservationCount ?? 1, desktopReservationCreate);
+        var p = PlanDesktopStrip(Width, desktopReservationCount ?? 1, desktopReservationCreate,
+            desktopReservationCreate && services.Desktops.Supports(DesktopCapabilities.Prepend));
         return p.ReserveBand(OverviewContentHeight / currentDpiScale, desktopReservationCount.HasValue, SystemParameters.HorizontalScrollBarHeight);
     }
 
@@ -297,6 +298,13 @@ public partial class MainWindow
                 overviewDesktop = null;
                 foreach (var view in views) view.RenderVirtualDesktopStrip();
                 if (!placement.Corroborates(observed.Active)) return true;
+            }
+            if (services.Desktops.DisplaySnapshot?.Matches(observed) == true)
+            {
+                bool prepend = services.Desktops.RailCapabilities(desktopCardNotifications).HasFlag(DesktopCapabilities.Prepend);
+                foreach (var view in views)
+                    if (view.virtualDesktopStrip is { DesktopCount: > 0 } strip && strip.HasPrepend != prepend)
+                        view.RenderVirtualDesktopStrip();
             }
             if (overviewDesktop is null || services.Desktops.Snapshot == null)
             {
@@ -466,7 +474,8 @@ public partial class MainWindow
             snapshot => coordinator.ChangeVirtualDesktopAsync(null, displayed: snapshot, origin: this),
             state.PendingRailAction,
             ReferenceEquals(coordinator.loadedCatalogFor, display) ? coordinator.desktopLabels : null,
-            DesktopRailButton.Theme(settings.SelectionBorderColor, SystemParameters.WindowGlassColor), coordinator.desktopScenes);
+            DesktopRailButton.Theme(settings.SelectionBorderColor, SystemParameters.WindowGlassColor), coordinator.desktopScenes,
+            snapshot => coordinator.ChangeVirtualDesktopAsync(null, displayed: snapshot, origin: this, prepend: true), state.PendingPrepend);
         LayoutSearchPanel(chromeWindow.ActualWidth, chromeWindow.ActualHeight);
     }
 
@@ -511,9 +520,9 @@ public partial class MainWindow
     }
 
     private async Task ChangeVirtualDesktopAsync(Guid? target, WindowActivationTarget? window = null, DesktopSnapshot? displayed = null,
-        MainWindow? origin = null)
+        MainWindow? origin = null, bool prepend = false)
     {
-        if (!CanChangeDesktop(target is null ? DesktopCapabilities.Create :
+        if (!CanChangeDesktop(prepend ? DesktopCapabilities.Prepend : target is null ? DesktopCapabilities.Create :
             window is null ? DesktopCapabilities.Switch : DesktopCapabilities.Move)) return;
         if (target is null && displayed is null) return;
         var foreground = window is null ? GetForegroundWindow() : IntPtr.Zero;
@@ -538,9 +547,9 @@ public partial class MainWindow
             bool exact = services.Desktops.Snapshot != null;
             Func<Task<bool>>? verify = window == null ? () => VerifyRailGestureAsync(origin!, foreground, displayed!, generation) : null;
             var task = target is { } destination ? services.Desktops.ChangeAsync(destination, window, displayed, foreground, verify) :
-                services.Desktops.CreateAsync(displayed!, foreground, verify);
+                services.Desktops.CreateAsync(displayed!, foreground, verify, prepend);
             foreach (var view in views) view.RenderVirtualDesktopStrip();
-            if (services.Desktops.Pending && window is null) origin?.virtualDesktopStrip?.AnnouncePending(target);
+            if (services.Desktops.Pending && window is null) origin?.virtualDesktopStrip?.AnnouncePending(target, prepend);
             var result = await task;
             if (!scatterInteraction.IsOpen || generation != scatterInteraction.Generation) return;
             if (window is null && result == DesktopChange.Confirmed && services.Desktops.ConfirmedArrival is { } after)
@@ -574,7 +583,7 @@ public partial class MainWindow
                 return;
             }
             services.Desktops.Close();
-            if (window is null && displayed is not null) services.Desktops.InvalidateRailAction(displayed, target);
+            if (window is null && displayed is not null) services.Desktops.InvalidateRailAction(displayed, target, prepend);
             foreach (var view in views) view.RenderVirtualDesktopStrip();
             if (window is not null) ReportMoveError(error, desktopAction: true);
             else

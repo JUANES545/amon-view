@@ -29,8 +29,12 @@ internal sealed class ShortcutDesktopSwitch(
         : this(metadata, GetForegroundWindow, GetAsyncKeyState, SendInput, locateForeground: hwnd => CurrentVirtualDesktop.ReadId(hwnd)) { }
 #endif
 
+    private volatile DesktopCapabilities creation = DesktopCapabilities.Create;
+#if AMON_PRODUCTION
+    private readonly DesktopPrepend prepend = new();
+#endif
     public DesktopCapabilities Capabilities => Volatile.Read(ref permission) == Disabled || Volatile.Read(ref cleanupFailed) != 0
-        ? DesktopCapabilities.List : DesktopCapabilities.List | DesktopCapabilities.Switch | DesktopCapabilities.Create;
+        ? DesktopCapabilities.List : DesktopCapabilities.List | DesktopCapabilities.Switch | creation;
 
     internal void SetEnabled(bool value)
     {
@@ -42,12 +46,22 @@ internal sealed class ShortcutDesktopSwitch(
 
         // Never block the dispatcher on SendInput: the native keyboard hook runs there.
         if (Interlocked.CompareExchange(ref permission, Disabled, Enabled) == Dispatching)
-            throw new InvalidOperationException("A desktop switch is sending input. Wait a moment, then turn switching off again.");
+            throw new InvalidOperationException("A desktop action is in progress. Wait a moment, then turn switching off again.");
     }
 
-    public async Task<DesktopRead> ReadAsync() =>
-        await ReadWithinAsync(MetadataTimeout, CancellationToken.None).ConfigureAwait(false)
-        ?? new(null, "Windows did not return desktop metadata in time.");
+    public async Task<DesktopRead> ReadAsync()
+    {
+        var read = await ReadWithinAsync(MetadataTimeout, CancellationToken.None).ConfigureAwait(false);
+#if AMON_PRODUCTION
+        if (read?.Snapshot is { } snapshot && Volatile.Read(ref permission) == Enabled && send == null)
+        {
+            await prepend.CheckAsync(snapshot).ConfigureAwait(false);
+            creation = prepend.AvailableFor(snapshot) && snapshot.Ordered.Length < 128
+                ? DesktopCapabilities.Create | DesktopCapabilities.Prepend : DesktopCapabilities.Create;
+        }
+#endif
+        return read ?? new(null, "Windows did not return desktop metadata in time.");
+    }
     public bool CanSwitchTo(DesktopSnapshot snapshot, Guid target) =>
         Volatile.Read(ref permission) == Enabled && Volatile.Read(ref cleanupFailed) == 0 &&
         AdjacentDesktopHop.Plan(snapshot, snapshot, target) is not null;
@@ -59,6 +73,37 @@ internal sealed class ShortcutDesktopSwitch(
 
     public Task<DesktopChange> CreateAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground)
         => DispatchAsync(snapshot, null, cancellation, expectedForeground);
+
+#if AMON_PRODUCTION
+    public async Task<DesktopChange> PrependAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground)
+    {
+        if (cancellation.IsCancellationRequested || !Capabilities.HasFlag(DesktopCapabilities.Prepend) || expectedForeground == 0 ||
+            Interlocked.CompareExchange(ref permission, Dispatching, Enabled) != Enabled) return DesktopChange.Rejected;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        var token = deadline.Token;
+        var work = Task.Run(() =>
+        {
+            try
+            {
+                var identity = RustWindowActions.amon_window_identity(expectedForeground);
+                bool Origin()
+                {
+                    if (identity.ProcessId != Environment.ProcessId || identity.ThreadId == 0 ||
+                        !CurrentVirtualDesktop.ReadId(expectedForeground).Corroborates(snapshot.Active)) return false;
+                    for (int key = 0x08; key <= 0xFE; key++)
+                        if (keyState(key) < 0) return false;
+                    return foreground() == expectedForeground && RustWindowActions.amon_window_identity(expectedForeground) == identity;
+                }
+                return prepend.Create(snapshot, Origin, token);
+            }
+            finally { Volatile.Write(ref permission, Enabled); }
+        });
+        // A timed-out RPC still owns the dispatch slot until it drains.
+        try { return await work.WaitAsync(token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return DesktopChange.Unconfirmed; }
+    }
+#endif
 
     private Task<DesktopChange> DispatchAsync(DesktopSnapshot snapshot, Guid? target, CancellationToken cancellation,
         IntPtr expectedForeground) => Task.Run(async () =>
