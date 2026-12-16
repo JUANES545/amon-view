@@ -42,6 +42,7 @@ public partial class MainWindow
         try
         {
             coordinator.windowClose.Request(thumb.Identity);
+            coordinator.InvalidateDesktopCards();
             thumb.SuppressSelectionOutlineForClose();
             coordinator.TraceClosePhase("request-queued");
             if (thumb.CloseButton?.IsKeyboardFocused == true)

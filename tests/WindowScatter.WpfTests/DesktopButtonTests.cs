@@ -487,6 +487,30 @@ public class DesktopButtonTests
     });
 
     [Fact]
+    public void OnlyAnotherDesktopPictureAcceptsADropEvenWhenItCannotSwitchByClick() => RunSta(() =>
+    {
+        using var source = new System.Windows.Interop.HwndSource(new("Drop fixture") { WindowStyle = 0 });
+        var host = new Canvas(); source.RootVisual = host;
+        var strip = new VirtualDesktopStrip();
+        host.Children.Add(strip);
+        Guid[] ids = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+        var snapshot = new DesktopSnapshot(ids, ids[0], "fixture");
+        strip.Render(snapshot, false, (_, _) => Task.CompletedTask, true, (_, id) => id == ids[1],
+            _ => Task.CompletedTask, closeDesktop: (_, _) => Task.CompletedTask);
+        Position(strip, 1280, 0);
+        host.Measure(new(1280, 700)); host.Arrange(new Rect(0, 0, 1280, 700)); host.UpdateLayout();
+        var tiles = strip.Cards.Children.Cast<DesktopTile>().ToArray();
+        Point Center(FrameworkElement node) => node.TranslatePoint(new(node.ActualWidth / 2, node.ActualHeight / 2), strip);
+        Assert.False(tiles[2].Face.Actionable);
+        Assert.Equal(ids[2], strip.DropTarget(Center(tiles[2].Face), snapshot));
+        Assert.Null(strip.DropTarget(Center(tiles[2].NameButton), snapshot));
+        Assert.Null(strip.DropTarget(Center(tiles[2].CloseButton!), snapshot));
+        Assert.Null(strip.DropTarget(Center(tiles[0].Face), snapshot));
+        Assert.Null(strip.DropTarget(Center(tiles[1].Face), snapshot with { }));
+        Assert.Null(strip.DropTarget(Center(((DockPanel)strip.Child).Children.OfType<DesktopRailButton>().Single()), snapshot));
+    });
+
+    [Fact]
     public void CloseIsIndependentOfThePictureAndCannotOutliveItsCardOrAliasEdit() => RunSta(() =>
     {
         using var source = new System.Windows.Interop.HwndSource(new("Close rail fixture") { WindowStyle = 0 });

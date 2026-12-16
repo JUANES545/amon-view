@@ -359,7 +359,7 @@ namespace WindowScatter
             """;
 #endif
 
-        private static ImageSource? ReadWindowIcon(IntPtr window)
+        internal static ImageSource? ReadWindowIcon(IntPtr window)
         {
             // Borrow only the icon handle; never ask an application to restore for a preview.
             IntPtr icon = IntPtr.Zero;

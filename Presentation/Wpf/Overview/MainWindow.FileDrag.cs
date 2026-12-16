@@ -16,7 +16,11 @@ public partial class MainWindow
 
     private static bool IsFileDragButtonDown() => GetAsyncKeyState(VK_LBUTTON) < 0;
 
-    private bool BlocksThumbnailInput => coordinator.fileDrag != null;
+    private bool BlocksThumbnailInput => coordinator.fileDrag != null
+#if AMON_PRODUCTION
+        || services.Desktops.PendingAction == DesktopCapabilities.Move
+#endif
+        ;
 
     private void BeginFileDrag(POINT point)
     {

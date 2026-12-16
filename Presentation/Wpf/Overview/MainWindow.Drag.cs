@@ -5,6 +5,7 @@ namespace WindowScatter;
 
 public partial class MainWindow
 {
+    private DesktopSnapshot? dragDesktop;
     private PhysicalWindowRect DragMonitorBounds => new()
     {
         Left = monitor.Left, Top = monitor.Top, Right = monitor.Right, Bottom = monitor.Bottom
@@ -74,7 +75,7 @@ public partial class MainWindow
             bool inside = ReferenceEquals(view, destination);
             bool valid = inside && !ReferenceEquals(view, dragSource) && view.enumeratedWindowCount < 20;
             view.MoveStatus.Text = inside && desktop.OverStrip ? desktop.Target.HasValue
-                ? "Release to move to this desktop" : "Release to cancel"
+                ? "Release to move and follow this window" : "Release to cancel"
                 : inside ? ReferenceEquals(view, dragSource)
                 ? views.Count > 1 ? "Move to another display; Esc cancels" : "Only this display is shown; Esc cancels" :
                 valid ? "Release to move here" : "Display already shows 20 windows" : view.IdleMoveStatus;
@@ -89,6 +90,7 @@ public partial class MainWindow
     private void CancelDrag()
     {
         drag.Cancel();
+        dragDesktop = null;
         dragGeometry = null;
         var capture = dragCapture;
         dragCapture = null;

@@ -77,18 +77,60 @@ internal sealed class VerifiedDesktopActions
         return new(hwnd, pid, explorer.StartTime.Ticks);
     }
 
-    internal DesktopChange Dispatch(DesktopSnapshot before, Guid? close, Func<bool> origin, CancellationToken cancellation)
+    internal DesktopChange Dispatch(DesktopSnapshot before, Guid? targetId, Func<bool> origin, CancellationToken cancellation,
+        WindowActivationTarget? window = null)
     {
         bool sent = false;
         try
         {
-            if (!AvailableFor(before) || Verified is not { } shell || close == null && before.Ordered.Length >= 128 ||
+            if (!AvailableFor(before) || Verified is not { } shell || targetId == null && before.Ordered.Length >= 128 ||
                 !Supported() || shell != CurrentShell())
                 return DesktopChange.Rejected;
             var manager = Connect();
             bool Ready() => !cancellation.IsCancellationRequested && shell == CurrentShell() && origin() && !cancellation.IsCancellationRequested;
             if (Read(manager) is not { } current || !before.Matches(current)) return DesktopChange.StaleSelection;
-            if (close is { } target)
+            if (window is { } selection)
+            {
+                if (targetId is not { } destination || destination == current.Active || !current.Ordered.Contains(destination) ||
+                    !CurrentVirtualDesktop.AssignedTo(selection, current.Active, false)) return DesktopChange.Rejected;
+                var service = typeof(IViews).GUID;
+                var views = (IViews)((IServices)new ImmersiveShell()).QueryService(in service, in service);
+                var view = views.GetViewForHwnd(selection.Handle);
+                var list = manager.GetDesktops();
+                var iid = typeof(IDesktop).GUID;
+                var desktops = Enumerable.Range(0, current.Ordered.Length)
+                    .Select(i => (IDesktop)list.GetAt(i, in iid)).ToArray();
+                var to = desktops[Array.IndexOf(current.Ordered, destination)];
+                // Pinned and shared views must never qualify, even when Windows reports a source GUID.
+                bool Unique(Guid id) => view != null && view.GetThumbnailWindow() == selection.Handle &&
+                    ReferenceEquals(views.GetViewForHwnd(selection.Handle), view) &&
+                    desktops.Select(d => d.GetId()).SequenceEqual(current.Ordered) &&
+                    desktops.All(d => d.IsViewVisible(view) == (d.GetId() == id));
+                bool StillHere() => Read(manager) is { } latest && current.Matches(latest) && Ready();
+                if (!Unique(current.Active) || !manager.CanViewMoveDesktops(view) ||
+                    !CurrentVirtualDesktop.AssignedTo(selection, current.Active, false) || !StillHere())
+                    return DesktopChange.Rejected;
+                sent = true;
+                manager.MoveViewToDesktop(view, to);
+                bool Arrived(bool inactive)
+                {
+                    var wait = Stopwatch.StartNew();
+                    while (!cancellation.IsCancellationRequested && wait.ElapsedMilliseconds < 450)
+                    {
+                        if (RustWindowActions.amon_window_identity(selection.Handle) != selection) return false;
+                        if (CurrentVirtualDesktop.AssignedTo(selection, destination, inactive)) return Unique(destination);
+                        Thread.Sleep(15);
+                    }
+                    return false;
+                }
+                if (!Arrived(true) || !StillHere() || !CurrentVirtualDesktop.AssignedTo(selection, destination, true) ||
+                    !Ready()) return DesktopChange.Unconfirmed;
+                manager.SwitchDesktop(to);
+                return ReadAfter(manager, current, cancellation) is { } next && next.Active == destination &&
+                    current.Ordered.SequenceEqual(next.Ordered) && Arrived(false) && shell == CurrentShell() &&
+                    Read(manager) is { } final && next.Matches(final) ? DesktopChange.Confirmed : DesktopChange.Unconfirmed;
+            }
+            if (targetId is { } target)
             {
                 if (current.CloseNeighbor(target) is not { } fallback) return DesktopChange.Rejected;
                 var desktops = manager.GetDesktops();
@@ -185,15 +227,15 @@ internal sealed class VerifiedDesktopActions
     [ComImport, Guid("3F07F4BE-B107-441A-AF0F-39D82529072C"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IDesktop
     {
-        bool IsViewVisible(nint view);
+        bool IsViewVisible(IView view);
         Guid GetId();
     }
     [ComImport, Guid("53F5CA0B-158F-4124-900C-057158060B27"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IManager
     {
         int GetCount();
-        void MoveViewToDesktop(nint view, IDesktop desktop);
-        bool CanViewMoveDesktops(nint view);
+        void MoveViewToDesktop(IView view, IDesktop desktop);
+        bool CanViewMoveDesktops(IView view);
         IDesktop GetCurrentDesktop();
         IObjects GetDesktops();
         IDesktop GetAdjacentDesktop(IDesktop desktop, int direction);
@@ -202,6 +244,25 @@ internal sealed class VerifiedDesktopActions
         IDesktop CreateDesktop();
         void MoveDesktop(IDesktop desktop, int index);
         void RemoveDesktop(IDesktop desktop, IDesktop fallback);
+    }
+    [ComImport, Guid("1841C6D7-4F9D-42C0-AF41-8747538F10E5"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IViews
+    {
+        IObjects GetViews();
+        IObjects GetViewsByZOrder();
+        IObjects GetViewsByAppUserModelId(nint appId);
+        IView GetViewForHwnd(nint hwnd);
+    }
+    [ComImport, Guid("372E1D3B-38D3-42E4-A15B-8AB2B178F513"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IView
+    {
+        void GetIids(out uint count, out nint iids);
+        nint GetRuntimeClassName();
+        int GetTrustLevel();
+        void SetFocus();
+        void SwitchTo();
+        void TryInvokeBack(nint callback);
+        nint GetThumbnailWindow();
     }
 }
 #endif

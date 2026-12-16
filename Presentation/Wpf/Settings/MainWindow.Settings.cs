@@ -147,7 +147,8 @@ public partial class MainWindow
             if (scatterInteraction.IsOpen && settings.EnableVirtualDesktopStrip && fileDrag is null && appExposeRequest is null)
                 _ = RefreshVirtualDesktopStripAsync(scatterInteraction.Generation);
         }
-        if (applied && settings.ShowLiveDesktopCardPreviews != previous.ShowLiveDesktopCardPreviews)
+        if (applied && (settings.ShowLiveDesktopCardPreviews != previous.ShowLiveDesktopCardPreviews ||
+            settings.ShowOtherDesktopPreviews != previous.ShowOtherDesktopPreviews))
             InvalidateDesktopCards();
         if (applied && settings.InteractiveDesktopIcons != previous.InteractiveDesktopIcons)
             InvalidateDesktopIcons();

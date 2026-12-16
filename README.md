@@ -139,13 +139,15 @@ In **Settings → Experimental**, turn on **Show virtual desktops in Overview**.
 
 The desktop strip and selected-window outline appear after the windows settle on all displays and hide before the windows return.
 
-Windows can confirm that Overview is on the current desktop without assigning its tool windows a desktop ID. With a matching desktop list and verified session, you can still click **+**, choose a neighboring card or edit its local name. This does not grant access to window previews or assigned wallpapers. On a confirmed change, Overview reopens without moving its tool windows only if Windows verifies they are already on the destination. Otherwise it stays closed.
+Windows can confirm that Overview is on the current desktop without assigning its tool windows a desktop ID. Amon View checks the current desktop again and verifies each application window separately. Assigned wallpapers still require an exact desktop ID for Overview. After a switch, Overview reuses unassigned tool windows only if Windows confirms they are already on the destination.
 
 Click a name or press **F2** on its card to edit its local alias. **Enter** saves, **Escape** discards, and selecting a neighboring picture saves the source name before switching. Moving keyboard focus alone does not save. Names must be unique in the current list and contain 1–40 text elements. If the name cannot be saved, the switch does not run. Aliases and landscape assignments live in `%LOCALAPPDATA%\MissionView\desktop-labels.sqlite` by desktop GUID; they do not rename desktops in Windows Task View. If Windows rejects a switch, a successfully saved alias stays saved. No action is retried automatically.
 
 Overview does not wait for Explorer's live backdrop. If it is not ready, that opening keeps the cached wallpaper or dark backdrop. A later opening can use the live backdrop without covering the window previews during a swap.
 
-Use [Windows Task View](https://support.microsoft.com/en-us/windows/experience/configure-multiple-desktops-in-windows) from the taskbar to jump farther or move windows. To use Win+Tab for Task View, change the Overview shortcut or quit Amon View from the tray.
+On Windows 11 x64 build `26200.9711`, drag a window preview onto another desktop's picture to move the window and follow it. You can also select the window, press **Alt+M** or **Shift+F10**, then choose **Move to desktop and follow** and a destination. The destination can be several desktops away. **Escape** cancels a drag. Dropping on a name, **+**, **×** or a gap in the strip cancels it too. Hovering or switching desktops normally never moves the selection.
+
+Overview reopens on the confirmed destination and keeps the window selected if it can still verify it. Minimized, pinned, elevated, protected or ambiguous windows cannot move this way. If Windows cannot confirm both steps, check [Task View](https://support.microsoft.com/en-us/windows/experience/configure-multiple-desktops-in-windows) before trying again. The window may already have moved. Amon View never repeats the move or switches through intermediate desktops.
 
 The right **+** requests a new desktop and lets Windows choose its position. On Windows 11 x64 build `26200.9711`, a second **+** can appear on the left after Amon View verifies the desktop list with Explorer. It creates a desktop, moves only that new desktop to the start of the full list and switches to it. Both buttons stay in place as you scroll.
 
@@ -157,11 +159,13 @@ Windows moves open windows to the desktop immediately to the left, or to the rig
 
 Each GUID keeps one of six bundled landscapes across renames and reordering. The hollow monitor watermark means no verified preview is available. An empty, verified eligible window list on the current display shows the landscape without that mark. High contrast uses system colors instead of artwork.
 
-Optionally enable **Show live window previews on the current desktop card** in **Settings → Experimental**. Windows draws eligible windows in the active card; Amon View does not capture the monitor, cache pictures, or show windows from inactive desktops. Windows that cannot be verified stay out of the preview. Use Task View from the taskbar to reorder desktops, move windows or close a desktop when **×** is unavailable.
+**Settings → Experimental** has two separate preview options. **Show live window previews on the current desktop card** covers only the current desktop. **Show live window previews on other desktop cards** is off by default, including after an update. Enable it only if you're comfortable revealing content from other desktops on each display.
+
+Windows draws eligible windows in their actual positions without switching desktops or saving screenshots. When a live view of another desktop is unavailable, the card can show verified window outlines and app icons instead. Each card shows up to six windows per display. Amon View omits windows it cannot verify.
 
 The live card can stay blank if its preview area is clipped, Windows does not report a matching desktop ID or window display affinity, or high contrast is on. The preview does not represent the desktop wallpaper or guarantee that every open window is shown.
 
-Optionally enable **Show assigned wallpapers on desktop cards** to show local JPEG or PNG wallpapers that Windows associates with the current desktop list. An inactive card can show its assigned wallpaper, never its open windows. The active card's live window composite takes precedence when both options are on. Missing or unsupported files, remote paths, and offline placeholders retain the landscape. Amon View does not save or send wallpaper images.
+Optionally enable **Show assigned wallpapers on desktop cards** to show local JPEG or PNG wallpapers that Windows associates with the current desktop list. Window previews appear over the wallpaper when enabled. Missing or unsupported files, remote paths, and offline placeholders retain the landscape. Amon View does not save or send wallpaper images.
 
 For each desktop snapshot, Amon View can retry a busy wallpaper read twice. Confirming which desktop is active has its own timeout and retry budget, so a slow file read does not consume the last chance to confirm its result. If Windows temporarily cannot identify the desktops, Amon View hides the pictures. A matching observation can show previously confirmed pictures again without reopening the files. Changing the wallpaper or the desktop list starts a fresh attempt.
 

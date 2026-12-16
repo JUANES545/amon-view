@@ -70,7 +70,7 @@ public class OverviewDesktopsTests
     }
 
     [Fact]
-    public async Task CurrentUnassignedToolWindowNeedsAFreshGestureAndCannotSupplyPreviewOrMoveAuthority()
+    public async Task CurrentUnassignedToolWindowNeedsAFreshGestureAndCannotSupplyWindowAuthority()
     {
         var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Create | DesktopCapabilities.Switch | DesktopCapabilities.Move };
         var state = new OverviewDesktopState(provider);
@@ -83,7 +83,7 @@ public class OverviewDesktopsTests
         Assert.True(await Open(opening, withoutId));
         Assert.Same(original, state.DisplaySnapshot);
         Assert.Null(state.Snapshot);
-        Assert.False(state.RailCapabilities(true).HasFlag(DesktopCapabilities.Move));
+        Assert.True(state.RailCapabilities(true).HasFlag(DesktopCapabilities.Move));
         Assert.True(state.RailCapabilities(true).HasFlag(DesktopCapabilities.Create | DesktopCapabilities.Switch));
         Assert.Equal((DesktopCapabilities)0, state.RailCapabilities(false));
         Assert.Null(await state.ChangeAsync(provider.Target, null, original, 1));
@@ -193,7 +193,7 @@ public class OverviewDesktopsTests
             _ => Task.CompletedTask, () => throw new InvalidOperationException()));
         Assert.Null(state.Snapshot);
         Assert.NotSame(exact, state.DisplaySnapshot);
-        Assert.False(state.RailCapabilities(true).HasFlag(DesktopCapabilities.Move));
+        Assert.True(state.RailCapabilities(true).HasFlag(DesktopCapabilities.Move));
         Assert.Null(await state.CreateAsync(exact, 7, () => throw new InvalidOperationException("Stale peer reached preflight")));
         Assert.Null(await state.ChangeAsync(metadata.Target, new(1,2,3)));
         Assert.Equal(0, metadata.Actions);
@@ -834,28 +834,64 @@ public class OverviewDesktopsTests
     }
 
     [Fact]
-    public async Task MoveLeavesActiveDesktopUnchangedAndUncertainSwitchInvalidatesSnapshot()
+    public async Task MoveRequiresAnExplicitGestureAndConfirmedNonAdjacentArrival()
     {
         var provider = new TestProvider();
         var state = new OverviewDesktopState(provider);
         await state.OpenAsync();
         var window = new WindowActivationTarget(new IntPtr(7), 8, 9);
-        var move = state.ChangeAsync(provider.Target, window);
+        var ticket = state.Snapshot! with { Ordered = [provider.Source, Guid.NewGuid(), provider.Target] };
+        Assert.True(state.UpdateObservation(ticket));
+        provider.Read = Task.FromResult(new DesktopRead(ticket, null));
+        Assert.Null(await state.ChangeAsync(provider.Target, window, ticket, 7));
+        Assert.Null(await state.ChangeAsync(provider.Target, window, ticket with { }, 7, () => Task.FromResult(true)));
+        var move = state.ChangeAsync(provider.Target, window, ticket, 7, () => Task.FromResult(true));
         Assert.Equal(window, provider.Window);
         Assert.True(state.Pending);
         Assert.Null(state.PendingRailAction);
         Assert.Null(await state.ChangeAsync(provider.Target, null, state.Snapshot));
+        provider.Read = Task.FromResult(new DesktopRead(ticket with { Active = provider.Target, Epoch = "destination" }, null));
         provider.Completion.SetResult(DesktopChange.Confirmed);
         Assert.Equal(DesktopChange.Confirmed, await move);
-        Assert.Equal(provider.Source, state.Snapshot!.Active);
+        Assert.Equal(provider.Target, state.ConfirmedArrival!.Active);
+        Assert.Equal(1, provider.Actions);
+    }
 
-        provider.Completion = new();
-        var displayed = state.Snapshot;
-        var change = state.ChangeAsync(provider.Target, null, displayed);
-        provider.Completion.SetResult(DesktopChange.Unconfirmed);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MoveCannotFollowOrReplayAnUnconfirmedArrival(bool withoutId)
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        Assert.True(await state.PublishOpeningAsync(state.PrepareOpening()!,
+            Task.FromResult(withoutId ? new DesktopSurfaceLocation(null, true) : new(provider.Source)),
+            () => true, _ => Task.CompletedTask, () => Task.CompletedTask));
+        var displayed = state.DisplaySnapshot!;
+        var change = state.ChangeAsync(provider.Target, new(1, 2, 3), displayed, 7, () => Task.FromResult(true));
+        provider.Completion.SetResult(DesktopChange.Confirmed);
         Assert.Equal(DesktopChange.Unconfirmed, await change);
-        Assert.Null(state.Snapshot);
-        Assert.Null(await state.ChangeAsync(provider.Target, null, displayed));
+        Assert.Null(state.ConfirmedArrival);
+        Assert.Null(state.DisplaySnapshot);
+        Assert.False(state.CanAcceptObservation(displayed with { Active = provider.Target }));
+        Assert.Null(await state.ChangeAsync(provider.Target, new(1, 2, 3), displayed, 7, () => Task.FromResult(true)));
+        Assert.Equal(1, provider.Actions);
+    }
+
+    [Fact]
+    public async Task ClosingDuringAMoveCancelsTheNativeTicketAndCannotReopenOverview()
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var move = state.ChangeAsync(provider.Target, new(1, 2, 3), state.DisplaySnapshot, 7, () => Task.FromResult(true));
+        state.Close();
+        Assert.True(provider.MoveToken.IsCancellationRequested);
+        Assert.Null(state.PrepareOpening());
+        provider.Completion.SetResult(DesktopChange.Confirmed);
+        Assert.Null(await move);
+        Assert.Null(state.ConfirmedArrival);
+        Assert.Equal(1, provider.Actions);
     }
 
     [Theory]
@@ -1374,8 +1410,11 @@ public class OverviewDesktopsTests
             Actions++;
             return Completion.Task;
         }
-        public Task<DesktopChange> MoveAsync(DesktopSnapshot snapshot, WindowActivationTarget window, Guid target)
+        internal CancellationToken MoveToken;
+        public Task<DesktopChange> MoveAsync(DesktopSnapshot snapshot, WindowActivationTarget window, Guid target,
+            CancellationToken cancellation, IntPtr expectedForeground)
         {
+            MoveToken = cancellation;
             Window = window;
             Actions++;
             return Completion.Task;

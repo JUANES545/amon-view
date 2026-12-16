@@ -10,7 +10,7 @@ internal sealed class DesktopCardSurface : IDisposable
 {
     private HwndSource? surface;
     private DesktopCardRequest? lastRequest;
-    internal bool IsShowing => surface is not null;
+    internal bool IsShowing => lastRequest is not null && surface is not null;
     internal void SetBackdrop(Brush? brush)
     {
         if (surface?.RootVisual is System.Windows.Controls.Border background) background.Background = brush;
@@ -22,11 +22,12 @@ internal sealed class DesktopCardSurface : IDisposable
     }
 
     internal void Show(IntPtr owner, PhysicalWindowRect bounds, int monitorWidth, int monitorHeight,
-        (WindowActivationTarget Window, PhysicalWindowRect Rect)[] windows)
+        (WindowActivationTarget Window, PhysicalWindowRect Rect)[] windows, bool inactive = false)
     {
         // The worker's membership check preceded the registry readback. Recheck capture
         // eligibility even for an otherwise identical, already displayed DWM surface.
-        windows = windows.Where(w => CurrentVirtualDesktop.IsEligibleCardSource(w.Window)).ToArray();
+        bool Eligible(WindowActivationTarget window) => CurrentVirtualDesktop.EligibleSource(window, inactive);
+        windows = windows.Where(w => Eligible(w.Window)).ToArray();
         if (windows.Length == 0) { Dispose(); return; }
         if (lastRequest?.Matches(bounds, windows) == true) return;
         Dispose();
@@ -46,14 +47,16 @@ internal sealed class DesktopCardSurface : IDisposable
         };
         try
         {
-            surface = new HwndSource(parameters);
+            var pending = surface = new HwndSource(parameters);
             surface.AddHook(PassThrough);
             surface.CompositionTarget!.BackgroundColor = Color.FromRgb(0x2A, 0x2E, 0x38);
             surface.RootVisual = new System.Windows.Controls.Border { Focusable = false, IsHitTestVisible = false };
+            // RootVisual runs WPF layout synchronously. Do not publish a partial request to LayoutUpdated.
+            if (surface != pending) return;
             foreach (var (entry, projected) in eligible)
             {
                 var window = entry.Window;
-                if (projected is not { } target || !CurrentVirtualDesktop.IsEligibleCardSource(window) ||
+                if (projected is not { } target || !Eligible(window) ||
                     DwmRegisterThumbnail(surface.Handle, window.Handle, out var thumbnail) < 0 ||
                     thumbnail == IntPtr.Zero) continue;
                 var props = new DWM_THUMBNAIL_PROPERTIES
@@ -62,17 +65,17 @@ internal sealed class DesktopCardSurface : IDisposable
                     rcDestination = new RECT { Left = target.Left, Top = target.Top, Right = target.Right, Bottom = target.Bottom },
                     fVisible = true, opacity = 255
                 };
-                if (DwmUpdateThumbnailProperties(thumbnail, ref props) < 0) DwmUnregisterThumbnail(thumbnail);
+                if (DwmQueryThumbnailSourceSize(thumbnail, out var size) != 0 || size.cx <= 0 || size.cy <= 0 ||
+                    DwmUpdateThumbnailProperties(thumbnail, ref props) < 0) DwmUnregisterThumbnail(thumbnail);
                 else thumbnails.Add(thumbnail);
             }
-            var request = DesktopCardRequest.AfterRegistration(bounds, windows, thumbnails.Count);
-            if (request is null ||
+            lastRequest = DesktopCardRequest.AfterRegistration(bounds, windows, thumbnails.Count);
+            if (lastRequest is null || inactive && thumbnails.Count != windows.Length ||
                 !SetWindowPos(surface.Handle, HWND_TOPMOST, left, top, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW))
             {
                 Dispose();
                 return;
             }
-            lastRequest = request;
         }
         catch
         {
@@ -93,9 +96,10 @@ internal sealed class DesktopCardSurface : IDisposable
     {
         foreach (var thumbnail in thumbnails) DwmUnregisterThumbnail(thumbnail);
         thumbnails.Clear();
-        surface?.Dispose();
+        var previous = surface;
         surface = null;
         lastRequest = null;
+        previous?.Dispose();
     }
 
     [DllImport("wtsapi32.dll", SetLastError = true)]

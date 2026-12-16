@@ -15,6 +15,7 @@ namespace WindowScatter
         public string OverviewMonitorScope { get; set; } = "All";
         public bool EnableVirtualDesktopStrip { get; set; }
         public bool ShowLiveDesktopCardPreviews { get; set; }
+        public bool ShowOtherDesktopPreviews { get; set; }
         public bool ShowAssignedDesktopWallpapers { get; set; }
         public bool InteractiveDesktopIcons { get; set; }
         public bool ShowMinimizedWindows { get; set; } = true;
@@ -65,6 +66,7 @@ namespace WindowScatter
             OverviewMonitorScope = source.OverviewMonitorScope;
             EnableVirtualDesktopStrip = source.EnableVirtualDesktopStrip;
             ShowLiveDesktopCardPreviews = source.ShowLiveDesktopCardPreviews;
+            ShowOtherDesktopPreviews = source.ShowOtherDesktopPreviews;
             ShowAssignedDesktopWallpapers = source.ShowAssignedDesktopWallpapers;
             InteractiveDesktopIcons = source.InteractiveDesktopIcons;
             ShowMinimizedWindows = source.ShowMinimizedWindows;

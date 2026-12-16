@@ -34,16 +34,20 @@ public sealed class ProductionPreferencesTests : IDisposable
     public void FreshProductionProfileUsesF13ButUpdatingKeepsTheSavedTaskViewBinding()
     {
         Assert.Equal("F13", Store.Load().Hotkey);
-        File.WriteAllText(Canonical, """{"Hotkey":"Win+Tab","EnableVirtualDesktopStrip":true}""");
+        File.WriteAllText(Canonical, """{"Hotkey":"Win+Tab","EnableVirtualDesktopStrip":true,"ShowLiveDesktopCardPreviews":true}""");
         var original = File.ReadAllBytes(Canonical);
         var updated = Store.Load();
         Assert.Equal("Win+Tab", updated.Hotkey);
         Assert.True(updated.EnableVirtualDesktopStrip);
+        Assert.True(updated.ShowLiveDesktopCardPreviews);
+        Assert.False(updated.ShowOtherDesktopPreviews);
         Assert.False(updated.InteractiveDesktopIcons);
         Assert.Equal(original, File.ReadAllBytes(Canonical));
         updated.InteractiveDesktopIcons = true;
+        updated.ShowOtherDesktopPreviews = true;
         Store.Save(updated);
         Assert.True(Store.Load().InteractiveDesktopIcons);
+        Assert.True(Store.Load().ShowOtherDesktopPreviews);
     }
 
     [Fact]

@@ -462,9 +462,35 @@ internal class VirtualDesktopStrip : Border
         Visibility = Visibility.Visible;
         RestoreFocus(snapshot);
     }
+    internal Guid? DropTarget(Point point, DesktopSnapshot snapshot)
+    {
+        if (!ReferenceEquals(displayed, snapshot) || !IsEnabled || Editing != null || !canMove) return null;
+        // A non-adjacent picture is disabled for clicks, but is still a valid drop target.
+        var hit = VisualTreeHelper.HitTest(this, point)?.VisualHit;
+        for (; hit is Visual && hit != this; hit = VisualTreeHelper.GetParent(hit))
+        {
+            if (hit is not DesktopRailButton { Parent: DesktopTile { Tag: Guid id } tile } face) continue;
+            if (tile.CloseButton is { IsVisible: true } close &&
+                new Rect(close.RenderSize).Contains(TranslatePoint(point, close))) return null;
+            return VisiblePart(face) ? id : null;
+        }
+        return null;
+    }
+
     internal void SetVerifiedPreview(bool verified, bool empty)
     {
         if ((uint)active < (uint)tiles.Length) tiles[active].Face.SetVerified(verified, empty);
+    }
+    internal void ClearLayouts()
+    {
+        foreach (var tile in tiles) tile.Face.SetLayout(null, false);
+    }
+    internal IEnumerable<(Guid Desktop, DesktopRailButton Face)> VisibleLayouts(DesktopSnapshot snapshot)
+    {
+        if (!IsVisible || !ReferenceEquals(displayed, snapshot)) yield break;
+        for (int i = 0; i < tiles.Length; i++)
+            if (i != active && !tiles[i].Face.Aperture.IsEmpty && VisiblePart(tiles[i].Face))
+                yield return (snapshot.Ordered[i], tiles[i].Face);
     }
     internal bool CanApplyWallpapers(DesktopSnapshot snapshot) => IsVisible && ReferenceEquals(displayed, snapshot);
     internal void SetAssignedWallpapers(IReadOnlyDictionary<Guid, BitmapSource>? images)
@@ -473,17 +499,18 @@ internal class VirtualDesktopStrip : Border
         for (int i = 0; i < tiles.Length; i++) tiles[i].Face.SetWallpaper(images?.GetValueOrDefault(displayed.Ordered[i]));
         BackdropChanged?.Invoke();
     }
-    internal Rect VisiblePreviewBounds()
+    internal Rect VisiblePreviewBounds(DesktopRailButton? face = null)
     {
-        if (!IsVisible || displayed == null || SystemParameters.HighContrast || (uint)active >= (uint)tiles.Length ||
-            tiles[active].Face is not { IsVisible: true } card || card.Aperture.IsEmpty ||
+        int index = face == null ? active : Array.FindIndex(tiles, t => t.Face == face);
+        if (!IsVisible || displayed == null || SystemParameters.HighContrast || (uint)index >= (uint)tiles.Length ||
+            tiles[index].Face is not { IsVisible: true } card || card.Aperture.IsEmpty ||
             scroll.Template?.FindName("PART_ScrollContentPresenter", scroll) is not ScrollContentPresenter { IsVisible: true } clip ||
             PresentationSource.FromVisual(card) == null || PresentationSource.FromVisual(clip) == null) return Rect.Empty;
         var bounds = new Rect(card.PointToScreen(card.Aperture.TopLeft), card.PointToScreen(card.Aperture.BottomRight));
         var viewport = new Rect(clip.PointToScreen(new()), clip.PointToScreen(new(clip.ActualWidth, clip.ActualHeight)));
         if (!viewport.Contains(bounds)) return Rect.Empty;
         // The DWM preview is a separate topmost window, above even the last WPF child.
-        if (tiles[active].CloseButton is { IsVisible: true } button)
+        if (tiles[index].CloseButton is { IsVisible: true } button)
         {
             double left = Math.Max(bounds.Left, button.PointToScreen(new(button.ActualWidth + 1, 0)).X);
             if (left >= bounds.Right) return Rect.Empty;

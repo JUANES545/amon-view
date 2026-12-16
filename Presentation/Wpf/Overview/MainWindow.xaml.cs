@@ -775,7 +775,7 @@ namespace WindowScatter
 
         private void StartScatter(AppExposeRequest? request = null,
             bool openingWithFileDrag = false, WindowActivationTarget? systemTabOrigin = null, DesktopSnapshot? continuedDesktop = null,
-            IReadOnlyDictionary<Guid, int>? continuedScenes = null)
+            IReadOnlyDictionary<Guid, int>? continuedScenes = null, WindowActivationTarget? continuedSelection = null)
         {
             if (!CanActivateScatter()) return;
             isScatterActive = true;
@@ -861,7 +861,8 @@ namespace WindowScatter
                 }
                 if (desktopOpening != null && views.Any(v => v.reserveDesktopBand)) openingLocation = ReadOverviewDesktopAsync();
                 activeView = this;
-                SelectWindow(fileDrag != null ? IntPtr.Zero :
+                SelectWindow(fileDrag != null ? IntPtr.Zero : continuedSelection is { } moved &&
+                    AllThumbs().Any(t => t.Identity == moved && !t.IsFiltered) ? moved.Handle :
                     OverviewPreview.InitialSelection(previousWindow, AllThumbs().Select(t => t.WindowHandle)));
                 if (systemTabOrigin is { } selectedOrigin && windowActivation.Capture(GetForegroundWindow()) != selectedOrigin)
                 {

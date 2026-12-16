@@ -8,9 +8,11 @@ public partial class MainWindow
     private const int SessionChange = 0x02B1;
     private const int MaxCardWindowsPerDisplay = 6, MaxCardWindows = 24;
     private readonly DesktopCardSurface desktopCardSurface = new();
+    private readonly Dictionary<DesktopRailButton, DesktopCardSurface> otherCardSurfaces = [];
     private bool desktopCardNotifications, sessionLocked, sessionDisconnected;
     private bool desktopCardsLocked => sessionLocked || sessionDisconnected;
     private Task<HashSet<WindowActivationTarget>>? desktopCardVerification;
+    private CancellationTokenSource? desktopCardBudget;
     private bool desktopCardRefreshPending;
     private int desktopCardVersion;
     private int cardViewportVersion;
@@ -27,12 +29,24 @@ public partial class MainWindow
         verifiedCard = verified;
         virtualDesktopStrip?.SetVerifiedPreview(verified, verified && overviewSources.Count == 0);
     }
-    private void ClearDesktopCard() { desktopCardSurface.Dispose(); MarkDesktopCard(false); }
+    private void ClearActiveCard()
+    {
+        desktopCardSurface.Dispose();
+        MarkDesktopCard(false);
+    }
+    private void ClearDesktopCard()
+    {
+        var inactive = otherCardSurfaces.Values.ToArray();
+        otherCardSurfaces.Clear();
+        ClearActiveCard();
+        foreach (var surface in inactive) surface.Dispose();
+        virtualDesktopStrip?.ClearLayouts();
+    }
 
-    private PhysicalWindowRect? CardAperture()
+    private PhysicalWindowRect? CardAperture(DesktopRailButton? face = null)
     {
         if (!reserveDesktopBand || virtualDesktopStrip is not { IsVisible: true } strip) return null;
-        var r = strip.VisiblePreviewBounds();
+        var r = strip.VisiblePreviewBounds(face);
         return r.IsEmpty ? null : DesktopCardGeometry.PixelBounds(r.Left, r.Top, r.Right, r.Bottom);
     }
 
@@ -46,24 +60,33 @@ public partial class MainWindow
     private void InvalidateDesktopCards()
     {
         coordinator.desktopCardVersion++;
+        coordinator.desktopCardBudget?.Cancel();
         foreach (var view in views) view.ClearDesktopCard();
     }
 
     private void OnDesktopCardLayoutUpdated(object? sender, EventArgs e)
     {
-        if (!desktopCardSurface.IsShowing && !verifiedCard) return;
-        if (!settings.EnableVirtualDesktopStrip || !settings.ShowLiveDesktopCardPreviews || SystemParameters.HighContrast)
+        if (!desktopCardSurface.IsShowing && !verifiedCard && otherCardSurfaces.Count == 0) return;
+        if (!settings.EnableVirtualDesktopStrip || SystemParameters.HighContrast || virtualDesktopStrip?.IsVisible != true ||
+            !settings.ShowOtherDesktopPreviews && otherCardSurfaces.Count != 0)
         {
             ClearDesktopCard();
             return;
         }
+        foreach (var (face, surface) in otherCardSurfaces)
+        {
+            if (!surface.IsShowing) continue;
+            surface.DiscardIfMoved(CardAperture(face));
+            if (!surface.IsShowing) face.SetLayout(null, false);
+        }
+        if (!settings.ShowLiveDesktopCardPreviews) { ClearActiveCard(); return; }
         var aperture = CardAperture();
         desktopCardSurface.DiscardIfMoved(aperture);
         if (aperture == null || (!desktopCardSurface.IsShowing && overviewSources.Count != 0)) MarkDesktopCard(false);
     }
 
     private bool CanPreviewDesktopCards(int generation) => CanObserveDesktops(generation) &&
-        desktopCardNotifications && !desktopCardsLocked && settings.ShowLiveDesktopCardPreviews &&
+        desktopCardNotifications && !desktopCardsLocked && (settings.ShowLiveDesktopCardPreviews || settings.ShowOtherDesktopPreviews) &&
         !SystemParameters.HighContrast && CanReconcileOverviewWindows &&
         scatterInteraction.IsOwnWindow(GetForegroundWindow());
 
@@ -71,10 +94,11 @@ public partial class MainWindow
     {
         if (!CanPreviewDesktopCards(generation))
         {
-            if (views.Any(v => v.verifiedCard || v.desktopCardSurface.IsShowing)) InvalidateDesktopCards();
+            if (views.Any(v => v.verifiedCard || v.desktopCardSurface.IsShowing || v.otherCardSurfaces.Count > 0))
+                InvalidateDesktopCards();
             return;
         }
-        if (services.Desktops.Snapshot is not { } snapshot || overviewDesktop != snapshot.Active)
+        if (services.Desktops.DisplaySnapshot is not { } snapshot || overviewDesktop != snapshot.Active)
         {
             InvalidateDesktopCards();
             return;
@@ -89,8 +113,15 @@ public partial class MainWindow
                 WindowStacking.BackToFront(windows, w => w.Handle, rank ??= WindowStacking.Rank(WindowStacking.Capture()));
             int remaining = MaxCardWindows;
             var candidates = new List<CardBatch>();
+#if AMON_PRODUCTION
+            var layouts = views.Where(v => settings.ShowOtherDesktopPreviews && v.reserveDesktopBand)
+                .SelectMany(v => v.virtualDesktopStrip!.VisibleLayouts(snapshot)
+                    .Select(card => (View: v, Version: v.cardViewportVersion, card.Desktop, card.Face))).ToArray();
+            DesktopWindowLayouts? inventory = null;
+#endif
             foreach (var view in views)
             {
+                if (!settings.ShowLiveDesktopCardPreviews) break;
                 var aperture = view.CardAperture();
                 var sources = view.overviewSources;
                 if (aperture is { } emptyBounds && sources.Count == 0 && windowEnumerator.LastScanComplete)
@@ -99,22 +130,43 @@ public partial class MainWindow
                     candidates.Add(new(view, sources, view.cardViewportVersion, emptyBounds, []));
                     continue;
                 }
-                if (remaining == 0) { view.ClearDesktopCard(); continue; }
+                if (remaining == 0) { view.ClearActiveCard(); continue; }
                 var selected = DesktopCardGeometry.SelectSources(aperture, view.monitor.Width, view.monitor.Height,
                     sources, Math.Min(remaining, MaxCardWindowsPerDisplay), BackToFront);
-                if (aperture is not { } bounds || selected.Length == 0) { view.ClearDesktopCard(); continue; }
+                if (aperture is not { } bounds || selected.Length == 0) { view.ClearActiveCard(); continue; }
                 view.desktopCardSurface.DiscardIfMoved(aperture);
                 candidates.Add(new(view, sources, view.cardViewportVersion, bounds, selected));
                 remaining -= selected.Length;
             }
-            if (candidates.Count == 0) return;
+#if AMON_PRODUCTION
+            bool hasLayouts = layouts.Length != 0;
+#else
+            bool hasLayouts = false;
+#endif
+            if (candidates.Count == 0 && !hasLayouts) return;
             var ids = candidates.SelectMany(c => c.Selected.Select(s => s.Window)).Distinct().ToArray();
-            var verification = desktopCardVerification = ids.Length == 0 ? Task.FromResult(new HashSet<WindowActivationTarget>()) :
-                Task.Run(() => CurrentVirtualDesktop.VerifyCardSources(snapshot.Active, ids));
+            desktopCardBudget = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            var token = desktopCardBudget.Token;
+            var verification = desktopCardVerification = Task.Run(() =>
+            {
+                var members = CurrentVirtualDesktop.VerifyCardSources(snapshot.Active, ids);
+#if AMON_PRODUCTION
+                if (hasLayouts)
+                {
+                    try
+                    {
+                        inventory = DesktopWindowLayouts.Read(snapshot, layouts.Select(l => l.Desktop).ToHashSet(),
+                            WindowStacking.Capture(), token);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { inventory = null; }
+                }
+#endif
+                return members;
+            });
             bool StillVisible(HashSet<WindowActivationTarget> verified)
             {
                 if (generation != scatterInteraction.Generation || version != desktopCardVersion) return false;
-                if (!CanPreviewDesktopCards(generation) || !ReferenceEquals(snapshot, services.Desktops.Snapshot) ||
+                if (!CanPreviewDesktopCards(generation) || !ReferenceEquals(snapshot, services.Desktops.DisplaySnapshot) ||
                     overviewDesktop != snapshot.Active)
                 {
                     InvalidateDesktopCards(); return false;
@@ -123,32 +175,56 @@ public partial class MainWindow
                 {
                     if (batch.IsCurrent() && ((batch.Sources.Count == 0 && windowEnumerator.LastScanComplete) ||
                         batch.Selected.Any(s => verified.Contains(s.Window)))) return false;
-                    batch.View.ClearDesktopCard();
+                    batch.View.ClearActiveCard();
                     return true;
                 });
-                return candidates.Count != 0;
+                return candidates.Count != 0 || hasLayouts;
             }
             void Show(HashSet<WindowActivationTarget> verified)
             {
                 foreach (var batch in candidates)
                 {
                     var view = batch.View;
-                    if (!batch.IsCurrent()) { view.ClearDesktopCard(); continue; }
+                    if (!batch.IsCurrent()) { view.ClearActiveCard(); continue; }
                     if (batch.Sources.Count == 0) { view.MarkDesktopCard(true); continue; }
                     view.desktopCardSurface.Show(view.chromeHandle, batch.Aperture, view.monitor.Width, view.monitor.Height,
                         batch.Selected.Where(w => verified.Contains(w.Window)).ToArray());
                     view.desktopCardSurface.SetBackdrop(view.virtualDesktopStrip?.ActiveBackdrop);
                     view.MarkDesktopCard(view.desktopCardSurface.IsShowing);
                 }
+#if AMON_PRODUCTION
+                foreach (var card in layouts)
+                {
+                    var view = card.View;
+                    if (version != desktopCardVersion || !CanPreviewDesktopCards(generation)) return;
+                    if (inventory == null || !settings.ShowOtherDesktopPreviews || view.cardViewportVersion != card.Version ||
+                        view.virtualDesktopStrip?.CanApplyWallpapers(snapshot) != true || card.Face.Aperture.IsEmpty)
+                    {
+                        if (view.otherCardSurfaces.Remove(card.Face, out var old)) old.Dispose();
+                        card.Face.SetLayout(null, false);
+                        continue;
+                    }
+                    if (!view.otherCardSurfaces.TryGetValue(card.Face, out var surface))
+                        view.otherCardSurfaces.Add(card.Face, surface = new());
+                    inventory.Show(card.Desktop, card.Face, view.monitor, MaxCardWindowsPerDisplay, surface,
+                        view.chromeHandle, view.CardAperture(card.Face));
+                }
+#endif
             }
             await DesktopCardReadback.ConfirmAsync(verification.WaitAsync(TimeSpan.FromMilliseconds(350)), StillVisible,
-                () => ConfirmPrivateDesktopAsync(snapshot, generation), snapshot, InvalidateDesktopCards, Show);
+                () => ConfirmPrivateDesktopAsync(snapshot, generation, cards: true), snapshot, InvalidateDesktopCards, Show);
         }
         catch (Exception error)
         {
             if (generation == scatterInteraction.Generation && version == desktopCardVersion) InvalidateDesktopCards();
-            System.Diagnostics.Trace.TraceWarning($"Live desktop card previews were unavailable: {error.Message}");
+            System.Diagnostics.Trace.TraceWarning($"Desktop card previews were unavailable: {error.GetType().Name}");
         }
-        finally { desktopCardRefreshPending = false; }
+        finally
+        {
+            desktopCardBudget?.Dispose();
+            desktopCardBudget = null;
+            if (desktopCardVerification?.IsCompleted == true) desktopCardVerification = null;
+            desktopCardRefreshPending = false;
+        }
     }
 }

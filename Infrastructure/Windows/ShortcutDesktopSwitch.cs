@@ -58,7 +58,7 @@ internal sealed class ShortcutDesktopSwitch(
             await shell.CheckAsync(snapshot).ConfigureAwait(false);
             verifiedActions = !shell.AvailableFor(snapshot) ? 0 :
                 (snapshot.Ordered.Length < 128 ? DesktopCapabilities.Prepend : 0) |
-                (snapshot.Ordered.Length > 1 ? DesktopCapabilities.Close : 0);
+                (snapshot.Ordered.Length > 1 ? DesktopCapabilities.Close | DesktopCapabilities.Move : 0);
         }
 #endif
         return read ?? new(null, "Windows did not return desktop metadata in time.");
@@ -66,8 +66,6 @@ internal sealed class ShortcutDesktopSwitch(
     public bool CanSwitchTo(DesktopSnapshot snapshot, Guid target) =>
         Volatile.Read(ref permission) == Enabled && Volatile.Read(ref cleanupFailed) == 0 &&
         AdjacentDesktopHop.Plan(snapshot, snapshot, target) is not null;
-    public Task<DesktopChange> MoveAsync(DesktopSnapshot snapshot, WindowActivationTarget window, Guid target) =>
-        Task.FromResult(DesktopChange.Rejected);
 
     public Task<DesktopChange> SwitchAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation,
         IntPtr expectedForeground = default) => DispatchAsync(snapshot, target, cancellation, expectedForeground);
@@ -76,15 +74,20 @@ internal sealed class ShortcutDesktopSwitch(
         => DispatchAsync(snapshot, null, cancellation, expectedForeground);
 
 #if AMON_PRODUCTION
+    public Task<DesktopChange> MoveAsync(DesktopSnapshot snapshot, WindowActivationTarget window, Guid target,
+        CancellationToken cancellation, IntPtr expectedForeground) =>
+        DispatchVerifiedAsync(snapshot, target, cancellation, expectedForeground, window);
+
     public Task<DesktopChange> PrependAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground) =>
         DispatchVerifiedAsync(snapshot, null, cancellation, expectedForeground);
 
     public Task<DesktopChange> CloseDesktopAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation, IntPtr expectedForeground) =>
         DispatchVerifiedAsync(snapshot, target, cancellation, expectedForeground);
 
-    private async Task<DesktopChange> DispatchVerifiedAsync(DesktopSnapshot snapshot, Guid? close, CancellationToken cancellation, IntPtr expectedForeground)
+    private async Task<DesktopChange> DispatchVerifiedAsync(DesktopSnapshot snapshot, Guid? target, CancellationToken cancellation,
+        IntPtr expectedForeground, WindowActivationTarget? window = null)
     {
-        var action = close == null ? DesktopCapabilities.Prepend : DesktopCapabilities.Close;
+        var action = window != null ? DesktopCapabilities.Move : target == null ? DesktopCapabilities.Prepend : DesktopCapabilities.Close;
         if (cancellation.IsCancellationRequested || !Capabilities.HasFlag(action) || expectedForeground == 0 ||
             Interlocked.CompareExchange(ref permission, Dispatching, Enabled) != Enabled) return DesktopChange.Rejected;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -99,12 +102,12 @@ internal sealed class ShortcutDesktopSwitch(
                 {
                     if (identity.ProcessId != Environment.ProcessId || identity.ThreadId == 0 ||
                         !CurrentVirtualDesktop.ReadId(expectedForeground).Corroborates(snapshot.Active)) return false;
-                    for (int key = 0x08; key <= 0xFE; key++)
+                    for (int key = window != null ? 1 : 0x08; key <= 0xFE; key++)
                         if (keyState(key) < 0) return false;
                     return Volatile.Read(ref permission) == Dispatching && Volatile.Read(ref cleanupFailed) == 0 &&
                         foreground() == expectedForeground && RustWindowActions.amon_window_identity(expectedForeground) == identity;
                 }
-                return shell.Dispatch(snapshot, close, Origin, token);
+                return shell.Dispatch(snapshot, target, Origin, token, window);
             }
             finally { Volatile.Write(ref permission, Enabled); }
         });

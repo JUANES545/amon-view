@@ -88,6 +88,15 @@ internal sealed class DesktopRailButton : RailActionButton
     internal bool IsWaiting { get; private set; }
     internal bool Verified { get; private set; }
     private bool verifiedEmpty;
+    private Drawing? layout;
+    internal void SetLayout(Drawing? drawing, bool empty, bool live = false)
+    {
+        if (IsCurrent || IsAdd || layout == drawing && verifiedEmpty == empty && Verified == (live || empty || drawing != null)) return;
+        layout = drawing;
+        SetVerified(live || drawing != null || empty, empty);
+        DescribeSource();
+        InvalidateVisual();
+    }
     internal int Scene { get; set; } = -1;
     internal Palette Colors { get; set; } = Green;
     internal bool HighContrast { get; set; } = SystemParameters.HighContrast;
@@ -149,7 +158,8 @@ internal sealed class DesktopRailButton : RailActionButton
     }
     internal void DescribeSource()
     {
-        string source = HighContrast ? "Preview unavailable" : Verified ? verifiedEmpty ? "Verified empty desktop" : "Live preview" :
+        string source = HighContrast ? "Preview unavailable" : layout != null ? "Window layout and app icons" :
+            Verified ? verifiedEmpty ? "Verified empty desktop" : "Live preview" :
             wallpaper != null ? "Assigned wallpaper" : "Preview unavailable";
         if (AutomationProperties.GetHelpText(this) != source) AutomationProperties.SetHelpText(this, source);
     }
@@ -187,6 +197,7 @@ internal sealed class DesktopRailButton : RailActionButton
         UpdateAperture(aperture);
         dc.DrawRoundedRectangle(hc ? SystemColors.WindowBrush : Backdrop,
             hc ? Line(SystemColors.GrayTextBrush, 1) : null, bounds, 7, 7);
+        if (!hc && layout != null) dc.DrawDrawing(layout);
         if (hc || !Verified && wallpaper is null)
         {
             double scale = Math.Min(1, Math.Min(ActualWidth * .55 / 24, ActualHeight * .55 / 20));

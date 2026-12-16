@@ -50,6 +50,7 @@ namespace WindowScatter
                 settings.RunOnStartup = false;
                 settings.InstallUpdatesAutomatically = false;
                 settings.InteractiveDesktopIcons = false;
+                settings.ShowOtherDesktopPreviews = false;
 #endif
                 Write(settings, overwrite: false);
             }

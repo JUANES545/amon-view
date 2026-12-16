@@ -26,6 +26,7 @@ internal sealed class ApplicationServices
             Settings.InteractiveDesktopIcons = false;
             Settings.EnableVirtualDesktopStrip = false;
             Settings.ShowLiveDesktopCardPreviews = false;
+            Settings.ShowOtherDesktopPreviews = false;
             Settings.ShowAssignedDesktopWallpapers = false;
             Settings.InstallUpdatesAutomatically = false;
             Settings.RunOnStartup = false;

@@ -6,6 +6,7 @@ The Windows 11 x64 production provider has the following capabilities. The build
 |---|---|
 | List and highlight current | A consistent ordered GUID list containing the active GUID. No visible rail when unavailable. |
 | Switch | One adjacent desktop, from a current Overview snapshot and eligible foreground, followed by readback. |
+| Move and follow | An explicit drop on another picture or a destination from the selected window's move menu. No adjacency restriction. |
 | Create | The right `+` requests one desktop through the existing Windows shortcut. Windows chooses the insertion point. |
 | Create at the far left | The optional left `+` requires a verified shell and a matching ordered list. The new GUID must be first and active, with all prior GUIDs in their original order. |
 | Rename | Local SQLite alias only. Never writes Explorer settings, renames Windows desktops or touches their windows. |
@@ -21,6 +22,14 @@ For closure the provider resolves both COM objects against the displayed list, c
 
 The 28 DIP close button is a sibling of the picture and name. Its accessible name identifies the desktop and its help text names the fallback. Only a fully visible target accepts a close. The current card reserves space beside its DWM surface for the button. All displays share one pending operation and a double-click guard that survives reopening Overview. Editing a name hides close actions on every display.
 
+## Move and follow
+
+The same build, shell and session gates apply. The drag and menu retain the displayed desktop ticket. A drop resolves the picture itself, including non-adjacent pictures that cannot switch by click. Names, close buttons, creation controls and gaps consume the drop without invoking an action. The provider verifies a single top-level application window, identity, integrity, affinity, foreground and source assignment. `IApplicationViewCollection.GetViewForHwnd` must resolve the same view with the selected thumbnail HWND, visible on exactly the source desktop. `CanViewMoveDesktops` must succeed.
+
+`MoveViewToDesktop` runs once. Before calling `SwitchDesktop`, Amon View checks the same view on the destination, its public GUID, shell cloak, source foreground and unchanged list. After the switch, both the active GUID and uncloaked window must match. A timeout never triggers a replay or rollback. The handoff carries only the verified identity into the new enumeration.
+
+`ShowLiveDesktopCardPreviews` remains current-only. `ShowOtherDesktopPreviews` defaults to false and requires separate consent. The background inventory runs after opening and uses the stacking order, frame bounds and app icons. Only `DWM_CLOAKED_SHELL` alone, a matching non-current GUID and unrestricted display affinity qualify. DWM uses a separate click-through surface per visible card, clear of the close button. A clipped or unavailable native composite can fall back to a per-display layout. A missing or incomplete inventory cannot certify an empty desktop. No window images or titles persist.
+
 Each monitor uses its physical aspect ratio and DIP viewport to compute the frame, caption, fixed creation slot and toolbar reservation. The optional selector yields to search, the Show desktop button and the minimum main content area. A clipped preview has no separate DWM destination. The current card can represent an empty preview only after a complete eligible-window inventory, a matching desktop readback and the normal capture checks. A skipped window-metadata error is not proof of an empty display. Inactive cards have no window cache. Only GUID, landscape number, alias and edit revision persist. The selected outline, keyboard focus and accessible pending state remain independent.
 
 The name editor is a sibling of the image button, not its child. Save checks desktop identity, ordered list, normalized duplicates and the original local revision. The local database transaction is separate from the subsequent Windows request: a rejected switch does not undo a saved alias. An incomplete IME composition or failed save cannot trigger a switch. An external switch is not blocked by an invalid draft. A gesture that cancels editing cannot create a desktop.
@@ -29,7 +38,7 @@ The name editor is a sibling of the image button, not its child. Save checks des
 
 Ordinary Overview starts one desktop-list read for its eligible displays while preparing the windows. Windows can report a visible, process-owned tool window as current without assigning it a desktop ID. In that case Overview checks all participating host and chrome surfaces and reads Explorer again. Matching metadata can enable the provider's generic **New desktop** button, neighboring image buttons and local name editor. Dispatch requires the originating view to own the foreground, a current session, fresh surface and list checks, one request and readback. A different ID, a stale handle, an access failure or an inconsistent list grants no authority. File drag and App Exposé do not start this preparation.
 
-Membership alone never enables live desktop cards, assigned wallpapers or cross-desktop window moves. A confirmed change from this mode hides and cleans the old surfaces. Before reopening, the app checks the same destination list on both sides of a read of the hidden surfaces. It issues no move or second shortcut. If that check fails, the user can reopen deliberately. Generic creation that leaves the source active needs no handoff.
+Membership of Overview alone never proves another window's assignment or authorizes assigned wallpapers. Each source needs independent verification. A confirmed change from this mode hides and cleans the old surfaces. Before reopening, the app checks the same destination list on both sides of a read of the hidden surfaces. It issues no additional move or shortcut. If that check fails, the user can reopen deliberately. Generic creation that leaves the source active needs no handoff.
 
 When the rail can appear, the local name and landscape catalog has up to 100 ms to join the first paint. If it is late, confirmed ordinals appear without editable names; a valid result decorates the same tiles.
 

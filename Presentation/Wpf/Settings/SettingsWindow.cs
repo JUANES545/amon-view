@@ -39,6 +39,7 @@ internal sealed partial class SettingsWindow : Window
     private readonly ComboBox overviewMonitors = new();
     private readonly CheckBox desktopStrip = new() { Content = "Show virtual desktops in Overview" };
     private readonly CheckBox liveDesktopCardPreviews = new() { Content = "Show live window previews on the current desktop card" };
+    private readonly CheckBox otherDesktopPreviews = new() { Content = "Show live window previews on other desktop cards" };
     private readonly CheckBox assignedDesktopWallpapers = new() { Content = "Show assigned wallpapers on desktop cards" };
     private readonly CheckBox interactiveDesktopIcons = new() { Content = "Interactive desktop icons" };
     private readonly ComboBox thumbnailSize = new();
@@ -151,12 +152,17 @@ internal sealed partial class SettingsWindow : Window
         var experimental = AddCategory("Experimental");
         desktopStrip.IsChecked = source.EnableVirtualDesktopStrip;
         liveDesktopCardPreviews.IsChecked = source.ShowLiveDesktopCardPreviews;
+        otherDesktopPreviews.IsChecked = source.ShowOtherDesktopPreviews;
         assignedDesktopWallpapers.IsChecked = source.ShowAssignedDesktopWallpapers;
         interactiveDesktopIcons.IsChecked = source.InteractiveDesktopIcons;
         AddPreference(experimental, "virtual-desktop-strip", "Virtual desktops", desktopStrip,
-            "See desktop order and select the desktop immediately to the left or right. This does not move windows.", "virtual desktop switch spaces");
+            "Select a neighboring desktop to switch. On supported builds, drop a window on another card to move and follow it.", "virtual desktop switch spaces move");
         AddPreference(experimental, "desktop-card-previews", "Live desktop card previews", liveDesktopCardPreviews,
             "Requires the virtual desktop strip. Shows eligible windows without capturing the screen or saving images.", "virtual desktop live thumbnail preview");
+#if AMON_PRODUCTION
+        AddPreference(experimental, "other-desktop-previews", "Other desktops", otherDesktopPreviews,
+            "Reveals eligible windows on other desktops, including private content. Shows layouts and app icons when live previews are unavailable. Requires the virtual desktop strip.", "virtual desktop layout inactive preview");
+#endif
         AddPreference(experimental, "desktop-card-wallpapers", "Desktop card wallpapers", assignedDesktopWallpapers,
             "Requires the virtual desktop strip. Shows assigned local wallpapers, not windows from inactive desktops.", "virtual desktop wallpaper background");
         AddPreference(experimental, "interactive-desktop-icons", "Interactive desktop icons", interactiveDesktopIcons,
@@ -1056,6 +1062,7 @@ internal sealed partial class SettingsWindow : Window
         Check(overviewMinimized, (p, value) => p.ShowMinimizedWindowsInOverview = value);
         Check(desktopStrip, (p, value) => p.EnableVirtualDesktopStrip = value);
         Check(liveDesktopCardPreviews, (p, value) => p.ShowLiveDesktopCardPreviews = value);
+        Check(otherDesktopPreviews, (p, value) => p.ShowOtherDesktopPreviews = value);
         Check(assignedDesktopWallpapers, (p, value) => p.ShowAssignedDesktopWallpapers = value);
         Check(interactiveDesktopIcons, (p, value) => p.InteractiveDesktopIcons = value);
         Check(reduceAnimations, (p, value) => p.ReduceAnimations = value);
@@ -1167,6 +1174,7 @@ internal sealed partial class SettingsWindow : Window
         overviewMinimized.IsChecked = preferences.ShowMinimizedWindowsInOverview;
         desktopStrip.IsChecked = preferences.EnableVirtualDesktopStrip;
         liveDesktopCardPreviews.IsChecked = preferences.ShowLiveDesktopCardPreviews;
+        otherDesktopPreviews.IsChecked = preferences.ShowOtherDesktopPreviews;
         assignedDesktopWallpapers.IsChecked = preferences.ShowAssignedDesktopWallpapers;
         interactiveDesktopIcons.IsChecked = preferences.InteractiveDesktopIcons;
         reduceAnimations.IsChecked = preferences.ReduceAnimations;

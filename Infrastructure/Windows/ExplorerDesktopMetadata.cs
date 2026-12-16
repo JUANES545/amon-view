@@ -21,8 +21,6 @@ internal sealed class ExplorerDesktopMetadata : IOverviewDesktops
     public Task<DesktopChange> SwitchAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation,
         IntPtr expectedForeground = default) =>
         Task.FromResult(DesktopChange.Rejected);
-    public Task<DesktopChange> MoveAsync(DesktopSnapshot snapshot, WindowActivationTarget window, Guid target) =>
-        Task.FromResult(DesktopChange.Rejected);
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     internal static DesktopRead Read()

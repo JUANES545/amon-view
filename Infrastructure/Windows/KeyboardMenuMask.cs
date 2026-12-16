@@ -12,10 +12,15 @@ namespace WindowScatter
             nint hwnd = GetForegroundWindow();
             if (hwnd == 0 || GetWindowThreadProcessId(hwnd, out uint pid) == 0) return false;
             if (pid == (uint)Environment.ProcessId) return true;
+            return AtOrBelowOwnIntegrity(pid) && GetForegroundWindow() == hwnd &&
+                GetWindowThreadProcessId(hwnd, out uint current) != 0 && current == pid;
+        }
+
+        internal static bool AtOrBelowOwnIntegrity(uint pid)
+        {
             using var process = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
             return !process.IsInvalid && Integrity(process.DangerousGetHandle()) is { } target &&
-                OwnIntegrity.Value is { } own && target <= own && GetForegroundWindow() == hwnd &&
-                GetWindowThreadProcessId(hwnd, out uint current) != 0 && current == pid;
+                OwnIntegrity.Value is { } own && target <= own;
         }
 
         private static readonly Lazy<int?> OwnIntegrity = new(() => Integrity(-1));

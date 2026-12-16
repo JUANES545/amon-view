@@ -143,14 +143,18 @@ namespace WindowScatter
                 if (current == null) LastScanComplete = false;
                 if (current != true) return null;
             }
+            var title = EligibleTitle(h, out bool failed);
+            if (failed) LastScanComplete = false;
+            return title;
+        }
+
+        internal static string? EligibleTitle(IntPtr h, out bool failed)
+        {
             int len = GetWindowTextLength(h);
-            if (len == 0)
-            {
-                if (Marshal.GetLastWin32Error() != 0) LastScanComplete = false;
-                return null;
-            }
+            failed = len == 0 && Marshal.GetLastWin32Error() != 0;
+            if (len == 0) return null;
             var sb = new StringBuilder(len + 1);
-            if (GetWindowText(h, sb, sb.Capacity) == 0 && Marshal.GetLastWin32Error() != 0) LastScanComplete = false;
+            failed = GetWindowText(h, sb, sb.Capacity) == 0 && Marshal.GetLastWin32Error() != 0;
             string title = sb.ToString();
             return string.IsNullOrWhiteSpace(title) || IsExcludedWindow(title) ? null : title;
         }

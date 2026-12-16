@@ -19,6 +19,11 @@ public partial class MainWindow
 
     private void RoutePersonalKey(KeyEventArgs e, bool down)
     {
+        if (services.Desktops.PendingAction == DesktopCapabilities.Move && e.Key != Key.Escape)
+        {
+            e.Handled = true;
+            return;
+        }
         if (RouteAliasKey(e, down)) return;
         if (RouteDesktopIconKey(e, down)) return;
         if (e.SystemKey == Key.Space && !previewKey.IsHeld) return;

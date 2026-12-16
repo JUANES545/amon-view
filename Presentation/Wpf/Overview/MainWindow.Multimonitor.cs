@@ -167,6 +167,7 @@ namespace WindowScatter
                     coordinator.drag.Press(thumb.Identity, cursor.X, cursor.Y,
                         GetSystemMetricsForDpi(68, dpi), GetSystemMetricsForDpi(69, dpi));
                     coordinator.dragSource = this;
+                    coordinator.dragDesktop = services.Desktops.DisplaySnapshot;
                     coordinator.dragThumb = thumb;
                     coordinator.dragCapture = border;
                     coordinator.dragGrabX = Math.Clamp((cursor.X - monitor.Left - thumb.CurrentX) / thumb.CurrentWidth, 0, 1);
@@ -202,11 +203,12 @@ namespace WindowScatter
                 {
                     var cursor = ReadPointer();
                     var desktop = coordinator.drag.IsDragging ? coordinator.VirtualDesktopAt(cursor) : default;
+                    var ticket = coordinator.dragDesktop;
                     var result = coordinator.FinishDrag(cursor);
                     if (result.Dragged)
                     {
                         if (desktop.Target is { } target)
-                            await coordinator.ChangeVirtualDesktopAsync(target, result.Target);
+                            await coordinator.ChangeVirtualDesktopAsync(target, result.Target, ticket);
                         else if (!desktop.OverStrip && !ReferenceEquals(result.Destination, result.Source))
                             await coordinator.MoveWindowAsync(result.Target, result.Source, result.Destination!);
                     }
@@ -226,7 +228,7 @@ namespace WindowScatter
             };
             border.ContextMenuOpening += (_, e) =>
             {
-                if (thumb.IsFiltered || !scatterInteraction.IsOpen || isTransitioning || AnyAnimating ||
+                if (BlocksThumbnailInput || thumb.IsFiltered || !scatterInteraction.IsOpen || isTransitioning || AnyAnimating ||
                     isScatterActive || coordinator.movingWindow)
                 { e.Handled = true; return; }
                 coordinator.SelectWindow(thumb.WindowHandle);
@@ -321,7 +323,7 @@ namespace WindowScatter
 
         private async System.Threading.Tasks.Task MoveWindowAsync(WindowActivationTarget target, MainWindow source, MainWindow destination)
         {
-            if (movingWindow || isTransitioning || !scatterInteraction.IsOpen || isScatterActive || AnyAnimating) return;
+            if (movingWindow || services.Desktops.Pending || isTransitioning || !scatterInteraction.IsOpen || isScatterActive || AnyAnimating) return;
             if (!views.Contains(source) || !views.Contains(destination))
             { ReportMoveError(new InvalidOperationException("The move destination is not visible in this overview.")); return; }
             if (ReferenceEquals(source, destination)) return;
@@ -339,6 +341,7 @@ namespace WindowScatter
             try
             {
                 CancelDrag();
+                InvalidateDesktopCards();
                 previewKey.Release();
                 foreach (var view in views) { view.ResetPreview(); view.animationManager.StopAllAnimations(); }
                 var topology = monitors.ToArray();
