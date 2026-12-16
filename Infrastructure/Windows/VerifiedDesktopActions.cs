@@ -8,7 +8,7 @@ using static WindowScatter.Win32Interop;
 namespace WindowScatter;
 
 // Private shell contract, Windows 11 x64 26200.9711 only. See docs/desktop-selector-v4.md.
-internal sealed class DesktopPrepend
+internal sealed class VerifiedDesktopActions
 {
     private sealed record Shell(nint Window, uint Pid, long Started);
     private Task<Shell?>? probe;
@@ -42,7 +42,7 @@ internal sealed class DesktopPrepend
                 }
                 catch (Exception e) when (NativeFailure(e))
                 {
-                    Trace.TraceWarning($"Desktop insertion unavailable: 0x{e.HResult:X8}.");
+                    Trace.TraceWarning($"Desktop actions unavailable: 0x{e.HResult:X8}.");
                     return null;
                 }
             });
@@ -53,7 +53,7 @@ internal sealed class DesktopPrepend
             {
                 if (probe == check) probe = Task.FromResult<Shell?>(null);
             }
-            Trace.TraceWarning("Desktop insertion probe timed out.");
+            Trace.TraceWarning("Desktop action probe timed out.");
         }
     }
 
@@ -77,17 +77,34 @@ internal sealed class DesktopPrepend
         return new(hwnd, pid, explorer.StartTime.Ticks);
     }
 
-    internal DesktopChange Create(DesktopSnapshot before, Func<bool> origin, CancellationToken cancellation)
+    internal DesktopChange Dispatch(DesktopSnapshot before, Guid? close, Func<bool> origin, CancellationToken cancellation)
     {
         bool sent = false;
         try
         {
-            if (!AvailableFor(before) || Verified is not { } shell || before.Ordered.Length >= 128 || !Supported() || shell != CurrentShell())
+            if (!AvailableFor(before) || Verified is not { } shell || close == null && before.Ordered.Length >= 128 ||
+                !Supported() || shell != CurrentShell())
                 return DesktopChange.Rejected;
             var manager = Connect();
             bool Ready() => !cancellation.IsCancellationRequested && shell == CurrentShell() && origin() && !cancellation.IsCancellationRequested;
-            if (Read(manager) is not { } current || !before.Matches(current) || !Ready()) return DesktopChange.StaleSelection;
+            if (Read(manager) is not { } current || !before.Matches(current)) return DesktopChange.StaleSelection;
+            if (close is { } target)
+            {
+                if (current.CloseNeighbor(target) is not { } fallback) return DesktopChange.Rejected;
+                var desktops = manager.GetDesktops();
+                var iid = typeof(IDesktop).GUID;
+                IDesktop Get(Guid id) => (IDesktop)desktops.GetAt(Array.IndexOf(current.Ordered, id), in iid);
+                var remove = Get(target);
+                var keep = Get(fallback);
+                if (remove.GetId() != target || keep.GetId() != fallback || Read(manager) is not { } latest ||
+                    !current.Matches(latest) || !Ready()) return DesktopChange.StaleSelection;
+                sent = true;
+                manager.RemoveDesktop(remove, keep);
+                return ReadAfter(manager, current, cancellation) is { } remaining && shell == CurrentShell() &&
+                    current.ConfirmsClose(target, remaining) ? DesktopChange.Confirmed : DesktopChange.Unconfirmed;
+            }
 
+            if (!Ready()) return DesktopChange.StaleSelection;
             sent = true;
             var created = manager.CreateDesktop();
             var id = created.GetId();
@@ -110,7 +127,7 @@ internal sealed class DesktopPrepend
         }
         catch (Exception e) when (NativeFailure(e))
         {
-            Trace.TraceWarning($"Desktop insertion failed: 0x{e.HResult:X8}.");
+            Trace.TraceWarning($"Desktop action failed: 0x{e.HResult:X8}.");
             return sent ? DesktopChange.Unconfirmed : DesktopChange.Rejected;
         }
     }
@@ -184,6 +201,7 @@ internal sealed class DesktopPrepend
         void SwitchDesktopAndMoveForegroundView(IDesktop desktop);
         IDesktop CreateDesktop();
         void MoveDesktop(IDesktop desktop, int index);
+        void RemoveDesktop(IDesktop desktop, IDesktop fallback);
     }
 }
 #endif

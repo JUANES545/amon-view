@@ -149,11 +149,15 @@ Use [Windows Task View](https://support.microsoft.com/en-us/windows/experience/c
 
 The right **+** requests a new desktop and lets Windows choose its position. On Windows 11 x64 build `26200.9711`, a second **+** can appear on the left after Amon View verifies the desktop list with Explorer. It creates a desktop, moves only that new desktop to the start of the full list and switches to it. Both buttons stay in place as you scroll.
 
-Overview checks that Windows reports exactly one new desktop and keeps the existing desktops in order. It follows a confirmed change of active desktop. If a step fails, the new desktop may already exist. Check Task View before trying again. Amon View never retries creation or deletes a desktop.
+Overview checks that Windows reports exactly one new desktop and keeps the existing desktops in order. It follows a confirmed change of active desktop. If a step fails, the new desktop may already exist. Check Task View before trying again. Amon View never retries creation or deletes a desktop to undo a failed step.
+
+On the same verified build, use **×** in the upper-left corner of a card to close that desktop. It appears on the current card and when you hover over or focus another card. Press **F6** to enter the strip, **Tab** to focus a close button, then **Enter** or **Space**. The button is unavailable while you edit a name or when only one desktop remains.
+
+Windows moves open windows to the desktop immediately to the left, or to the right if you close the first desktop. Closing a background desktop keeps you on the current one. Closing the current desktop takes you to that neighbor. If Windows doesn't confirm the result, check Task View before closing another desktop.
 
 Each GUID keeps one of six bundled landscapes across renames and reordering. The hollow monitor watermark means no verified preview is available. An empty, verified eligible window list on the current display shows the landscape without that mark. High contrast uses system colors instead of artwork.
 
-Optionally enable **Show live window previews on the current desktop card** in **Settings → Experimental**. Windows draws eligible windows in the active card; Amon View does not capture the monitor, cache pictures, or show windows from inactive desktops. Windows that cannot be verified stay out of the preview. Use Task View from the taskbar to close or reorder desktops or move windows between them.
+Optionally enable **Show live window previews on the current desktop card** in **Settings → Experimental**. Windows draws eligible windows in the active card; Amon View does not capture the monitor, cache pictures, or show windows from inactive desktops. Windows that cannot be verified stay out of the preview. Use Task View from the taskbar to reorder desktops, move windows or close a desktop when **×** is unavailable.
 
 The live card can stay blank if its preview area is clipped, Windows does not report a matching desktop ID or window display affinity, or high contrast is on. The preview does not represent the desktop wallpaper or guarantee that every open window is shown.
 

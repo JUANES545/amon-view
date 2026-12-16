@@ -301,9 +301,11 @@ public partial class MainWindow
             }
             if (services.Desktops.DisplaySnapshot?.Matches(observed) == true)
             {
-                bool prepend = services.Desktops.RailCapabilities(desktopCardNotifications).HasFlag(DesktopCapabilities.Prepend);
+                var capabilities = services.Desktops.RailCapabilities(desktopCardNotifications);
                 foreach (var view in views)
-                    if (view.virtualDesktopStrip is { DesktopCount: > 0 } strip && strip.HasPrepend != prepend)
+                    if (view.virtualDesktopStrip is { DesktopCount: > 0 } strip && editingRail?.Editing == null &&
+                        (strip.HasPrepend != capabilities.HasFlag(DesktopCapabilities.Prepend) ||
+                        strip.HasClose != capabilities.HasFlag(DesktopCapabilities.Close)))
                         view.RenderVirtualDesktopStrip();
             }
             if (overviewDesktop is null || services.Desktops.Snapshot == null)
@@ -475,7 +477,11 @@ public partial class MainWindow
             state.PendingRailAction,
             ReferenceEquals(coordinator.loadedCatalogFor, display) ? coordinator.desktopLabels : null,
             DesktopRailButton.Theme(settings.SelectionBorderColor, SystemParameters.WindowGlassColor), coordinator.desktopScenes,
-            snapshot => coordinator.ChangeVirtualDesktopAsync(null, displayed: snapshot, origin: this, prepend: true), state.PendingPrepend);
+            snapshot => coordinator.ChangeVirtualDesktopAsync(null, displayed: snapshot, origin: this, action: DesktopCapabilities.Prepend),
+            state.PendingPrepend,
+            (snapshot, id) => coordinator.ChangeVirtualDesktopAsync(id, displayed: snapshot, origin: this, action: DesktopCapabilities.Close),
+            state.PendingAction == DesktopCapabilities.Close);
+        virtualDesktopStrip.SetCloseSuppressed(coordinator.editingRail?.Editing != null);
         LayoutSearchPanel(chromeWindow.ActualWidth, chromeWindow.ActualHeight);
     }
 
@@ -520,10 +526,13 @@ public partial class MainWindow
     }
 
     private async Task ChangeVirtualDesktopAsync(Guid? target, WindowActivationTarget? window = null, DesktopSnapshot? displayed = null,
-        MainWindow? origin = null, bool prepend = false)
+        MainWindow? origin = null, DesktopCapabilities action = 0)
     {
-        if (!CanChangeDesktop(prepend ? DesktopCapabilities.Prepend : target is null ? DesktopCapabilities.Create :
-            window is null ? DesktopCapabilities.Switch : DesktopCapabilities.Move)) return;
+        if (action == 0) action = target is null ? DesktopCapabilities.Create :
+            window is null ? DesktopCapabilities.Switch : DesktopCapabilities.Move;
+        bool closing = action == DesktopCapabilities.Close;
+        bool prepend = action == DesktopCapabilities.Prepend;
+        if (!CanChangeDesktop(action) || closing && (target == null || editingRail?.Editing != null)) return;
         if (target is null && displayed is null) return;
         var foreground = window is null ? GetForegroundWindow() : IntPtr.Zero;
         if (window is null && (origin == null || displayed == null || !ReferenceEquals(displayed, services.Desktops.DisplaySnapshot) ||
@@ -546,10 +555,15 @@ public partial class MainWindow
             InvalidateDesktopIcons();
             bool exact = services.Desktops.Snapshot != null;
             Func<Task<bool>>? verify = window == null ? () => VerifyRailGestureAsync(origin!, foreground, displayed!, generation) : null;
-            var task = target is { } destination ? services.Desktops.ChangeAsync(destination, window, displayed, foreground, verify) :
-                services.Desktops.CreateAsync(displayed!, foreground, verify, prepend);
+            var task = target switch
+            {
+                Guid id when closing => services.Desktops.CloseDesktopAsync(displayed!, id, foreground, verify!,
+                    System.Windows.Forms.SystemInformation.DoubleClickTime),
+                Guid id => services.Desktops.ChangeAsync(id, window, displayed, foreground, verify),
+                null => services.Desktops.CreateAsync(displayed!, foreground, verify, prepend)
+            };
             foreach (var view in views) view.RenderVirtualDesktopStrip();
-            if (services.Desktops.Pending && window is null) origin?.virtualDesktopStrip?.AnnouncePending(target, prepend);
+            if (services.Desktops.Pending && window is null) origin?.virtualDesktopStrip?.AnnouncePending(target, prepend, closing);
             var result = await task;
             if (!scatterInteraction.IsOpen || generation != scatterInteraction.Generation) return;
             if (window is null && result == DesktopChange.Confirmed && services.Desktops.ConfirmedArrival is { } after)
@@ -583,7 +597,7 @@ public partial class MainWindow
                 return;
             }
             services.Desktops.Close();
-            if (window is null && displayed is not null) services.Desktops.InvalidateRailAction(displayed, target, prepend);
+            if (window is null && displayed is not null) services.Desktops.InvalidateRailAction(displayed, target, action);
             foreach (var view in views) view.RenderVirtualDesktopStrip();
             if (window is not null) ReportMoveError(error, desktopAction: true);
             else

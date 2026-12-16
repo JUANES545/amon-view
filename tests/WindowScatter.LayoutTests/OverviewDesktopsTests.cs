@@ -1258,6 +1258,95 @@ public class OverviewDesktopsTests
         Assert.False(provider.CanSwitchTo(before, metadata.Target));
     }
 
+    [Theory]
+    [InlineData(0, 0, 1)]
+    [InlineData(1, 1, 0)]
+    [InlineData(2, 2, 1)]
+    [InlineData(1, 0, 1)]
+    [InlineData(0, 2, 1)]
+    public async Task CloseUsesOneExplicitNeighborAndPreservesTheRest(int active, int remove, int neighbor)
+    {
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Close | DesktopCapabilities.Create };
+        Guid[] ids = [provider.Source, Guid.NewGuid(), provider.Target];
+        provider.Read = Task.FromResult(new DesktopRead(new(ids, ids[active], "before"), null));
+        var state = new OverviewDesktopState(provider);
+        var owner = Task.FromResult(new DesktopSurfaceLocation(null, true));
+        Assert.True(await state.PublishOpeningAsync(state.PrepareOpening()!, owner, () => true,
+            _ => Task.CompletedTask, () => throw new InvalidOperationException()));
+        Assert.True(state.RailCapabilities(true).HasFlag(DesktopCapabilities.Close));
+        Assert.False(state.RailCapabilities(false).HasFlag(DesktopCapabilities.Close));
+        var ticket = state.DisplaySnapshot!;
+        Assert.Equal(ids[neighbor], ticket.CloseNeighbor(ids[remove]));
+        Task<bool> Origin() => Task.FromResult(true);
+        var action = state.CloseDesktopAsync(ticket, ids[remove], 7, Origin, 5000);
+        Assert.Equal(DesktopCapabilities.Close, state.PendingAction);
+        Assert.Null(await state.CloseDesktopAsync(ticket, ids[neighbor], 8, Origin, 5000));
+        Assert.Null(await state.CreateAsync(ticket, 8, Origin));
+        var after = new DesktopSnapshot(ids.Where(id => id != ids[remove]).ToArray(),
+            ids[active == remove ? neighbor : active], "after");
+        provider.Read = Task.FromResult(new DesktopRead(after, null));
+        provider.Completion.SetResult(DesktopChange.Confirmed);
+        Assert.Equal(DesktopChange.Confirmed, await action);
+        Assert.Equal(ids[remove], provider.Closed);
+        Assert.Equal(active == remove, state.ConfirmedArrival != null);
+        Assert.True(after.Matches((state.ConfirmedArrival ?? state.DisplaySnapshot)!));
+        await state.OpenAsync();
+        Assert.Null(await state.CloseDesktopAsync(state.DisplaySnapshot!, after.Ordered[0], 7, Origin, 5000));
+        Assert.Equal(1, provider.Actions);
+    }
+
+    [Theory]
+    [InlineData("last")]
+    [InlineData("missing")]
+    [InlineData("disabled")]
+    [InlineData("stale ticket")]
+    [InlineData("changed order")]
+    [InlineData("lost focus")]
+    [InlineData("dismissed")]
+    public async Task CloseRejectsUnsafeTargetsBeforeProviderDispatch(string reason)
+    {
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List |
+            (reason == "disabled" ? 0 : DesktopCapabilities.Close) };
+        if (reason == "last") provider.Read = Task.FromResult(new DesktopRead(new([provider.Source], provider.Source, "one"), null));
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var ticket = state.Snapshot!;
+        if (reason == "stale ticket") ticket = ticket with { };
+        if (reason == "changed order") provider.Read = Task.FromResult(new DesktopRead(ticket with { Ordered = [provider.Target, provider.Source] }, null));
+        var task = state.CloseDesktopAsync(ticket, reason == "missing" ? Guid.NewGuid() : provider.Source, 7, () =>
+        {
+            if (reason == "dismissed") state.Close();
+            return Task.FromResult(reason != "lost focus");
+        }, 500);
+        Assert.True(task.IsCompleted);
+        Assert.NotEqual(DesktopChange.Confirmed, await task);
+        Assert.Equal(0, provider.Actions);
+    }
+
+    [Fact]
+    public async Task WrongCloseReadbackCannotEnableAnotherRemovalOrFollowAnUnrelatedDesktop()
+    {
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Close };
+        var other = Guid.NewGuid();
+        provider.Read = Task.FromResult(new DesktopRead(new([provider.Source, provider.Target, other], provider.Target, "before"), null));
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var before = state.Snapshot!;
+        var request = state.CloseDesktopAsync(before, provider.Target, 7, () => Task.FromResult(true), 500);
+        var after = new DesktopSnapshot([provider.Source, other], provider.Source, "after");
+        provider.Read = Task.FromResult(new DesktopRead(after with { Active = other }, null));
+        provider.Completion.SetResult(DesktopChange.Confirmed);
+        Assert.Equal(DesktopChange.Unconfirmed, await request);
+        Assert.Null(state.DisplaySnapshot);
+        Assert.Null(state.ConfirmedArrival);
+        Assert.False(state.UpdateObservation(before));
+        Assert.False(state.UpdateObservation(after with { Ordered = [other, provider.Source] }));
+        Assert.False(state.UpdateObservation(after with { Ordered = [provider.Source, provider.Target] }));
+        Assert.False(state.UpdateObservation(after with { Active = other }));
+        Assert.True(state.UpdateObservation(after));
+        Assert.Equal(1, provider.Actions);
+    }
+
     private sealed class TestProvider : IOverviewDesktops
     {
         internal readonly Guid Source = Guid.NewGuid();
@@ -1265,6 +1354,7 @@ public class OverviewDesktopsTests
         internal TaskCompletionSource<DesktopChange> Completion = new();
         internal WindowActivationTarget? Window;
         internal Guid? SwitchTarget;
+        internal Guid? Closed;
         internal int Actions;
         internal int Prepends;
         internal Task<DesktopRead>? Read;
@@ -1293,6 +1383,12 @@ public class OverviewDesktopsTests
         public Task<DesktopChange> PrependAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground)
         {
             Prepends++;
+            return Completion.Task;
+        }
+        public Task<DesktopChange> CloseDesktopAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation, IntPtr expectedForeground)
+        {
+            Closed = target;
+            Actions++;
             return Completion.Task;
         }
         public Task<DesktopChange> CreateAsync(DesktopSnapshot snapshot, CancellationToken cancellation,

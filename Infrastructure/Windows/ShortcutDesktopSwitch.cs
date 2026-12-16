@@ -29,12 +29,12 @@ internal sealed class ShortcutDesktopSwitch(
         : this(metadata, GetForegroundWindow, GetAsyncKeyState, SendInput, locateForeground: hwnd => CurrentVirtualDesktop.ReadId(hwnd)) { }
 #endif
 
-    private volatile DesktopCapabilities creation = DesktopCapabilities.Create;
+    private volatile DesktopCapabilities verifiedActions;
 #if AMON_PRODUCTION
-    private readonly DesktopPrepend prepend = new();
+    private readonly VerifiedDesktopActions shell = new();
 #endif
     public DesktopCapabilities Capabilities => Volatile.Read(ref permission) == Disabled || Volatile.Read(ref cleanupFailed) != 0
-        ? DesktopCapabilities.List : DesktopCapabilities.List | DesktopCapabilities.Switch | creation;
+        ? DesktopCapabilities.List : DesktopCapabilities.List | DesktopCapabilities.Switch | DesktopCapabilities.Create | verifiedActions;
 
     internal void SetEnabled(bool value)
     {
@@ -55,9 +55,10 @@ internal sealed class ShortcutDesktopSwitch(
 #if AMON_PRODUCTION
         if (read?.Snapshot is { } snapshot && Volatile.Read(ref permission) == Enabled && send == null)
         {
-            await prepend.CheckAsync(snapshot).ConfigureAwait(false);
-            creation = prepend.AvailableFor(snapshot) && snapshot.Ordered.Length < 128
-                ? DesktopCapabilities.Create | DesktopCapabilities.Prepend : DesktopCapabilities.Create;
+            await shell.CheckAsync(snapshot).ConfigureAwait(false);
+            verifiedActions = !shell.AvailableFor(snapshot) ? 0 :
+                (snapshot.Ordered.Length < 128 ? DesktopCapabilities.Prepend : 0) |
+                (snapshot.Ordered.Length > 1 ? DesktopCapabilities.Close : 0);
         }
 #endif
         return read ?? new(null, "Windows did not return desktop metadata in time.");
@@ -75,9 +76,16 @@ internal sealed class ShortcutDesktopSwitch(
         => DispatchAsync(snapshot, null, cancellation, expectedForeground);
 
 #if AMON_PRODUCTION
-    public async Task<DesktopChange> PrependAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground)
+    public Task<DesktopChange> PrependAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground) =>
+        DispatchVerifiedAsync(snapshot, null, cancellation, expectedForeground);
+
+    public Task<DesktopChange> CloseDesktopAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation, IntPtr expectedForeground) =>
+        DispatchVerifiedAsync(snapshot, target, cancellation, expectedForeground);
+
+    private async Task<DesktopChange> DispatchVerifiedAsync(DesktopSnapshot snapshot, Guid? close, CancellationToken cancellation, IntPtr expectedForeground)
     {
-        if (cancellation.IsCancellationRequested || !Capabilities.HasFlag(DesktopCapabilities.Prepend) || expectedForeground == 0 ||
+        var action = close == null ? DesktopCapabilities.Prepend : DesktopCapabilities.Close;
+        if (cancellation.IsCancellationRequested || !Capabilities.HasFlag(action) || expectedForeground == 0 ||
             Interlocked.CompareExchange(ref permission, Dispatching, Enabled) != Enabled) return DesktopChange.Rejected;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(2));
@@ -93,9 +101,10 @@ internal sealed class ShortcutDesktopSwitch(
                         !CurrentVirtualDesktop.ReadId(expectedForeground).Corroborates(snapshot.Active)) return false;
                     for (int key = 0x08; key <= 0xFE; key++)
                         if (keyState(key) < 0) return false;
-                    return foreground() == expectedForeground && RustWindowActions.amon_window_identity(expectedForeground) == identity;
+                    return Volatile.Read(ref permission) == Dispatching && Volatile.Read(ref cleanupFailed) == 0 &&
+                        foreground() == expectedForeground && RustWindowActions.amon_window_identity(expectedForeground) == identity;
                 }
-                return prepend.Create(snapshot, Origin, token);
+                return shell.Dispatch(snapshot, close, Origin, token);
             }
             finally { Volatile.Write(ref permission, Enabled); }
         });

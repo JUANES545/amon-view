@@ -487,6 +487,68 @@ public class DesktopButtonTests
     });
 
     [Fact]
+    public void CloseIsIndependentOfThePictureAndCannotOutliveItsCardOrAliasEdit() => RunSta(() =>
+    {
+        using var source = new System.Windows.Interop.HwndSource(new("Close rail fixture") { WindowStyle = 0 });
+        var host = new Canvas(); source.RootVisual = host;
+        var strip = new VirtualDesktopStrip { BeginEdit = () => true };
+        host.Children.Add(strip);
+        Guid[] ids = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+        var snapshot = new DesktopSnapshot(ids, ids[1], "fixture");
+        int count = 0;
+        const DesktopCapabilities access = DesktopCapabilities.List | DesktopCapabilities.Close | DesktopCapabilities.Switch |
+            DesktopCapabilities.Create | DesktopCapabilities.Prepend;
+        void Paint(DesktopSnapshot list, DesktopCapabilities caps = access, bool pending = false)
+        {
+            strip.RenderForOverview(list, caps, pending, (_, _) => throw new Exception("Switched instead of closing"),
+                (_, _) => true, _ => throw new Exception("Created instead of closing"), pending ? ids[1] : null,
+                ids.ToDictionary(id => id, id => new DesktopLabel(id == ids[1] ? "Work" : "Other", 1, 0)),
+                DesktopRailButton.Green, null, _ => throw new Exception("Prepended instead of closing"), false,
+                (s, id) => { Assert.Same(snapshot, s); Assert.Equal(ids[1], id); count++; return Task.CompletedTask; }, pending);
+            Position(strip, 1280, 0);
+            host.Measure(new(1280, 700)); host.Arrange(new Rect(0, 0, 1280, 700)); host.UpdateLayout();
+        }
+        Paint(snapshot);
+        var tiles = strip.Cards.Children.Cast<DesktopTile>().ToArray();
+        var close = tiles[1].CloseButton!;
+        Assert.True(close.IsTabStop && close.IsHitTestVisible && close.ActualWidth == 28);
+        Assert.False(tiles[0].CloseButton!.IsHitTestVisible);
+        Assert.Equal(0, tiles[0].CloseButton!.Opacity);
+        Assert.Same(close, host.InputHitTest(close.TranslatePoint(new(14, 14), host)));
+        Assert.True(close.TranslatePoint(new(28, 28), tiles[1]).Y <= tiles[1].NameButton.TranslatePoint(new(), tiles[1]).Y);
+        var peer = UIElementAutomationPeer.CreatePeerForElement(close)!;
+        Assert.Equal("Close desktop: Work", peer.GetName());
+        Assert.Contains("Other", peer.GetHelpText());
+        var invoke = Assert.IsAssignableFrom<IInvokeProvider>(peer.GetPattern(PatternInterface.Invoke));
+        invoke.Invoke();
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.Equal(1, count);
+        invoke.Invoke();
+        tiles[0].NameButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        strip.Editing!.Input.Text = "Unsaved";
+        Assert.All(tiles, t => Assert.False(t.CloseButton!.IsVisible));
+        close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("Unsaved", strip.Editing.Input.Text);
+        strip.CancelEdit();
+        host.UpdateLayout();
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.Equal(1, count);
+        invoke.Invoke();
+        Paint(snapshot, pending: true);
+        Assert.False(close.IsEnabled);
+        Assert.False(tiles[1].Face.IsWaiting);
+        Assert.Equal("Closing desktop", AutomationProperties.GetItemStatus(close));
+        Paint(snapshot, access & ~DesktopCapabilities.Close);
+        Assert.All(strip.Cards.Children.Cast<DesktopTile>(), t => Assert.Null(t.CloseButton));
+        Assert.True(strip.HasCreate && strip.HasPrepend);
+        Paint(new([ids[1]], ids[1], "last"));
+        Assert.Null(((DesktopTile)strip.Cards.Children[0]).CloseButton);
+        close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.Equal(1, count);
+    });
+
+    [Fact]
     public void FullInventorySearchAndUltrawideAlterTheActualRequiredBand() => RunSta(() =>
     {
         var strip = new VirtualDesktopStrip();

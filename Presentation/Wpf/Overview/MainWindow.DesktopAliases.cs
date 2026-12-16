@@ -84,6 +84,7 @@ public partial class MainWindow
             desktopLabels == null || !views.Any(v => ReferenceEquals(v.virtualDesktopStrip, rail) && v.IsRailOrigin(Win32Interop.GetForegroundWindow()))) return false;
         CancelDesktopEdit();
         editingRail = rail;
+        foreach (var view in views) view.virtualDesktopStrip?.SetCloseSuppressed(true);
         return true;
     }
 
@@ -91,6 +92,8 @@ public partial class MainWindow
     {
         var editor = editingRail;
         editingRail = null;
+        if (editor != null)
+            foreach (var view in views) view.virtualDesktopStrip?.SetCloseSuppressed(false);
         if (editor?.Editing == null) return false;
         editor.CancelEdit();
         return true;
@@ -202,15 +205,28 @@ public partial class MainWindow
             sender is UIElement surface && PresentationSource.FromVisual(surface) != null)
         {
             var point = surface.PointToScreen(e.GetPosition(surface));
-            doubleClick |= (point - last.Point).Length <= 7 * currentDpiScale;
+            if ((point - last.Point).Length <= 7 * currentDpiScale)
+            {
+                e.Handled = coordinator.swallowAliasUp = true;
+                return;
+            }
         }
         var draft = coordinator.editingRail?.Editing;
         if (!doubleClick && draft == null) return;
         for (DependencyObject? v = e.OriginalSource as DependencyObject; v is Visual; v = VisualTreeHelper.GetParent(v))
         {
             if (v == draft?.Input) return;
+            if (v is DesktopCloseButton)
+            {
+                if (doubleClick || draft != null || coordinator.savingAlias)
+                    e.Handled = coordinator.swallowAliasUp = true;
+                return;
+            }
             if (v is DesktopRailButton button)
             {
+                if (draft != null && button.Parent is DesktopTile { CloseButton: { } close } card &&
+                    new Rect(close.Margin.Left, close.Margin.Top, close.Width, close.Height).Contains(e.GetPosition(card)))
+                { e.Handled = coordinator.swallowAliasUp = true; return; }
                 if (button.IsAdd && draft != null)
                 { coordinator.CancelDesktopEdit(); e.Handled = coordinator.swallowAliasUp = true; return; }
                 if (doubleClick || !button.Actionable || coordinator.savingAlias || coordinator.editingRail?.CommitBlocked == true)

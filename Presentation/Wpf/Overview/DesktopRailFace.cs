@@ -12,6 +12,8 @@ namespace WindowScatter;
 internal class RailActionButton : Button
 {
     internal Func<bool>? Available { get; set; }
+    internal Action<Point>? PointerInvoke { get; set; }
+    private Point? releasePoint;
     private int revision;
     internal void RevokeInvoke() => revision++;
     internal RailActionButton()
@@ -27,7 +29,15 @@ internal class RailActionButton : Button
         if (IsMouseCaptured && PresentationSource.FromVisual(this)?.RootVisual is UIElement root &&
             (root.InputHitTest(e.GetPosition(root)) is not Visual hit || hit != this && !IsAncestorOf(hit)))
             ReleaseMouseCapture();
-        base.OnMouseLeftButtonUp(e);
+        releasePoint = PointerInvoke != null && IsVisible && PresentationSource.FromVisual(this) != null
+            ? PointToScreen(e.GetPosition(this)) : null;
+        try { base.OnMouseLeftButtonUp(e); }
+        finally { releasePoint = null; }
+    }
+    protected override void OnClick()
+    {
+        if (releasePoint is { } point) PointerInvoke?.Invoke(point);
+        base.OnClick();
     }
     protected override AutomationPeer OnCreateAutomationPeer() => new ActionPeer(this);
     private sealed class ActionPeer(RailActionButton owner) : ButtonAutomationPeer(owner), IInvokeProvider
@@ -84,8 +94,6 @@ internal sealed class DesktopRailButton : RailActionButton
     internal Brush Accent => Colors.Accent;
     internal Rect Aperture { get; private set; } = Rect.Empty;
     internal event Action? ApertureChanged;
-    internal Action<Point>? PointerInvoke { get; set; }
-    private Point? releasePoint;
     private ImageBrush? wallpaper;
     internal Brush Backdrop => wallpaper ?? (Scene < 0 ? SharedBrushes.Surface : Landscapes.Value[Scene]);
 
@@ -103,18 +111,6 @@ internal sealed class DesktopRailButton : RailActionButton
     }
 
     internal void SetLabel(string label) => AutomationProperties.SetName(this, IsCurrent ? $"{label}, current desktop" : label);
-
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
-    {
-        releasePoint = IsVisible && PresentationSource.FromVisual(this) != null ? PointToScreen(e.GetPosition(this)) : null;
-        try { base.OnMouseLeftButtonUp(e); }
-        finally { releasePoint = null; }
-    }
-    protected override void OnClick()
-    {
-        if (releasePoint is { } point) PointerInvoke?.Invoke(point);
-        base.OnClick();
-    }
 
     internal void SetWaiting(bool waiting)
     {
@@ -226,13 +222,54 @@ internal sealed class DesktopRailButton : RailActionButton
     }
 }
 
+internal sealed class DesktopCloseButton : RailActionButton
+{
+    internal DesktopCloseButton()
+    {
+        Width = Height = 28;
+        Margin = new(3, 3, 0, 0);
+        HorizontalAlignment = HorizontalAlignment.Left;
+        VerticalAlignment = VerticalAlignment.Top;
+        Cursor = Cursors.Hand;
+        OverridesDefaultStyle = true;
+        FocusVisualStyle = null;
+        AutomationProperties.SetLiveSetting(this, AutomationLiveSetting.Polite);
+    }
+
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.Property == IsMouseOverProperty || e.Property == IsPressedProperty || e.Property == IsKeyboardFocusedProperty ||
+            e.Property == IsEnabledProperty) InvalidateVisual();
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        if (Parent is not DesktopTile tile) return;
+        var accent = tile.Face.HighContrast ? SystemColors.HighlightBrush : tile.Face.Accent;
+        dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+#if RUST_HYBRID_UI
+        RustOverviewPaint.Draw(dc, this, OverviewFace.Close, RustOverviewPaint.ButtonState(this), accent: accent);
+#else
+        var ink = tile.Face.HighContrast ? SystemColors.WindowTextBrush : SharedBrushes.Graphite;
+        var paper = tile.Face.HighContrast ? SystemColors.WindowBrush : SharedBrushes.Text;
+        var pen = DesktopRailButton.Line(ink, 1.75);
+        dc.DrawEllipse(paper, DesktopRailButton.Line(IsMouseOver ? accent : ink, IsMouseOver ? 2.5 : 1.5), new(14, 14), 12, 12);
+        dc.DrawLine(pen, new(9, 9), new(19, 19));
+        dc.DrawLine(pen, new(9, 19), new(19, 9));
+        if (IsKeyboardFocused) dc.DrawEllipse(null, new Pen(ink, 1) { DashStyle = DashStyles.Dash }, new(14, 14), 10, 10);
+#endif
+    }
+}
+
 internal sealed class DesktopTile : Grid
 {
     internal DesktopRailButton Face { get; }
     internal RailActionButton NameButton { get; }
+    internal DesktopCloseButton? CloseButton { get; }
     private readonly TextBlock caption;
     internal TextBox? Editor { get; private set; }
-    internal DesktopTile(DesktopRailButton face)
+    internal DesktopTile(DesktopRailButton face, bool canClose = false)
     {
         Face = face;
         Background = Brushes.Transparent;
@@ -247,6 +284,12 @@ internal sealed class DesktopTile : Grid
             Cursor = Cursors.IBeam, Background = Brushes.Transparent, BorderThickness = new(0), FocusVisualStyle = null,
             Template = NameTemplate.Value };
         SetRow(NameButton, 1); Children.Add(NameButton);
+        if (canClose)
+        {
+            CloseButton = new();
+            Children.Add(CloseButton);
+            Refresh();
+        }
         MouseEnter += (_, _) => Refresh(); MouseLeave += (_, _) => Refresh();
         IsKeyboardFocusWithinChanged += (_, _) => Refresh();
     }
@@ -262,13 +305,23 @@ internal sealed class DesktopTile : Grid
           </Trigger></ControlTemplate.Triggers>
         </ControlTemplate>
         """));
-    internal void Refresh() { Face.InvalidateVisual(); InvalidateVisual(); }
+    internal void Refresh()
+    {
+        Face.InvalidateVisual(); InvalidateVisual();
+        if (CloseButton is not { } close) return;
+        bool show = Face.IsCurrent || IsMouseOver || IsKeyboardFocusWithin;
+        if (!show && close.IsHitTestVisible) close.RevokeInvoke();
+        close.IsHitTestVisible = show;
+        close.Opacity = show ? 1 : 0;
+        close.InvalidateVisual();
+    }
     internal bool IsInertPicture(Point point) => !Face.Actionable && point.Y >= 0 && point.Y < RowDefinitions[0].ActualHeight;
     internal void SetName(string name)
     {
         caption.Text = name;
         Face.SetLabel(name);
         AutomationProperties.SetName(NameButton, $"Rename {name}");
+        if (CloseButton != null) AutomationProperties.SetName(CloseButton, $"Close desktop: {name}");
     }
     internal void Place(DesktopRailPlacement p, double font)
     {
