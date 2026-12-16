@@ -16,8 +16,15 @@ internal sealed class DesktopCarry(DesktopSnapshot source, WindowActivationTarge
     private bool finished;
     private long deadline;
     private const int TimeoutMs = 1200;
+    private volatile bool switching;
 
     internal int Remaining(long now) => Pending == null ? TimeoutMs : (int)Math.Clamp(deadline - now, 0, TimeoutMs);
+
+    // The native worker opens this window only at SwitchDesktop or on observing the exact neighbor.
+    internal void Switching() => switching = true;
+    internal bool InHandoff => switching && !finished && Pending != null;
+    internal bool CanRecoverCapture(bool held, bool competing, nint foreground, nint owner) =>
+        InHandoff && held && !Released && !competing && (foreground == 0 || foreground == owner);
 
     internal static CarryAction Decide(Guid source, DesktopSnapshot before, Guid? neighbor, DesktopSnapshot current)
     {
@@ -67,6 +74,7 @@ internal sealed class DesktopCarry(DesktopSnapshot source, WindowActivationTarge
             return false;
         }
         Current = observed!;
+        switching = false;
         Pending = null;
         return true;
     }

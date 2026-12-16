@@ -15,6 +15,11 @@ namespace WindowScatter
         private readonly Func<WindowActivationTarget> capturePointerWindow;
         private bool wasRecording;
         private readonly HashSet<int> pressedKeys = new(), suppressedKeys = new();
+        // Negative means the physical up has reached the hook, not necessarily GetAsyncKeyState yet.
+        private int carryArrow;
+        internal int CarryArrow => Math.Max(0, Volatile.Read(ref carryArrow));
+        internal bool ReleasingCarryArrow(int key) => Volatile.Read(ref carryArrow) == -key;
+        internal void EndCarry() => Volatile.Write(ref carryArrow, 0);
 
         public OverviewShortcutInput(ScatterInteraction interaction, Func<WindowActivationTarget> captureForeground,
             Func<WindowActivationTarget> capturePointerWindow)
@@ -44,6 +49,11 @@ namespace WindowScatter
         {
             // Injected input passes through; it must not release or latch a physical shortcut.
             if (injected) return new(false, false, false, modifiers.Modifiers, default);
+            if (key is 0x25 or 0x27)
+            {
+                if (down) Interlocked.CompareExchange(ref carryArrow, 0, -key);
+                else Interlocked.CompareExchange(ref carryArrow, -key, key);
+            }
             if (recording)
             {
                 if (!wasRecording) recordingModifiers.Clear();
@@ -78,6 +88,7 @@ namespace WindowScatter
                 modifiers.Modifiers == 0x09 && key is 0x25 or 0x27 &&
                 carry?.Invoke(key == 0x25 ? DesktopHopDirection.Left : DesktopHopDirection.Right) == true))
             {
+                if (key is 0x25 or 0x27) Volatile.Write(ref carryArrow, key);
                 suppressedKeys.Add(key);
                 return new(true, false, false, modifiers.Modifiers, default);
             }

@@ -149,6 +149,19 @@ namespace WindowScatter
             {
                 if (ReferenceEquals(e.OriginalSource, chromeWindow)) coordinator.CarryCaptureLost(this);
             };
+            chromeWindow.SourceInitialized += (_, _) =>
+            {
+                // WPF can report a null Mouse.Captured even when another HWND took Win32 capture.
+                if (PresentationSource.FromVisual(chromeWindow) is HwndSource source)
+                    source.AddHook((nint hwnd, int msg, nint wParam, nint lParam, ref bool handled) =>
+                    {
+                        const int CaptureChanged = 0x0215;
+                        if (msg == CaptureChanged && lParam != 0 && lParam != hwnd &&
+                            coordinator.carry is { Started: true } gesture && gesture.Owner == this)
+                            coordinator.CancelDrag();
+                        return 0;
+                    });
+            };
 #endif
             SearchPanel.SizeChanged += (_, _) => LayoutVirtualDesktopStrip(chromeWindow.ActualWidth);
             chromeWindow.SizeChanged += (_, e) => LayoutSearchPanel(e.NewSize.Width, e.NewSize.Height);

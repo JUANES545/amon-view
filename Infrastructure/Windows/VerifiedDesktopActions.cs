@@ -137,7 +137,7 @@ internal sealed class VerifiedDesktopActions
     }
 
     internal static (DesktopChange Status, DesktopSnapshot? After) Carry(CarrySource pin, DesktopSnapshot before,
-        Guid? neighbor, Func<Guid, bool> origin, CancellationToken cancellation)
+        Guid? neighbor, Func<Guid, bool> origin, Action switching, CancellationToken cancellation)
     {
         bool sent = false;
         try
@@ -151,19 +151,39 @@ internal sealed class VerifiedDesktopActions
                 state.Matches(final) && !cancellation.IsCancellationRequested;
             bool AtNeighbor(DesktopSnapshot state) => neighbor is { } target &&
                 AdjacentDesktopHop.Confirm(before, target, state) == DesktopChange.Confirmed;
-            if (Read(manager) is not { } current) return rejected;
-            var action = DesktopCarry.Decide(pin.Desktop, before, neighbor, current);
-            if (action == CarryAction.Reject ||
-                ResolveMove(manager, current, pin.Window, pin) is not { } source) return rejected;
-            if (action != CarryAction.Observe)
+            var current = Read(manager);
+            // COM and Explorer can disagree for a frame if Windows switched first.
+            // After that ambiguity only accept the requested arrival, never issue a switch.
+            if (current == null && neighbor.HasValue)
             {
+                for (int attempt = 0; attempt < 10 && current == null && !cancellation.IsCancellationRequested; attempt++)
+                {
+                    Thread.Sleep(15);
+                    current = Read(manager);
+                }
+                if (current == null || !AtNeighbor(current)) return rejected;
+            }
+            if (current == null) return rejected;
+            var action = DesktopCarry.Decide(pin.Desktop, before, neighbor, current);
+            if (action == CarryAction.Reject) return rejected;
+            MoveSource? source = null;
+            if (action == CarryAction.Observe) switching();
+            else
+            {
+                source = ResolveMove(manager, current, pin.Window, pin);
+                if (source == null) return rejected;
                 var to = source.Desktops[Array.IndexOf(current.Ordered, neighbor ?? current.Active)];
                 if (to.GetId() != (neighbor ?? current.Active) || !Ready(current) ||
                     !source.Unique(current, pin.Window, pin.Desktop) ||
                     !CurrentVirtualDesktop.AssignedTo(pin.Window, pin.Desktop, pin.Desktop != current.Active) ||
                     !Ready(current)) return rejected;
                 sent = true;
-                if (action == CarryAction.Switch) manager.SwitchDesktop(to);
+                if (action == CarryAction.Switch)
+                {
+                    switching();
+                    if (cancellation.IsCancellationRequested) return rejected;
+                    manager.SwitchDesktop(to);
+                }
                 else manager.MoveViewToDesktop(source.View, to);
             }
 
@@ -177,7 +197,8 @@ internal sealed class VerifiedDesktopActions
                     Guid assigned = neighbor.HasValue ? pin.Desktop : before.Active;
                     if ((!neighbor.HasValue || AtNeighbor(after)) &&
                         CurrentVirtualDesktop.AssignedTo(pin.Window, assigned, assigned != after.Active) &&
-                        source.Unique(after, pin.Window, assigned) && Ready(after))
+                        (source ??= ResolveMove(manager, after, pin.Window, pin)) is { } verified &&
+                        verified.Unique(after, pin.Window, assigned) && Ready(after))
                         return (DesktopChange.Confirmed, after);
                 }
                 Thread.Sleep(15);

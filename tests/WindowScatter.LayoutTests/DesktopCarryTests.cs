@@ -10,6 +10,95 @@ public sealed class DesktopCarryTests
     private DesktopCarry Start() => new(At(0), new(7, 8, 9), 4);
 
     [Theory]
+    [InlineData(37, 1)]
+    [InlineData(39, 2)]
+    public void DispatchAcceptsOnlyThePhysicalArrowOwnedByThisPress(int arrow, int primary)
+    {
+        var input = new OverviewShortcutInput(new(), () => throw new Exception(), () => throw new Exception());
+        var held = new HashSet<int> { VK_CONTROL, VK_LCONTROL, VK_RWIN, primary, arrow };
+        bool Allowed(bool released) => ShortcutDesktopSwitch.CarryKeysClear(
+            key => held.Contains(key) ? short.MinValue : (short)0, primary, released, input);
+        input.Process(VK_LCONTROL, true, false, null);
+        input.Process(VK_RWIN, true, false, null);
+        Assert.False(Allowed(false));
+        Assert.True(input.Process(arrow, true, false, null, carry: _ => true).Suppress);
+        Assert.True(Allowed(false));
+        Assert.False(Allowed(true));
+        held.Remove(primary);
+        Assert.True(Allowed(true));
+        foreach (int other in new[] { arrow == 37 ? 39 : 37, VK_SHIFT, VK_MENU, 3 - primary, 0x41 })
+        {
+            held.Add(other);
+            Assert.False(Allowed(true));
+            held.Remove(other);
+        }
+        Assert.False(input.Process(arrow, false, false, null, injected: true).Suppress);
+        Assert.True(Allowed(true));
+        Assert.True(input.Process(arrow, false, false, null).Suppress);
+        Assert.False(Allowed(true));
+        held.Remove(arrow);
+        Assert.True(Allowed(true));
+        held.Clear();
+        Assert.True(Allowed(true));
+    }
+
+    [Fact]
+    public void CancelRevokesTheArrowExceptionButDrainsItsPhysicalRepeatAndUp()
+    {
+        var input = new OverviewShortcutInput(new(), () => throw new Exception(), () => throw new Exception());
+        input.Process(VK_LCONTROL, true, false, null);
+        input.Process(VK_LWIN, true, false, null);
+        Assert.False(input.Process(39, true, false, null, injected: true, carry: _ => throw new Exception()).Suppress);
+        Assert.Equal(0, input.CarryArrow);
+        Assert.True(input.Process(39, true, false, null, carry: _ => true).Suppress);
+        input.EndCarry();
+        Assert.True(input.Process(39, true, false, null, carry: _ => throw new Exception()).Suppress);
+        Assert.False(ShortcutDesktopSwitch.CarryKeysClear(k => k == 39 ? short.MinValue : (short)0, 1, false, input));
+        Assert.True(input.Process(39, false, false, null).Suppress);
+        Assert.False(input.Process(39, true, false, null).Suppress);
+    }
+
+    [Fact]
+    public void PhysicalUpCanPrecedeTheAsyncBitButANewPressCannotUseTheOldGesture()
+    {
+        var input = new OverviewShortcutInput(new(), () => throw new Exception(), () => throw new Exception());
+        input.Process(VK_LCONTROL, true, false, null);
+        input.Process(VK_RWIN, true, false, null);
+        Assert.True(input.Process(37, true, false, null, carry: _ => true).Suppress);
+        Assert.True(input.Process(37, false, false, null).Suppress);
+        Assert.Equal(0, input.CarryArrow);
+        int samples = 0;
+        short DelayedUp(int key) => key == 37 && ++samples < 3 ? short.MinValue : (short)0;
+        Assert.True(ShortcutDesktopSwitch.CarryKeysClear(DelayedUp, 1, true, input));
+        Assert.Equal(3, samples);
+        Assert.False(input.Process(37, true, false, null).Suppress);
+        samples = 0;
+        Assert.False(ShortcutDesktopSwitch.CarryKeysClear(DelayedUp, 1, true, input));
+        Assert.Equal(1, samples);
+    }
+
+    [Fact]
+    public void OnlyTheNativeHandoffCanRecoverAnUnclaimedCaptureWhileTheButtonStaysDown()
+    {
+        var drag = Start();
+        Assert.True(drag.Begin(Right, 0));
+        Assert.False(drag.CanRecoverCapture(true, false, 0, 7));
+        drag.Switching();
+        Assert.True(drag.CanRecoverCapture(true, false, 0, 7));
+        Assert.True(drag.CanRecoverCapture(true, false, 7, 7));
+        Assert.False(drag.CanRecoverCapture(true, true, 7, 7));
+        Assert.False(drag.CanRecoverCapture(true, false, 8, 7));
+        Assert.False(drag.CanRecoverCapture(false, false, 7, 7));
+        Assert.True(drag.Confirm(At(1), 25));
+        Assert.False(drag.CanRecoverCapture(true, false, 7, 7));
+        Assert.True(drag.Begin(Left, 40));
+        Assert.False(drag.InHandoff);
+        drag.Switching();
+        drag.Cancel();
+        Assert.False(drag.CanRecoverCapture(true, false, 0, 7));
+    }
+
+    [Theory]
     [InlineData(VK_LWIN, VK_RCONTROL)]
     [InlineData(VK_RWIN, VK_LCONTROL)]
     public void OnlyExactPhysicalStrokesAreOwnedAndEachArrowNeedsItsOwnRelease(int win, int ctrl)

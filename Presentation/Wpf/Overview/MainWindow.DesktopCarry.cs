@@ -35,7 +35,7 @@ public partial class MainWindow
     private bool gridWithdrawn;
     private Border? carryOutline;
     private bool Carrying => carry is { Started: true };
-    private bool AwaitingCarryFocus => carry?.Route.Pending != null && GetForegroundWindow() == 0;
+    private bool AwaitingCarryFocus => carry?.Route.InHandoff == true && GetForegroundWindow() == 0;
     private static bool PrimaryHeld => GetAsyncKeyState(System.Windows.Forms.SystemInformation.MouseButtonsSwapped ? 2 : 1) < 0;
 
     private void PrepareCarry(MainWindow owner)
@@ -64,7 +64,8 @@ public partial class MainWindow
     private bool QueueCarry(DesktopHopDirection direction)
     {
         if (!PrimaryHeld) return false;
-        if (carry is not { } gesture || !CarryCurrent(gesture) || gesture.Route.Released ||
+        if (carry is not { } gesture || gesture.Route.Released || gesture.Lifetime.IsCancellationRequested ||
+            !CarryCurrent(gesture) ||
             gesture.Pin is { IsCompletedSuccessfully: true, Result: null } ||
             !(dragCapture?.IsMouseCaptured == true || gesture.Owner.chromeWindow.IsMouseCaptured))
         {
@@ -88,20 +89,22 @@ public partial class MainWindow
     {
         if (carry is not { Started: true } gesture || GetForegroundWindow() != gesture.Foreground && !AwaitingCarryFocus)
             return false;
-        gesture.Lifetime.Cancel();
+        _ = gesture.Lifetime.CancelAsync();
         Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() => { if (carry == gesture) CancelDrag(); }));
         return true;
     }
 
     private void CarryFocusLost(MainWindow view)
     {
-        if (Carrying && carry?.Owner == view && !AwaitingCarryFocus) CancelDrag();
+        if (carry is not { Started: true } gesture || gesture.Owner != view) return;
+        nint foreground = GetForegroundWindow();
+        if (!gesture.Route.InHandoff || foreground != 0 && foreground != gesture.Foreground) CancelDrag();
     }
 
     private void CarryCaptureLost(MainWindow view)
     {
         if (carry is not { Started: true } gesture || gesture.Owner != view) return;
-        if (AwaitingCarryFocus && Mouse.Captured == null && PrimaryHeld)
+        if (gesture.Route.CanRecoverCapture(PrimaryHeld, Mouse.Captured != null, GetForegroundWindow(), gesture.Foreground))
             gesture.RecoverCapture = true;
         else CancelDrag();
     }
@@ -201,10 +204,10 @@ public partial class MainWindow
             return location.Corroborates(active) && location.CurrentWithoutId != gesture.Exact &&
                 MonitorHelper.SameTopology(topology, MonitorHelper.GetMonitors()) &&
                 !Volatile.Read(ref sessionLocked) && !Volatile.Read(ref sessionDisconnected) &&
-                Volatile.Read(ref desktopCardNotifications);
+                Volatile.Read(ref desktopCardNotifications) && !gesture.Lifetime.IsCancellationRequested;
         }
         return await services.DesktopSwitch.CarryAsync(pin, route.Current, route.Pending,
-            gesture.Foreground, Verify, budget.Token);
+            gesture.Foreground, Verify, shortcutInput, route.Switching, budget.Token);
     }
 
     private void WithdrawCarryGrid()
@@ -231,7 +234,7 @@ public partial class MainWindow
         if (carry != gesture) return;
         try
         {
-            if (!CarryCurrent(gesture)) { CancelDrag(); return; }
+            if (gesture.Lifetime.IsCancellationRequested || !CarryCurrent(gesture)) { CancelDrag(); return; }
             if (dragCapture != null)
             {
                 // The originating border will be destroyed when we replace the grid.
@@ -368,6 +371,7 @@ public partial class MainWindow
         gesture.Lifetime.Dispose();
         gesture.Route.Cancel();
         if (!gesture.Started) return;
+        shortcutInput.EndCarry();
         foreach (var view in views)
         {
             if (view.carryOutline == null) continue;

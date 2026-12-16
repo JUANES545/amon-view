@@ -30,6 +30,29 @@ internal sealed class ShortcutDesktopSwitch(
 #endif
 
     private volatile DesktopCapabilities verifiedActions;
+
+    // The hook owns the initiating arrow until its physical key-up, even on a quick mouse release.
+    internal static bool CarryKeysClear(Func<int, short> state, int primary, bool released, OverviewShortcutInput input)
+    {
+        for (int key = 1; key <= 0xFE; key++)
+        {
+            if (key is VK_CONTROL or VK_LCONTROL or VK_RCONTROL or VK_LWIN or VK_RWIN ||
+                !released && key == primary || key is Left or Right && key == input.CarryArrow)
+                continue;
+            if (state(key) >= 0) continue;
+            // WH_KEYBOARD_LL runs before Windows updates the async bit. Wait only on the worker,
+            // only for the owned key-up, and never accept a still-down or newly pressed key.
+            if (!input.ReleasingCarryArrow(key)) return false;
+            for (int i = 0; ; i++)
+            {
+                if (i == 4 || !input.ReleasingCarryArrow(key)) return false;
+                Thread.Sleep(1);
+                if (state(key) >= 0) break;
+            }
+        }
+        return true;
+    }
+
 #if AMON_PRODUCTION
     private readonly VerifiedDesktopActions shell = new();
     internal bool CanMove(DesktopSnapshot snapshot, WindowActivationTarget window) =>
@@ -50,7 +73,7 @@ internal sealed class ShortcutDesktopSwitch(
 
     internal async Task<(DesktopChange Status, DesktopSnapshot? After)> CarryAsync(VerifiedDesktopActions.CarrySource pin,
         DesktopSnapshot before, Guid? neighbor, nint expectedForeground, Func<Guid, bool> verifySurfaces,
-        CancellationToken cancellation)
+        OverviewShortcutInput input, Action switching, CancellationToken cancellation)
     {
         if (expectedForeground == 0 || cancellation.IsCancellationRequested || send != null ||
             !Capabilities.HasFlag(DesktopCapabilities.Move) || foreground() != expectedForeground ||
@@ -65,18 +88,11 @@ internal sealed class ShortcutDesktopSwitch(
                 bool Origin(Guid active)
                 {
                     if (identity.ProcessId != Environment.ProcessId || identity.ThreadId == 0 || !verifySurfaces(active)) return false;
-                    // Only the initiating chord and (during a hop) the primary button may remain down.
-                    for (int key = 1; key <= 0xFE; key++)
-                    {
-                        if (key is VK_CONTROL or VK_LCONTROL or VK_RCONTROL or VK_LWIN or VK_RWIN ||
-                            neighbor.HasValue && key == primary)
-                            continue;
-                        if (keyState(key) < 0) return false;
-                    }
-                    return Volatile.Read(ref permission) == Dispatching && Volatile.Read(ref cleanupFailed) == 0 &&
+                    return CarryKeysClear(keyState, primary, !neighbor.HasValue, input) &&
+                        Volatile.Read(ref permission) == Dispatching && Volatile.Read(ref cleanupFailed) == 0 &&
                         foreground() == expectedForeground && RustWindowActions.amon_window_identity(expectedForeground) == identity;
                 }
-                return VerifiedDesktopActions.Carry(pin, before, neighbor, Origin, cancellation);
+                return VerifiedDesktopActions.Carry(pin, before, neighbor, Origin, switching, cancellation);
             }
             finally { Volatile.Write(ref permission, Enabled); }
         });
