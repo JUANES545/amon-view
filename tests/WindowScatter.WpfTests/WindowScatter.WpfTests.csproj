@@ -40,6 +40,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <Compile Include="../../Presentation/Wpf/Overview/OverviewChromeWindow.cs" Link="OverviewChromeWindow.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/VirtualDesktopStrip.cs" Link="VirtualDesktopStrip.cs" />
+    <Compile Include="..\..\Presentation\Wpf\Overview\VirtualDesktopStrip.Reorder.cs" Link="VirtualDesktopStrip.Reorder.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/DesktopRailFace.cs" Link="DesktopRailFace.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/DesktopRailPlacement.cs" Link="DesktopRailPlacement.cs" />
     <Page Include="../../Presentation/Wpf/Overview/DesktopLandscapes.xaml" Link="Presentation/Wpf/Overview/DesktopLandscapes.xaml" />

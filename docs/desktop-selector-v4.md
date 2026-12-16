@@ -7,6 +7,7 @@ The Windows 11 x64 production provider has the following capabilities. The build
 | List and highlight current | A consistent ordered GUID list containing the active GUID. No visible rail when unavailable. |
 | Switch | One adjacent desktop, from a current Overview snapshot and eligible foreground, followed by readback. |
 | Move and follow | An explicit drop on another picture or a destination from the selected window's move menu. No adjacency restriction. |
+| Reorder | One verified `MoveDesktop` call for an existing GUID. The active desktop and the relative order of all other desktops must stay the same. |
 | Create | The right `+` requests one desktop through the existing Windows shortcut. Windows chooses the insertion point. |
 | Create at the far left | The optional left `+` requires a verified shell and a matching ordered list. The new GUID must be first and active, with all prior GUIDs in their original order. |
 | Rename | Local SQLite alias only. Never writes Explorer settings, renames Windows desktops or touches their windows. |
@@ -21,6 +22,14 @@ The provider compares the shell's count, ordered GUIDs and current GUID with the
 For closure the provider resolves both COM objects against the displayed list, checks their GUIDs and rereads the full list before one `RemoveDesktop(target, fallback)` call. It never switches to the target or sends a close command to a window. Confirmation requires exactly the surviving GUIDs in order and the expected active GUID. Closing an inactive desktop keeps the current desktop active. Closing the active one uses the existing Overview handoff to the fallback.
 
 The 28 DIP close button is a sibling of the picture and name. Its accessible name identifies the desktop and its help text names the fallback. Only a fully visible target accepts a close. The current card reserves space beside its DWM surface for the button. All displays share one pending operation and a double-click guard that survives reopening Overview. Editing a name hides close actions on every display.
+
+## Reordering existing desktops
+
+The same production build, console and permission checks apply. With at least two desktops, each picture accepts a drag after the Windows drag threshold. The pointer crosses the original card midpoints, independent of the animation. Only the card viewport scrolls. The strip withdraws its topmost DWM previews before moving WPF cards and restores them after verification. High contrast and reduced motion keep the insertion line without interpolating neighbors.
+
+Right-click a picture or focus it with **F6** and the arrow keys, then use **Shift+F10** or the menu key. **Move left** and **Move right** use the same operation as dropping. Escape, a lost capture or focus, a changed list or display layout, and a release outside the row or in the original slot cancel the gesture.
+
+Both displays share the pending action. The provider resolves the source GUID against the displayed order and rechecks the Overview surfaces, foreground and full list before dispatch. The destination is the final zero-based index after removing the source. Only an exact COM and Explorer readback confirms the move. Overview stays open, follows keyboard focus by GUID and recalculates default names. A mismatch triggers fresh observation, never a retry, corrective switch or automatic rollback.
 
 ## Move and follow
 

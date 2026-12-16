@@ -85,6 +85,7 @@ internal sealed class DesktopRailButton : RailActionButton
     internal bool IsCurrent { get; }
     internal bool IsAdd { get; }
     internal bool Actionable { get; }
+    internal bool Reorderable { get; set; }
     internal bool IsWaiting { get; private set; }
     internal bool Verified { get; private set; }
     internal bool? PreviewEnabled { get; set; }
@@ -113,11 +114,11 @@ internal sealed class DesktopRailButton : RailActionButton
 
     internal void SetLabel(string label) => AutomationProperties.SetName(this, IsCurrent ? $"{label}, current desktop" : label);
 
-    internal void SetWaiting(bool waiting)
+    internal void SetWaiting(bool waiting, bool reorder = false)
     {
         if (waiting == IsWaiting) return;
         IsWaiting = waiting;
-        AutomationProperties.SetItemStatus(this, waiting ? IsAdd ? "Creating desktop" : "Switching desktop" : "");
+        AutomationProperties.SetItemStatus(this, waiting ? IsAdd ? "Creating desktop" : reorder ? "Moving desktop" : "Switching desktop" : "");
     }
 
     internal void Place(double width, double height)
@@ -156,6 +157,7 @@ internal sealed class DesktopRailButton : RailActionButton
             Verified ? verifiedEmpty ? "Verified empty desktop" : "Live preview" :
             PreviewEnabled == true ? "Window previews unavailable" :
             wallpaper != null ? "Assigned wallpaper" : "Preview unavailable";
+        if (Reorderable) source += ". Press Shift+F10 to move this desktop left or right.";
         if (AutomationProperties.GetHelpText(this) != source) AutomationProperties.SetHelpText(this, source);
     }
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -222,8 +224,8 @@ internal sealed class DesktopRailButton : RailActionButton
     protected override AutomationPeer OnCreateAutomationPeer() => Actionable ? base.OnCreateAutomationPeer() : new ReadOnlyPeer(this);
     private sealed class ReadOnlyPeer(DesktopRailButton owner) : FrameworkElementAutomationPeer(owner)
     {
-        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Text;
-        protected override string GetClassNameCore() => "Text";
+        protected override AutomationControlType GetAutomationControlTypeCore() => owner.Reorderable ? AutomationControlType.ListItem : AutomationControlType.Text;
+        protected override string GetClassNameCore() => owner.Reorderable ? "ListItem" : "Text";
     }
 }
 
@@ -269,6 +271,7 @@ internal sealed class DesktopCloseButton : RailActionButton
 
 internal sealed class DesktopTile : Grid
 {
+    internal bool InHand { get; set; }
     internal bool IsDropTarget { get; private set; }
     internal void SetDropTarget(bool value)
     {
@@ -393,7 +396,9 @@ internal sealed class DesktopTile : Grid
         base.OnRender(dc);
         if (ActualWidth < 4 || ActualHeight < 4) return;
         bool hc = Face.HighContrast;
-        if (IsDropTarget)
+        if (InHand)
+            DesktopRailButton.Outline(dc, new Rect(RenderSize), hc ? SystemColors.WindowTextBrush : Face.Colors.Lit, 3);
+        else if (IsDropTarget)
         {
             var ink = hc ? SystemColors.HighlightBrush : Face.Colors.Lit;
             DesktopRailButton.Outline(dc, new Rect(RenderSize), ink, 4);

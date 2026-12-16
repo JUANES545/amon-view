@@ -1,5 +1,16 @@
 namespace WindowScatter;
 
+internal sealed record DesktopReorder(Guid Source, int Index, Func<bool> VerifySurfaces)
+{
+    internal bool ValidFor(DesktopSnapshot before) => Source != Guid.Empty &&
+        (uint)Index < (uint)before.Ordered.Length && before.Ordered[Index] != Source && before.Ordered.Contains(Source);
+
+    internal bool ConfirmedBy(DesktopSnapshot before, DesktopSnapshot after) =>
+        ValidFor(before) && before.Active == after.Active && before.Ordered.Length == after.Ordered.Length &&
+        after.Ordered[Index] == Source &&
+        before.Ordered.Where(id => id != Source).SequenceEqual(after.Ordered.Where(id => id != Source));
+}
+
 internal sealed record DesktopSnapshot(Guid[] Ordered, Guid Active, string Epoch)
 {
     internal bool Matches(DesktopSnapshot other) =>
@@ -64,7 +75,7 @@ internal readonly record struct DesktopSurfaceLocation(Guid? Assigned, bool Curr
         status == 0 && id == Guid.Empty || status is unchecked((int)0x8002802B) or unchecked((int)0x80070490);
 }
 [Flags]
-internal enum DesktopCapabilities { List = 1, Switch = 2, Move = 4, Create = 8, Prepend = 16, Close = 32 }
+internal enum DesktopCapabilities { List = 1, Switch = 2, Move = 4, Create = 8, Prepend = 16, Close = 32, Reorder = 64 }
 
 internal interface IOverviewDesktops
 {
@@ -82,6 +93,8 @@ internal interface IOverviewDesktops
     Task<DesktopChange> PrependAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground) =>
         Task.FromResult(DesktopChange.Rejected);
     Task<DesktopChange> CloseDesktopAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation, IntPtr expectedForeground) =>
+        Task.FromResult(DesktopChange.Rejected);
+    Task<DesktopChange> ReorderAsync(DesktopSnapshot snapshot, DesktopReorder move, CancellationToken cancellation, IntPtr expectedForeground) =>
         Task.FromResult(DesktopChange.Rejected);
     // Revalidate the snapshot epoch, window identity and source desktop before dispatch; confirm by readback.
     Task<DesktopChange> MoveAsync(DesktopSnapshot snapshot, WindowActivationTarget window, Guid target,
@@ -244,6 +257,11 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
         IntPtr expectedForeground = default, Func<Task<bool>>? verifyOrigin = null) => RunActionAsync(target, window, displayed,
             expectedForeground, verifyOrigin, window == null ? DesktopCapabilities.Switch : DesktopCapabilities.Move);
 
+    internal Task<DesktopChange?> ReorderAsync(DesktopSnapshot displayed, DesktopReorder move, IntPtr expectedForeground,
+        Func<Task<bool>> verifyOrigin) => expectedForeground == 0 || !move.ValidFor(displayed)
+            ? Task.FromResult<DesktopChange?>(null)
+            : RunActionAsync(move.Source, null, displayed, expectedForeground, verifyOrigin, DesktopCapabilities.Reorder, move);
+
     internal Task<DesktopChange?> CloseDesktopAsync(DesktopSnapshot displayed, Guid target, IntPtr expectedForeground,
         Func<Task<bool>> verifyOrigin, int doubleClickTime)
     {
@@ -257,12 +275,12 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
     }
 
     private async Task<DesktopChange?> RunActionAsync(Guid? target, WindowActivationTarget? window, DesktopSnapshot? displayed,
-        IntPtr expectedForeground, Func<Task<bool>>? verifyOrigin, DesktopCapabilities action)
+        IntPtr expectedForeground, Func<Task<bool>>? verifyOrigin, DesktopCapabilities action, DesktopReorder? reorder = null)
     {
         if (!Supports(action) ||
             Pending || DisplaySnapshot is not { } snapshot ||
-            ((Snapshot == null || window != null) && (verifyOrigin == null || expectedForeground == 0)) ||
-            (target is { } id && action != DesktopCapabilities.Close && (id == snapshot.Active || !snapshot.Ordered.Contains(id))) ||
+            ((Snapshot == null || window != null || reorder != null) && (verifyOrigin == null || expectedForeground == 0)) ||
+            (target is { } id && action != DesktopCapabilities.Close && reorder == null && (id == snapshot.Active || !snapshot.Ordered.Contains(id))) ||
             !ReferenceEquals(displayed, snapshot) ||
             (action == DesktopCapabilities.Switch && target is { } destination && !CanSwitchTo(snapshot, destination)))
             return null;
@@ -286,13 +304,14 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
                     return DesktopChange.StaleSelection;
                 }
             }
-            var result = await ConfirmDesktopActionAsync(snapshot, target, version, expectedForeground, action, window);
+            var result = await ConfirmDesktopActionAsync(snapshot, target, version, expectedForeground, action, window, reorder);
             if (version != generation) return null;
             if (result == DesktopChange.Unconfirmed)
                 InvalidateRailAction(snapshot, target, action);
             else if (window is null && DisplaySnapshot is { } available)
                 ActionNotice = result switch
                 {
+                    DesktopChange.Rejected when reorder != null => "Couldn't reorder desktops. Check the order in Task View.",
                     DesktopChange.Rejected when action == DesktopCapabilities.Close =>
                         "Couldn't close the desktop. Check the desktop list in Task View.",
                     DesktopChange.Rejected when target is null => Supports(DesktopCapabilities.Create)
@@ -312,10 +331,13 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
         suspendedSnapshot = null;
         Snapshot = membershipSnapshot = null;
         ActionNotice = null;
-        unconfirmedSource = source;
+        // A fresh observation can repopulate a reordered rail, but never confirms a previous request.
+        unconfirmedSource = action == DesktopCapabilities.Reorder ? null : source;
         unconfirmedTarget = target;
         unconfirmedAction = action;
-        Unavailable = action == DesktopCapabilities.Move
+        Unavailable = action == DesktopCapabilities.Reorder
+            ? "Windows did not confirm the new desktop order. Check Task View before trying again."
+            : action == DesktopCapabilities.Move
             ? "Windows did not confirm the move and switch. Check Task View before trying again."
             : action == DesktopCapabilities.Close
             ? "Windows did not confirm desktop closure. Check Task View before closing another desktop."
@@ -325,16 +347,17 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
     }
 
     private async Task<DesktopChange?> ConfirmDesktopActionAsync(DesktopSnapshot displayed, Guid? target, int version,
-        IntPtr expectedForeground, DesktopCapabilities action, WindowActivationTarget? window)
+        IntPtr expectedForeground, DesktopCapabilities action, WindowActivationTarget? window, DesktopReorder? reorder)
     {
         var before = await ReadSnapshotAsync();
         if (version != generation) return null;
         if (before.Deferred) return DesktopChange.Rejected;
         if (before.Snapshot is not { } current || !current.Matches(displayed))
         {
-            if (membershipSnapshot != null) membershipSnapshot = null;
+            if (reorder != null) Snapshot = membershipSnapshot = suspendedSnapshot = null;
+            else if (membershipSnapshot != null) membershipSnapshot = null;
             else Snapshot = before.Snapshot;
-            Unavailable = before.Unavailable;
+            Unavailable = before.Unavailable ?? (reorder != null ? "The desktop list changed. Select again." : null);
             return DesktopChange.StaleSelection;
         }
 
@@ -346,6 +369,8 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
         {
             result = action switch
             {
+                DesktopCapabilities.Reorder when reorder != null =>
+                    await provider.ReorderAsync(current, reorder, cancellation.Token, expectedForeground),
                 DesktopCapabilities.Move when target is { } id && window is { } selection =>
                     await provider.MoveAsync(current, selection, id, cancellation.Token, expectedForeground),
                 DesktopCapabilities.Close when target is { } id =>
@@ -371,11 +396,11 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
         if (version != generation) return null;
         if (after.Deferred && result == DesktopChange.Rejected) return result;
         if (result == DesktopChange.Confirmed && (after.Snapshot is not { } confirmed ||
-            !current.ConfirmsAction(action, target, confirmed)))
+            !(reorder?.ConfirmedBy(current, confirmed) ?? current.ConfirmsAction(action, target, confirmed))))
             return DesktopChange.Unconfirmed;
         var next = after.Snapshot?.Matches(displayed) == true ? displayed : after.Snapshot;
         // A command readback confirms an action, not an assignment for the tool window.
-        if (result == DesktopChange.StaleSelection)
+        if (result == DesktopChange.StaleSelection || reorder != null && result == DesktopChange.Rejected && !ReferenceEquals(next, displayed))
         {
             Snapshot = membershipSnapshot = suspendedSnapshot = null;
             Unavailable = "Windows could not verify the desktop action's origin or list.";

@@ -80,7 +80,8 @@ public partial class MainWindow
 
     private bool BeginDesktopEdit(VirtualDesktopStrip rail)
     {
-        if (savingAlias || !CanChangeDesktop(DesktopCapabilities.List) || !ReferenceEquals(loadedCatalogFor, services.Desktops.DisplaySnapshot) ||
+        if (savingAlias || views.Any(v => v.virtualDesktopStrip?.ReorderBusy == true) ||
+            !CanChangeDesktop(DesktopCapabilities.List) || !ReferenceEquals(loadedCatalogFor, services.Desktops.DisplaySnapshot) ||
             desktopLabels == null || !views.Any(v => ReferenceEquals(v.virtualDesktopStrip, rail) && v.IsRailOrigin(Win32Interop.GetForegroundWindow()))) return false;
         CancelDesktopEdit();
         editingRail = rail;

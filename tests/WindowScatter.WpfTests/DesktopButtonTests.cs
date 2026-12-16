@@ -505,6 +505,132 @@ public class DesktopButtonTests
     });
 
     [Fact]
+    public void InsertionUsesOriginalSlotsEvenAsNeighborsSlideAndViewportScrolls()
+    {
+        for (int source = 0; source < 8; source++)
+        for (int i = 0; i < 8; i++)
+        {
+            double left = 120 * i;
+            Assert.Equal(i > source ? i - 1 : i, VirtualDesktopStrip.InsertionIndex(left + 15, 120, 8, source, source));
+            Assert.Equal(i < source ? i + 1 : i, VirtualDesktopStrip.InsertionIndex(left + 105, 120, 8, source, source));
+        }
+        Assert.Equal(0, VirtualDesktopStrip.InsertionIndex(181, 120, 8, 0, 0));
+        Assert.Equal(1, VirtualDesktopStrip.InsertionIndex(179, 120, 8, 0, 1));
+        Assert.Equal(7, VirtualDesktopStrip.InsertionIndex(720 + 239, 120, 8, 0, 3));
+    }
+
+    [Fact]
+    public void DragKeepsTheGrabPointThroughScrollingAndCleansUpWithoutSendingAnAction() => RunSta(() =>
+    {
+        using var source = new System.Windows.Interop.HwndSource(new("Scroll fixture") { WindowStyle = 0 });
+        var host = new Canvas(); source.RootVisual = host;
+        var strip = new VirtualDesktopStrip { MotionEnabled = () => false };
+        host.Children.Add(strip);
+        var ids = Enumerable.Range(0, 40).Select(_ => Guid.NewGuid()).ToArray();
+        var snapshot = new DesktopSnapshot(ids, ids[0], "long");
+        strip.Render(snapshot, false, (_, _) => throw new Exception("Unexpected switch"),
+            createDesktop: _ => throw new Exception("Unexpected add"),
+            prependDesktop: _ => throw new Exception("Unexpected prepend"),
+            closeDesktop: (_, _) => throw new Exception("Unexpected close"),
+            reorderDesktop: (_, _, _) => throw new Exception("Unexpected reorder"));
+        Position(strip, 600, 0);
+        host.Measure(new(600, 700)); host.Arrange(new Rect(0, 0, 600, 700)); host.UpdateLayout();
+        var grid = Assert.IsType<Grid>(strip.Child);
+        var rail = Assert.IsType<DockPanel>(grid.Children[0]);
+        var viewer = Assert.Single(rail.Children.OfType<ScrollViewer>());
+        var first = (DesktopTile)strip.Cards.Children[0];
+        var edge = viewer.TranslatePoint(new(viewer.ViewportWidth - 3, 30), strip);
+        var start = first.Face.TranslatePoint(new(60, 30), strip);
+        foreach (bool contrast in new[] { false, true })
+        {
+            strip.ApplyPalette(contrast);
+            strip.PreviewFixture(start, start + new Vector(1, 1));
+            Assert.False(first.InHand);
+            strip.PreviewFixture(start, edge);
+            host.UpdateLayout();
+            Assert.True(first.InHand);
+            Assert.True(strip.VisiblePreviewBounds().IsEmpty);
+            Assert.False(first.CloseButton!.IsVisible);
+            Assert.False(((DesktopTile)strip.Cards.Children[1]).RenderTransform.HasAnimatedProperties);
+            var line = Assert.IsType<Border>(grid.Children[1]);
+            Assert.True(line.IsVisible && line.Width >= 3 && !line.IsHitTestVisible);
+            if (contrast) Assert.Same(SystemColors.WindowTextBrush, line.Background);
+            double x = first.TranslatePoint(new Point(), strip).X;
+            Assert.InRange(Math.Abs(x + first.ActualWidth - edge.X), 0, 3);
+            for (int i = 0; i < 60; i++)
+            {
+                strip.AdvanceFixture();
+                host.UpdateLayout();
+                Assert.InRange(Math.Abs(first.TranslatePoint(new Point(), strip).X - x), 0, 1.1);
+            }
+            Assert.True(viewer.HorizontalOffset > 300);
+            strip.PreviewFixture(start, new(-2, -2));
+            Assert.False(line.IsVisible);
+            strip.CancelReorder();
+            host.UpdateLayout();
+            Assert.Equal(0, viewer.HorizontalOffset);
+            Assert.False(first.InHand || strip.ReorderBusy);
+            Assert.True(first.CloseButton.IsVisible);
+            Assert.Single(grid.Children);
+            Assert.All(strip.Cards.Children.Cast<DesktopTile>(), t => Assert.True(t.RenderTransform.Value.IsIdentity));
+        }
+    });
+
+    [Fact]
+    public void ReorderExposesEveryPictureWithoutMakingCurrentOrDistantDesktopsSwitchable() => RunSta(() =>
+    {
+        using var source = new System.Windows.Interop.HwndSource(new("Reorder fixture") { WindowStyle = 0 });
+        var host = new Canvas(); source.RootVisual = host;
+        var strip = new VirtualDesktopStrip { BeginEdit = () => true };
+        host.Children.Add(strip);
+        Guid[] ids = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+        var snapshot = new DesktopSnapshot(ids, ids[1], "before");
+        var labels = ids.ToDictionary(id => id, id => new DesktopLabel(id == ids[1] ? "Work" : null, 1, 0));
+        var switched = new List<Guid>();
+        int closes = 0;
+        void Paint(DesktopSnapshot list, bool pending = false)
+        {
+            strip.Render(list, pending, (_, id) => { switched.Add(id); return Task.CompletedTask; }, true,
+                (_, id) => id == ids[0] || id == ids[2], _ => Task.CompletedTask, pending ? ids[1] : null, labels,
+                closeDesktop: (_, _) => { closes++; return Task.CompletedTask; },
+                reorderDesktop: (_, _, _) => throw new Exception("Unexpected reorder"), pendingReorder: pending);
+            Position(strip, 1280, 0);
+            host.Measure(new(1280, 700)); host.Arrange(new Rect(0, 0, 1280, 700)); host.UpdateLayout();
+        }
+        Paint(snapshot);
+        var cards = strip.Cards.Children.Cast<DesktopTile>().ToArray();
+        for (int i = 0; i < cards.Length; i++)
+        {
+            var face = cards[i].Face;
+            Assert.True(face.IsEnabled && face.Focusable && face.IsTabStop);
+            Assert.Equal(i + 1, AutomationProperties.GetPositionInSet(face));
+            Assert.Contains("Shift+F10", AutomationProperties.GetHelpText(face));
+            var items = face.ContextMenu.Items.Cast<MenuItem>().ToArray();
+            Assert.Equal(new[] { "Move left", "Move right" }, items.Select(item => item.Header));
+            Assert.Equal(i > 0, items[0].IsEnabled);
+            Assert.Equal(i < 3, items[1].IsEnabled);
+            if (!face.Actionable) Assert.Null(UIElementAutomationPeer.CreatePeerForElement(face)!.GetPattern(PatternInterface.Invoke));
+            face.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        Assert.Equal(new[] { ids[0], ids[2] }, switched);
+        Assert.Equal(ids[3], strip.DropTarget(cards[3].Face.TranslatePoint(new(60, 30), strip), snapshot));
+        cards[1].CloseButton!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(1, closes);
+        cards[1].NameButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("Work", strip.Editing!.Input.Text);
+        strip.CancelEdit();
+        Paint(snapshot, true);
+        Assert.Equal("Moving desktop", AutomationProperties.GetItemStatus(cards[1].Face));
+        Assert.False(strip.IsEnabled);
+        Paint(new([ids[0], ids[2], ids[3], ids[1]], ids[1], "after"));
+        Assert.Equal("Work, current desktop", AutomationProperties.GetName(strip.ActiveFace!));
+        Assert.Equal("Desktop 2", AutomationProperties.GetName(((DesktopTile)strip.Cards.Children[1]).Face));
+        Paint(new([ids[1]], ids[1], "only"));
+        Assert.False(strip.HasReorder);
+        Assert.Null(strip.ActiveFace!.ContextMenu);
+    });
+
+    [Fact]
     public void OnlyAnotherDesktopPictureAcceptsADropEvenWhenItCannotSwitchByClick() => RunSta(() =>
     {
         using var source = new System.Windows.Interop.HwndSource(new("Drop fixture") { WindowStyle = 0 });
@@ -1237,5 +1363,21 @@ public class DesktopButtonTests
         thread.Start();
         thread.Join();
         failure?.Throw();
+    }
+}
+
+namespace WindowScatter
+{
+    internal partial class VirtualDesktopStrip
+    {
+        // Exercise WPF geometry without capturing the user's mouse or taking foreground focus.
+        internal void PreviewFixture(Point start, Point point)
+        {
+            var viewport = (ScrollContentPresenter)scroll.Template.FindName("PART_ScrollContentPresenter", scroll);
+            press ??= new PicturePress(0, start, new(4, 4), viewport, 0);
+            PreviewPicture(press, point);
+        }
+
+        internal void AdvanceFixture() => ScrollByTime(press!, TimeSpan.FromSeconds(1d / 60));
     }
 }

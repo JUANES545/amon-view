@@ -1383,6 +1383,97 @@ public class OverviewDesktopsTests
         Assert.Equal(1, provider.Actions);
     }
 
+    [Theory]
+    [InlineData(0, 3, true)]
+    [InlineData(3, 0, false)]
+    [InlineData(1, 2, true)]
+    [InlineData(1, 0, false)]
+    public async Task ReorderKeepsActiveIdentityAndSerializesBothRails(int from, int to, bool membership)
+    {
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Reorder |
+            DesktopCapabilities.Close | DesktopCapabilities.Create | DesktopCapabilities.Move };
+        Guid[] ids = [provider.Source, Guid.NewGuid(), Guid.NewGuid(), provider.Target];
+        provider.Read = Task.FromResult(new DesktopRead(new(ids, ids[1], "before"), null));
+        var state = new OverviewDesktopState(provider);
+        Assert.True(await state.PublishOpeningAsync(state.PrepareOpening()!,
+            Task.FromResult(new DesktopSurfaceLocation(membership ? null : ids[1], membership)),
+            () => true, _ => Task.CompletedTask, () => throw new InvalidOperationException()));
+        var before = state.DisplaySnapshot!;
+        Task<bool> Origin() => Task.FromResult(true);
+        var request = new DesktopReorder(ids[from], to, () => true);
+        var action = state.ReorderAsync(before, request, 7, Origin);
+        Assert.Equal(DesktopCapabilities.Reorder, state.PendingAction);
+        Assert.Same(before, state.DisplaySnapshot);
+        Assert.Same(request, provider.Reorder);
+        Assert.Null(await state.ReorderAsync(before, request, 8, Origin));
+        Assert.Null(await state.CloseDesktopAsync(before, ids[0], 8, Origin, 0));
+        Assert.Null(await state.CreateAsync(before, 8, Origin));
+        Assert.Null(await state.ChangeAsync(ids[0], new(1, 2, 3), before, 8, Origin));
+        var list = ids.ToList();
+        list.RemoveAt(from); list.Insert(to, ids[from]);
+        var after = new DesktopSnapshot(list.ToArray(), ids[1], "after");
+        provider.Read = Task.FromResult(new DesktopRead(after, null));
+        provider.Completion.SetResult(DesktopChange.Confirmed);
+        Assert.Equal(DesktopChange.Confirmed, await action);
+        Assert.True(after.Matches(state.DisplaySnapshot!));
+        Assert.Equal(membership, state.Snapshot == null);
+        Assert.Null(state.ConfirmedArrival);
+        Assert.False(state.Pending);
+        Assert.Null(await state.ReorderAsync(before, request, 7, Origin));
+        Assert.Equal(1, provider.Actions);
+    }
+
+    [Theory]
+    [InlineData("active")]
+    [InlineData("other pair")]
+    [InlineData("wrong index")]
+    [InlineData("lost reply")]
+    [InlineData("rejected")]
+    public async Task WrongPermutationOrUncertainDispatchNeverConfirmsOrReplays(string failure)
+    {
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Reorder };
+        Guid a = provider.Source, b = provider.Target, c = Guid.NewGuid(), d = Guid.NewGuid();
+        provider.Read = Task.FromResult(new DesktopRead(new([a, b, c, d], b, "before"), null));
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var action = state.ReorderAsync(state.Snapshot!, new(a, 3, () => true), 7, () => Task.FromResult(true));
+        Guid[] order = failure switch { "other pair" => [c, b, d, a], "wrong index" => [b, c, a, d], _ => [b, c, d, a] };
+        var observed = new DesktopSnapshot(order, failure == "active" ? a : b, "after");
+        provider.Read = Task.FromResult(new DesktopRead(observed, null));
+        provider.Completion.SetResult(failure switch { "lost reply" => DesktopChange.Unconfirmed,
+            "rejected" => DesktopChange.Rejected, _ => DesktopChange.Confirmed });
+        Assert.NotEqual(DesktopChange.Confirmed, await action);
+        Assert.Null(state.ConfirmedArrival);
+        Assert.Null(state.DisplaySnapshot);
+        Assert.NotNull(state.Unavailable);
+        Assert.True(state.UpdateObservation(observed));
+        Assert.Equal(1, provider.Actions);
+    }
+
+    [Fact]
+    public async Task ReorderRefusesInvalidOrExpiredAuthorityBeforeDispatch()
+    {
+        var provider = new TestProvider { Capabilities = DesktopCapabilities.List | DesktopCapabilities.Reorder };
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var ticket = state.Snapshot!;
+        var move = new DesktopReorder(ticket.Active, 1, () => true);
+        Task<bool> Origin() => Task.FromResult(true);
+        foreach (var index in new[] { -1, 0, 2 })
+            Assert.Null(await state.ReorderAsync(ticket, move with { Index = index }, 7, Origin));
+        Assert.Null(await state.ReorderAsync(ticket, move with { Source = Guid.NewGuid() }, 7, Origin));
+        Assert.Null(await state.ReorderAsync(ticket with { }, move, 7, Origin));
+        Assert.Null(await state.ReorderAsync(ticket, move, 0, Origin));
+        Assert.Equal(DesktopChange.StaleSelection, await state.ReorderAsync(ticket, move, 7, () => Task.FromResult(false)));
+        await state.OpenAsync();
+        provider.Read = Task.FromResult(new DesktopRead(ticket with { Ordered = [provider.Target, provider.Source] }, null));
+        Assert.Equal(DesktopChange.StaleSelection, await state.ReorderAsync(state.Snapshot!, move, 7, Origin));
+        await state.OpenAsync();
+        provider.Capabilities = DesktopCapabilities.List;
+        Assert.Null(await state.ReorderAsync(state.Snapshot!, new(provider.Source, 0, () => true), 7, Origin));
+        Assert.Equal(0, provider.Actions);
+    }
+
     private sealed class TestProvider : IOverviewDesktops
     {
         internal readonly Guid Source = Guid.NewGuid();
@@ -1391,11 +1482,12 @@ public class OverviewDesktopsTests
         internal WindowActivationTarget? Window;
         internal Guid? SwitchTarget;
         internal Guid? Closed;
+        internal DesktopReorder? Reorder;
         internal int Actions;
         internal int Prepends;
         internal Task<DesktopRead>? Read;
         internal int ReadCalls;
-        public DesktopCapabilities Capabilities { get; init; } =
+        public DesktopCapabilities Capabilities { get; set; } =
             DesktopCapabilities.List | DesktopCapabilities.Move | DesktopCapabilities.Switch;
 
         public Task<DesktopRead> ReadAsync()
@@ -1427,6 +1519,12 @@ public class OverviewDesktopsTests
         public Task<DesktopChange> CloseDesktopAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation, IntPtr expectedForeground)
         {
             Closed = target;
+            Actions++;
+            return Completion.Task;
+        }
+        public Task<DesktopChange> ReorderAsync(DesktopSnapshot snapshot, DesktopReorder move, CancellationToken cancellation, IntPtr expectedForeground)
+        {
+            Reorder = move;
             Actions++;
             return Completion.Task;
         }

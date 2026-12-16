@@ -83,6 +83,23 @@ public partial class MainWindow
     {
         if (!scatterInteraction.IsOpen || isClosing) { StopWindowObservation(); return; }
         RefreshDesktopIcons();
+        if (views.FirstOrDefault(v => v.virtualDesktopStrip?.ReorderBusy == true) is { } origin)
+        {
+            var strip = origin.virtualDesktopStrip!;
+            if (!CanReorderDesktop(origin)) { strip.CancelReorder(); return; }
+            if (desktopObservationPending) return;
+            desktopObservationPending = true;
+            var ticket = services.Desktops.DisplaySnapshot;
+            try
+            {
+                var read = await services.Desktops.ObserveAsync();
+                if (ReferenceEquals(ticket, services.Desktops.DisplaySnapshot) && !read.Deferred &&
+                    (read.Snapshot == null || ticket?.Matches(read.Snapshot) != true || !CanReorderDesktop(origin)))
+                    strip.CancelReorder();
+            }
+            finally { desktopObservationPending = false; }
+            return;
+        }
         if (drag.IsDragging && dragDesktop is { } snapshot)
         {
 #if AMON_PRODUCTION

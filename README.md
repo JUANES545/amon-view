@@ -145,7 +145,11 @@ Click a name or press **F2** on its card to edit its local alias. **Enter** save
 
 Overview does not wait for Explorer's live backdrop. If it is not ready, that opening keeps the cached wallpaper or dark backdrop. A later opening can use the live backdrop without covering the window previews during a swap.
 
-On Windows 11 x64 build `26200.9711`, drag a window preview onto another desktop's picture to move the window and follow it. You can also select the window, press **Alt+M** or **Shift+F10**, then choose **Move to desktop and follow** and a destination. The destination can be several desktops away. **Escape** cancels a drag. Dropping on a name, **+**, **×** or a gap in the strip cancels it too. Hovering or switching desktops normally never moves the selection.
+On Windows 11 x64 build `26200.9711`, drag a desktop picture to change its position in Windows. The solid line marks where it will go. Hold near either edge of the cards to scroll. Release outside the row or press **Escape** to cancel. You can move the current desktop or a distant one without switching desktops. A short click still switches only to a neighbor.
+
+To move one position, right-click the picture and choose **Move left** or **Move right**. With the keyboard, press **F6**, use the arrow keys to focus a picture, then press **Shift+F10** or the menu key. The first and last cards disable the direction beyond the end.
+
+On the same build, drag a window preview onto another desktop's picture to move the window and follow it. You can also select the window, press **Alt+M** or **Shift+F10** outside the strip, then choose **Move to desktop and follow** and a destination. The destination can be several desktops away. **Escape** cancels a drag. Dropping on a name, **+**, **×** or a gap in the strip cancels it too. Hovering or switching desktops normally never moves the selection.
 
 Overview reopens on the confirmed destination and keeps the window selected if it can still verify it. Minimized, pinned, elevated, protected or ambiguous windows cannot move this way. If Windows cannot confirm both steps, check [Task View](https://support.microsoft.com/en-us/windows/experience/configure-multiple-desktops-in-windows) before trying again. The window may already have moved. Amon View never repeats the move or switches through intermediate desktops.
 

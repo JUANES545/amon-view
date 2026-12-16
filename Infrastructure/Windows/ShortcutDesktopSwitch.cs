@@ -60,7 +60,7 @@ internal sealed class ShortcutDesktopSwitch(
             await shell.CheckAsync(snapshot).ConfigureAwait(false);
             verifiedActions = !shell.AvailableFor(snapshot) ? 0 :
                 (snapshot.Ordered.Length < 128 ? DesktopCapabilities.Prepend : 0) |
-                (snapshot.Ordered.Length > 1 ? DesktopCapabilities.Close | DesktopCapabilities.Move : 0);
+                (snapshot.Ordered.Length > 1 ? DesktopCapabilities.Close | DesktopCapabilities.Move | DesktopCapabilities.Reorder : 0);
         }
 #endif
         return read ?? new(null, "Windows did not return desktop metadata in time.");
@@ -86,10 +86,14 @@ internal sealed class ShortcutDesktopSwitch(
     public Task<DesktopChange> CloseDesktopAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation, IntPtr expectedForeground) =>
         DispatchVerifiedAsync(snapshot, target, cancellation, expectedForeground);
 
+    public Task<DesktopChange> ReorderAsync(DesktopSnapshot snapshot, DesktopReorder move, CancellationToken cancellation, IntPtr expectedForeground) =>
+        DispatchVerifiedAsync(snapshot, move.Source, cancellation, expectedForeground, reorder: move);
+
     private async Task<DesktopChange> DispatchVerifiedAsync(DesktopSnapshot snapshot, Guid? target, CancellationToken cancellation,
-        IntPtr expectedForeground, WindowActivationTarget? window = null)
+        IntPtr expectedForeground, WindowActivationTarget? window = null, DesktopReorder? reorder = null)
     {
-        var action = window != null ? DesktopCapabilities.Move : target == null ? DesktopCapabilities.Prepend : DesktopCapabilities.Close;
+        var action = reorder != null ? DesktopCapabilities.Reorder : window != null ? DesktopCapabilities.Move :
+            target == null ? DesktopCapabilities.Prepend : DesktopCapabilities.Close;
         if (cancellation.IsCancellationRequested || !Capabilities.HasFlag(action) || expectedForeground == 0 ||
             Interlocked.CompareExchange(ref permission, Dispatching, Enabled) != Enabled) return DesktopChange.Rejected;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -104,12 +108,12 @@ internal sealed class ShortcutDesktopSwitch(
                 {
                     if (identity.ProcessId != Environment.ProcessId || identity.ThreadId == 0 ||
                         !CurrentVirtualDesktop.ReadId(expectedForeground).Corroborates(snapshot.Active)) return false;
-                    for (int key = window != null ? 1 : 0x08; key <= 0xFE; key++)
+                    for (int key = window != null || reorder != null ? 1 : 0x08; key <= 0xFE; key++)
                         if (keyState(key) < 0) return false;
                     return Volatile.Read(ref permission) == Dispatching && Volatile.Read(ref cleanupFailed) == 0 &&
                         foreground() == expectedForeground && RustWindowActions.amon_window_identity(expectedForeground) == identity;
                 }
-                return shell.Dispatch(snapshot, target, Origin, token, window);
+                return shell.Dispatch(snapshot, target, Origin, token, window, reorder);
             }
             finally { Volatile.Write(ref permission, Enabled); }
         });

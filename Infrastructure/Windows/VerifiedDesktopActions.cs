@@ -118,7 +118,7 @@ internal sealed class VerifiedDesktopActions
     }
 
     internal DesktopChange Dispatch(DesktopSnapshot before, Guid? targetId, Func<bool> origin, CancellationToken cancellation,
-        WindowActivationTarget? window = null)
+        WindowActivationTarget? window = null, DesktopReorder? reorder = null)
     {
         bool sent = false;
         try
@@ -129,6 +129,18 @@ internal sealed class VerifiedDesktopActions
             var manager = Connect();
             bool Ready() => !cancellation.IsCancellationRequested && shell == CurrentShell() && origin() && !cancellation.IsCancellationRequested;
             if (Read(manager) is not { } current || !before.Matches(current)) return DesktopChange.StaleSelection;
+            if (reorder != null)
+            {
+                if (window != null || targetId != reorder.Source || !reorder.ValidFor(current)) return DesktopChange.Rejected;
+                var iid = typeof(IDesktop).GUID;
+                var desktop = (IDesktop)manager.GetDesktops().GetAt(Array.IndexOf(current.Ordered, reorder.Source), in iid);
+                if (desktop.GetId() != reorder.Source || !reorder.VerifySurfaces() ||
+                    Read(manager) is not { } latest || !current.Matches(latest) || !Ready()) return DesktopChange.StaleSelection;
+                sent = true;
+                manager.MoveDesktop(desktop, reorder.Index);
+                return ReadAfter(manager, current, cancellation) is { } reordered && reorder.ConfirmedBy(current, reordered) &&
+                    shell == CurrentShell() ? DesktopChange.Confirmed : DesktopChange.Unconfirmed;
+            }
             if (window is { } selection)
             {
                 if (targetId is not { } destination || destination == current.Active || !current.Ordered.Contains(destination) ||
