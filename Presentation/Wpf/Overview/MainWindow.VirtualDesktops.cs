@@ -121,7 +121,11 @@ public partial class MainWindow
             var placement = PlanDesktopStrip(width, strip.DesktopCount, strip.HasCreate, strip.HasPrepend);
             bool fits = placement.Bottom + 180 <= OverviewContentHeight / currentDpiScale &&
                 placement.Bottom <= appliedDesktopBand + 1;
-            if (fits && (strip.Placement != placement || strip.Visibility != Visibility.Visible) && DesktopGestureArmed)
+            if (fits && (strip.Placement != placement || strip.Visibility != Visibility.Visible) && DesktopGestureArmed
+#if AMON_PRODUCTION
+                && !coordinator.Carrying
+#endif
+                )
             {
                 desktopLayoutDeferred = true;
                 strip.Visibility = Visibility.Collapsed;

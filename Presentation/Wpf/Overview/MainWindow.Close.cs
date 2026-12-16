@@ -82,6 +82,9 @@ public partial class MainWindow
     private async Task ObserveOverviewWindowsAsync()
     {
         if (!scatterInteraction.IsOpen || isClosing) { StopWindowObservation(); return; }
+#if AMON_PRODUCTION
+        if (Carrying) { await ObserveCarryAsync(); return; }
+#endif
         RefreshDesktopIcons();
         if (views.FirstOrDefault(v => v.virtualDesktopStrip?.ReorderBusy == true) is { } origin)
         {
@@ -155,6 +158,15 @@ public partial class MainWindow
     {
         try
         {
+#if AMON_PRODUCTION
+            if (gridWithdrawn)
+            {
+                if (!EnsureTopology()) return;
+                RebuildCarryGrid();
+                SelectWindow(AllThumbs().FirstOrDefault()?.WindowHandle ?? 0);
+                return;
+            }
+#endif
             var previousDiagnostics = (appExposeRequest?.UnidentifiedWindows, appExposeRequest?.WindowsOverLimit);
             var names = views.SelectMany(v => v.overviewSources).ToDictionary(w => w.Identity, w => w.ApplicationName);
             var windows = EnumerateOverviewWindows(names);
@@ -220,6 +232,9 @@ public partial class MainWindow
 
     private void StopWindowObservation()
     {
+#if AMON_PRODUCTION
+        coordinator.gridWithdrawn = false;
+#endif
         coordinator.windowObservationTimer?.Stop();
         coordinator.windowClose.EndSession();
         coordinator.confirmedCloseAwaitingRefresh = false;

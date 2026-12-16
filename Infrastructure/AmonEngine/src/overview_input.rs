@@ -571,6 +571,13 @@ mod tests {
         assert_eq!(amon_overview_key(&model, 27, 0, editor, 1), Pass);
         assert_eq!(amon_overview_key(&model, 39, 0, editor, 1), Pass);
         assert_eq!(amon_overview_key(&model, 13, 0, OPEN | DRAG, 1), Consume);
+        for key in [37, 39] {
+            // A desktop stroke that reaches the local router cannot navigate or switch twice.
+            assert_eq!(
+                amon_overview_key(&model, key, 2 | 8, OPEN | DRAG | RAIL, 1),
+                Consume
+            );
+        }
         assert_eq!(amon_overview_key(&model, 27, 0, OPEN | DRAG, 1), CancelDrag);
         model.query.push(65);
         assert_eq!(

@@ -7,6 +7,7 @@ The Windows 11 x64 production provider has the following capabilities. The build
 | List and highlight current | A consistent ordered GUID list containing the active GUID. No visible rail when unavailable. |
 | Switch | One adjacent desktop, from a current Overview snapshot and eligible foreground, followed by readback. |
 | Move and follow | An explicit drop on another picture or a destination from the selected window's move menu. No adjacency restriction. |
+| Carry a preview | Hold a normal window preview, switch one neighbor at a time, then release on the original display's grid. Only the final release can move the window. |
 | Reorder | One verified `MoveDesktop` call for an existing GUID. The active desktop and the relative order of all other desktops must stay the same. |
 | Create | The right `+` requests one desktop through the existing Windows shortcut. Windows chooses the insertion point. |
 | Create at the far left | The optional left `+` requires a verified shell and a matching ordered list. The new GUID must be first and active, with all prior GUIDs in their original order. |
@@ -44,6 +45,16 @@ Drag feedback uses the same target lookup as release, not WPF mouse-over state. 
 Each monitor uses its physical aspect ratio and DIP viewport to compute the frame, caption, fixed creation slot and toolbar reservation. The optional selector yields to search, the Show desktop button and the minimum main content area. A clipped preview has no separate DWM destination. The current card can represent an empty preview only after a complete eligible-window inventory, a matching desktop readback and the normal capture checks. A skipped window-metadata error is not proof of an empty display. Inactive cards have no window cache. Only GUID, landscape number, alias and edit revision persist. The selected outline, keyboard focus and accessible pending state remain independent.
 
 The name editor is a sibling of the image button, not its child. Save checks desktop identity, ordered list, normalized duplicates and the original local revision. The local database transaction is separate from the subsequent Windows request: a rejected switch does not undo a saved alias. An incomplete IME composition or failed save cannot trigger a switch. An external switch is not blocked by an invalid draft. A gesture that cancels editing cannot create a desktop.
+
+## Switching while holding a window
+
+The existing [keyboard hook](https://learn.microsoft.com/windows/win32/winmsg/lowlevelkeyboardproc) sees physical strokes before WPF. [Mouse capture](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setcapture) can prevent accelerators from working. Only a captured press with Overview in the foreground can reserve an exact Win+Ctrl+Left/Right stroke. The hook drains its repeats and key-up, then the dispatcher promotes the original Rust press without a pointer threshold. It never registers another shortcut, injects keys or issues a second switch from WPF.
+
+The gesture pins the source GUID, ordered IDs, Explorer instance, Overview generation, foreground, window identity, placement and COM view. The persistent chrome takes capture before the old grid goes away. A transient null foreground during a pending switch can recover only on the original verified surface with the button still down and no competing capture. A foreign foreground or capture cancels. The independent DWM preview and solid outline use the original grab point and physical coordinates. Each confirmed hop rebuilds the grid without reopening Overview. Membership-only tool windows retain that restriction.
+
+The provider checks the current list and active GUID before one `SwitchDesktop` call. If the requested neighbor is already active, it only verifies the result. One additional physical tap can wait for confirmation. A third outstanding tap, or mouse-up while two hops remain, cancels. A release during one hop waits for its exact readback within 1.2 seconds. The current desktop never serves as a fallback for a failed hop.
+
+The original view must still belong exclusively to the original desktop, with only the shell cloak while inactive. Drop requires the same foreground, topology, session, window bounds, normal placement and view. The provider calls `MoveViewToDesktop` once, without switching, activating or repositioning. It verifies the uncloaked view on the active destination. On an uncertain result, inspect Task View. There is no retry or rollback. The private COM contract does not guarantee that every application or Windows session will allow a move from an inactive desktop.
 
 ## Opening and closing
 

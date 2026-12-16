@@ -149,6 +149,17 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
 
     internal bool UpdateObservation(DesktopSnapshot observed) => UpdateObservation(observed, out _);
 
+    internal bool FollowCarry(DesktopSnapshot before, DesktopSnapshot after)
+    {
+        if (Pending || !ReferenceEquals(DisplaySnapshot, before) || !CanAcceptObservation(after) ||
+            AdjacentDesktopHop.Confirm(before, after.Active, after) != DesktopChange.Confirmed) return false;
+        if (Snapshot != null) return UpdateObservation(after);
+        // A tool window without a GUID still has membership-only authority after a hop.
+        membershipSnapshot = after;
+        ObservationVersion++;
+        return true;
+    }
+
     internal bool CanAcceptObservation(DesktopSnapshot observed) => unconfirmedSource is not { } source ||
         unconfirmedAction != DesktopCapabilities.Move && source.ConfirmsAction(unconfirmedAction, unconfirmedTarget, observed);
 

@@ -46,6 +46,15 @@ pub extern "C" fn amon_overview_drag(state: &mut Drag, x: i32, y: i32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn amon_overview_carry(state: &mut Drag) -> i32 {
+    if state.target.handle == 0 {
+        return 0;
+    }
+    state.dragging = 1;
+    1
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn amon_overview_release(state: &mut Drag) -> Drag {
     std::mem::take(state)
 }
@@ -53,6 +62,23 @@ pub extern "C" fn amon_overview_release(state: &mut Drag) -> Drag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn carry_promotes_only_a_real_press_without_moving_the_pointer() {
+        let mut drag = Drag::default();
+        assert_eq!(amon_overview_carry(&mut drag), 0);
+        let id = Identity {
+            handle: 1,
+            thread: 2,
+            process: 3,
+        };
+        assert_eq!(amon_overview_press(&mut drag, id, 10, 20, 4, 4), 0);
+        assert_eq!(amon_overview_carry(&mut drag), 1);
+        assert_eq!(amon_overview_drag(&mut drag, 10, 20), 1);
+        let released = amon_overview_release(&mut drag);
+        assert!(released.target == id && released.dragging == 1);
+        assert_eq!(amon_overview_carry(&mut drag), 0);
+    }
 
     #[test]
     fn drag_threshold_and_release_keep_identity_then_disarm() {

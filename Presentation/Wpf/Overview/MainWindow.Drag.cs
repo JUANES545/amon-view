@@ -21,7 +21,7 @@ public partial class MainWindow
         try
         {
             // A new drag can replace the old one while Explorer is busy. Only sample the latest gesture.
-            while (drag.IsDragging && dragDesktop is { } snapshot && dragScale is { } gesture)
+            while (!Carrying && drag.IsDragging && dragDesktop is { } snapshot && dragScale is { } gesture)
             {
                 var target = drag.Target;
                 var check = Task.Run(() => services.DesktopSwitch.CanMove(snapshot, target));
@@ -31,7 +31,7 @@ public partial class MainWindow
                     if (pointerKnown) RenderDragFrame(this, EventArgs.Empty);
                 }
                 bool allowed = await check;
-                if (!ReferenceEquals(gesture, dragScale)) continue;
+                if (!ReferenceEquals(gesture, dragScale) || Carrying) continue;
                 if (!drag.IsDragging || drag.Target != target || !ReferenceEquals(dragDesktop, snapshot)) return;
                 verifiedDrag = allowed;
                 if (pointerKnown) RenderDragFrame(this, EventArgs.Empty);
@@ -61,6 +61,7 @@ public partial class MainWindow
 
     private void RenderDragFrame(object? sender, EventArgs e)
     {
+        if (AwaitingCarryFocus) return;
         if (!drag.IsDragging || !scatterInteraction.IsOpen || !scatterInteraction.IsOwnWindow(GetForegroundWindow()))
         { CancelDrag(); return; }
         try { UpdateDragPreview(dragPointer); }
@@ -150,7 +151,7 @@ public partial class MainWindow
             var view = views[i];
             geometry.SetSurface(i, view.DragMonitorBounds, view.dragPreview!.ValidatedSourceSize());
         }
-        int hit = geometry.Frame(cursor.X, cursor.Y, out _, scale);
+        int hit = geometry.Frame(cursor.X, cursor.Y, out var frame, scale);
         var destination = hit < 0 ? null : views[hit];
 #else
         var image = dragGeometry!.At(cursor.X, cursor.Y);
@@ -167,6 +168,11 @@ public partial class MainWindow
                 ? views.Count > 1 ? "Move to another display; Esc cancels" : "Only this display is shown; Esc cancels" :
                 valid ? "Release to move here" : "Display already shows 20 windows" : view.IdleMoveStatus;
 #if AMON_PRODUCTION
+            if (Carrying)
+            {
+                view.DrawCarryOutline(frame);
+                if (inside) view.MoveStatus.Text = CarryStatus(cursor);
+            }
             view.dragPreview!.ApplyFragment(view.dragSurface!.Place(geometry.FragmentAt(i), view.DragMonitorBounds, view.virtualDesktopStrip));
 #elif RUST_OVERVIEW_ENGINE
             view.dragPreview!.ApplyFragment(geometry.FragmentAt(i));
@@ -179,6 +185,7 @@ public partial class MainWindow
     private void CancelDrag()
     {
 #if AMON_PRODUCTION
+        EndCarry();
         RenderDrag(false);
         dragScale = null;
         verifiedDrag = false;

@@ -4,6 +4,28 @@ using Xunit;
 public class OverviewDesktopsTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CarryFollowsOnlyTheCurrentTicketWithoutUpgradingUnassignedHosts(bool membership)
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        Assert.True(await state.PublishOpeningAsync(state.PrepareOpening()!,
+            Task.FromResult(membership ? new DesktopSurfaceLocation(null, true) : new DesktopSurfaceLocation(provider.Source)),
+            () => true, _ => Task.CompletedTask, () => Task.CompletedTask));
+        var first = state.DisplaySnapshot!;
+        var next = first with { Active = provider.Target, Epoch = "next" };
+        Assert.False(state.FollowCarry(first with { }, next));
+        Assert.False(state.FollowCarry(first, next with { Ordered = [provider.Target, provider.Source] }));
+        Assert.True(state.FollowCarry(first, next));
+        Assert.Same(next, state.DisplaySnapshot);
+        Assert.Equal(membership, state.Snapshot == null);
+        state.Close();
+        Assert.False(state.FollowCarry(next, first));
+        Assert.Equal(0, provider.Actions);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task PrivateOpeningCannotPublishOnAnUnknownOrDifferentSurfaceOrAfterInvalidation(bool unknown)

@@ -34,6 +34,55 @@ internal sealed class ShortcutDesktopSwitch(
     private readonly VerifiedDesktopActions shell = new();
     internal bool CanMove(DesktopSnapshot snapshot, WindowActivationTarget window) =>
         Capabilities.HasFlag(DesktopCapabilities.Move) && shell.CanMove(snapshot, window);
+
+    private readonly SemaphoreSlim pinning = new(1, 1);
+    internal async Task<VerifiedDesktopActions.CarrySource?> PinAsync(DesktopSnapshot snapshot, WindowActivationTarget window,
+        CancellationToken cancellation)
+    {
+        if (!await pinning.WaitAsync(300, cancellation).ConfigureAwait(false)) return null;
+        try
+        {
+            return await Task.Run(() => Capabilities.HasFlag(DesktopCapabilities.Move) ? shell.Pin(snapshot, window) : null,
+                cancellation).ConfigureAwait(false);
+        }
+        finally { pinning.Release(); }
+    }
+
+    internal async Task<(DesktopChange Status, DesktopSnapshot? After)> CarryAsync(VerifiedDesktopActions.CarrySource pin,
+        DesktopSnapshot before, Guid? neighbor, nint expectedForeground, Func<Guid, bool> verifySurfaces,
+        CancellationToken cancellation)
+    {
+        if (expectedForeground == 0 || cancellation.IsCancellationRequested || send != null ||
+            !Capabilities.HasFlag(DesktopCapabilities.Move) || foreground() != expectedForeground ||
+            Interlocked.CompareExchange(ref permission, Dispatching, Enabled) != Enabled)
+            return (DesktopChange.Rejected, null);
+        var work = Task.Run(() =>
+        {
+            try
+            {
+                var identity = RustWindowActions.amon_window_identity(expectedForeground);
+                int primary = System.Windows.Forms.SystemInformation.MouseButtonsSwapped ? 2 : 1;
+                bool Origin(Guid active)
+                {
+                    if (identity.ProcessId != Environment.ProcessId || identity.ThreadId == 0 || !verifySurfaces(active)) return false;
+                    // Only the initiating chord and (during a hop) the primary button may remain down.
+                    for (int key = 1; key <= 0xFE; key++)
+                    {
+                        if (key is VK_CONTROL or VK_LCONTROL or VK_RCONTROL or VK_LWIN or VK_RWIN ||
+                            neighbor.HasValue && key == primary)
+                            continue;
+                        if (keyState(key) < 0) return false;
+                    }
+                    return Volatile.Read(ref permission) == Dispatching && Volatile.Read(ref cleanupFailed) == 0 &&
+                        foreground() == expectedForeground && RustWindowActions.amon_window_identity(expectedForeground) == identity;
+                }
+                return VerifiedDesktopActions.Carry(pin, before, neighbor, Origin, cancellation);
+            }
+            finally { Volatile.Write(ref permission, Enabled); }
+        });
+        try { return await work.WaitAsync(cancellation).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return (DesktopChange.Unconfirmed, null); }
+    }
 #endif
     public DesktopCapabilities Capabilities => Volatile.Read(ref permission) == Disabled || Volatile.Read(ref cleanupFailed) != 0
         ? DesktopCapabilities.List : DesktopCapabilities.List | DesktopCapabilities.Switch | DesktopCapabilities.Create | verifiedActions;

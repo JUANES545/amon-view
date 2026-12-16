@@ -39,7 +39,8 @@ namespace WindowScatter
         public OverviewShortcutEvent Process(int key, bool down, bool recording, OverviewHotkeys? bindings,
             bool injected = false, Func<OverviewHotkey, bool, bool>? canUseSystemTab = null,
             Func<bool>? maskWinTab = null, Func<bool, WindowActivationTarget, DesktopShortcutRoute>? desktopRoute = null,
-            Func<bool>? registeredOpening = null, Action<bool>? observed = null, Func<OverviewHotkey, bool, bool>? hookAllowed = null)
+            Func<bool>? registeredOpening = null, Action<bool>? observed = null, Func<OverviewHotkey, bool, bool>? hookAllowed = null,
+            Func<DesktopHopDirection, bool>? carry = null, Func<bool>? cancelCarry = null)
         {
             // Injected input passes through; it must not release or latch a physical shortcut.
             if (injected) return new(false, false, false, modifiers.Modifiers, default);
@@ -73,6 +74,13 @@ namespace WindowScatter
             var chord = new OverviewHotkey(modifiers.Modifiers, key);
             bool normal = bindings?.Normal == chord;
             bool app = bindings?.AppExpose == chord;
+            if (!normal && !app && (key == 0x1B && cancelCarry?.Invoke() == true ||
+                modifiers.Modifiers == 0x09 && key is 0x25 or 0x27 &&
+                carry?.Invoke(key == 0x25 ? DesktopHopDirection.Left : DesktopHopDirection.Right) == true))
+            {
+                suppressedKeys.Add(key);
+                return new(true, false, false, modifiers.Modifiers, default);
+            }
             if (normal || app) observed?.Invoke(app);
             if (normal && bindings!.NormalRegistered && registeredOpening?.Invoke() == true)
                 return new(false, false, false, modifiers.Modifiers, default);

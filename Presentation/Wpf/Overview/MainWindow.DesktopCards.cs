@@ -19,7 +19,7 @@ public partial class MainWindow
     private void OnDesktopCardViewportChanged()
     {
 #if AMON_PRODUCTION
-        if (coordinator.drag.IsDragging) coordinator.CancelDrag();
+        if (coordinator.drag.IsDragging && !coordinator.Carrying) coordinator.CancelDrag();
 #endif
         cardViewportVersion++;
         ClearDesktopCard();
@@ -84,6 +84,9 @@ public partial class MainWindow
     }
 
     private bool CanPreviewDesktopCards(int generation) => CanObserveDesktops(generation) &&
+#if AMON_PRODUCTION
+        !coordinator.Carrying &&
+#endif
         desktopCardNotifications && !desktopCardsLocked && (settings.ShowLiveDesktopCardPreviews || settings.ShowOtherDesktopPreviews) &&
         !SystemParameters.HighContrast && (CanReconcileOverviewWindows || drag.IsDragging && !services.Desktops.Pending &&
             ReferenceEquals(dragDesktop, services.Desktops.DisplaySnapshot)) &&

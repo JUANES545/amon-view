@@ -153,6 +153,10 @@ On the same build, drag a window preview onto another desktop's picture to move 
 
 Overview reopens on the confirmed destination and keeps the window selected if it can still verify it. Minimized, pinned, elevated, protected or ambiguous windows cannot move this way. If Windows cannot confirm both steps, check [Task View](https://support.microsoft.com/en-us/windows/experience/configure-multiple-desktops-in-windows) before trying again. The window may already have moved. Amon View never repeats the move or switches through intermediate desktops.
 
+To choose a desktop while holding a window, press and hold the primary mouse button on its preview in Overview. You don't need to move the pointer first. Hold **Win+Ctrl** and tap **Left** or **Right** once per desktop. Release the mouse over the window grid on the original display to move the window once, keeping its size and position. You can release the keys first. This requires the virtual desktop strip, an empty search and the same Windows build as the picture drop.
+
+**Escape** cancels without switching back. Returning to the original desktop, trying to go past either end or releasing outside the grid cancels the move. Wait for the destination before releasing if you tap twice quickly. If two changes are still outstanding, Amon View cancels rather than dropping on the intermediate desktop.
+
 A solid outline in your selection color marks the current desktop. A short line under the picture shows keyboard focus. While you drag, a thick solid border and a bright bar below the name mark the destination. The dragged preview shrinks around your grab point. Move away without releasing to restore its size. Reduced motion and high contrast skip the animation.
 
 The right **+** requests a new desktop and lets Windows choose its position. On Windows 11 x64 build `26200.9711`, a second **+** can appear on the left after Amon View verifies the desktop list with Explorer. It creates a desktop, moves only that new desktop to the start of the full list and switches to it. Both buttons stay in place as you scroll.

@@ -136,6 +136,20 @@ namespace WindowScatter
             PreviewMouseDown += DesktopEditPointerDown;
             chromeWindow.PreviewMouseUp += DesktopEditPointerUp;
             PreviewMouseUp += DesktopEditPointerUp;
+#if AMON_PRODUCTION
+            chromeWindow.PreviewMouseMove += CarryMouseMove;
+            chromeWindow.PreviewMouseUp += CarryMouseUp;
+            chromeWindow.PreviewMouseDown += (_, e) =>
+            {
+                if (!coordinator.Carrying) return;
+                e.Handled = true;
+                coordinator.CancelDrag();
+            };
+            chromeWindow.LostMouseCapture += (_, e) =>
+            {
+                if (ReferenceEquals(e.OriginalSource, chromeWindow)) coordinator.CarryCaptureLost(this);
+            };
+#endif
             SearchPanel.SizeChanged += (_, _) => LayoutVirtualDesktopStrip(chromeWindow.ActualWidth);
             chromeWindow.SizeChanged += (_, e) => LayoutSearchPanel(e.NewSize.Width, e.NewSize.Height);
             chromeWindow.Activated += (_, _) =>
@@ -155,6 +169,9 @@ namespace WindowScatter
             Activated += (_, _) => ReconcileRailEnter();
             chromeWindow.Deactivated += (_, _) =>
             {
+#if AMON_PRODUCTION
+                coordinator.CarryFocusLost(this);
+#endif
                 railFocusRevision++;
                 virtualDesktopStrip?.RevokeQueuedInput();
                 desktopEnter.Disarm();
@@ -165,7 +182,10 @@ namespace WindowScatter
                     {
                         coordinator.InvalidateDesktopIcons();
                         coordinator.InvalidateDesktopCards();
-                        coordinator.CancelDrag();
+#if AMON_PRODUCTION
+                        if (!coordinator.AwaitingCarryFocus)
+#endif
+                            coordinator.CancelDrag();
                         foreach (var view in views) view.ResetPreview();
                         if (!services.Desktops.Pending) coordinator.TryExposeCloseAttention();
                     }
@@ -319,6 +339,9 @@ namespace WindowScatter
             }
             if (msg is WM_DISPLAYCHANGE or WM_DPICHANGED)
             {
+#if AMON_PRODUCTION
+                if (coordinator.Carrying) coordinator.CancelDrag();
+#endif
                 coordinator.InvalidateDesktopIcons();
                 coordinator.CancelDesktopEdit();
                 OnDesktopCardViewportChanged();
@@ -491,7 +514,12 @@ namespace WindowScatter
                         updatingShortcuts || shortcutsSuspended || desktopCardsLocked ? null : overviewHotkeys, injected,
                         key == VK_TAB ? CanHandleExactSystemTab : null, key == VK_TAB ? TryMaskWinTab : null,
                         hadDesktopRequest || desktopToggle.InFlight ? RoutePendingDesktop : null, OrdinaryOpeningContext,
-                        ShortcutTraceEnabled ? app => TraceShortcut("hook-physical", app ? "app" : "overview") : null, HookShortcutAllowed);
+                        ShortcutTraceEnabled ? app => TraceShortcut("hook-physical", app ? "app" : "overview") : null, HookShortcutAllowed
+#if AMON_PRODUCTION
+                        , carry: drag.IsPressed && !updatingShortcuts && !shortcutsSuspended ? QueueCarry : null,
+                        cancelCarry: Carrying ? QueueCarryCancel : null
+#endif
+                        );
                     // A real, unhandled Win+D hands the desktop back to Windows. Do not mask or replay it.
                     if (hadDesktopRequest) desktopToggle.ObservePassedStroke(input, key, down, injected, recording);
                     if (hadDesktopRequest && !desktopToggle.RestorePending)

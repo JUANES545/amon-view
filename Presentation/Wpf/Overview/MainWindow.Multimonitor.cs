@@ -174,6 +174,9 @@ namespace WindowScatter
                     coordinator.dragGrabY = Math.Clamp((cursor.Y - monitor.Top - thumb.CurrentY) / thumb.CurrentHeight, 0, 1);
                     if (!border.CaptureMouse())
                         throw new InvalidOperationException("Windows could not capture the drag.");
+#if AMON_PRODUCTION
+                    coordinator.PrepareCarry(this);
+#endif
                 }
                 catch (Exception ex) { coordinator.CancelDrag(); ReportMoveError(ex); }
                 e.Handled = true;
@@ -181,6 +184,9 @@ namespace WindowScatter
             border.MouseMove += (_, e) =>
             {
                 if (!ReferenceEquals(coordinator.dragCapture, border) || !coordinator.drag.IsPressed) return;
+#if AMON_PRODUCTION
+                if (coordinator.Carrying) { e.Handled = true; return; }
+#endif
                 if (e.LeftButton != MouseButtonState.Pressed) { coordinator.CancelDrag(); return; }
                 try
                 {
@@ -199,6 +205,9 @@ namespace WindowScatter
             {
                 if (!ReferenceEquals(coordinator.dragCapture, border) || !coordinator.drag.IsPressed) return;
                 e.Handled = true;
+#if AMON_PRODUCTION
+                if (coordinator.Carrying) return;
+#endif
                 try
                 {
                     var cursor = ReadPointer();
@@ -228,7 +237,7 @@ namespace WindowScatter
             };
             border.ContextMenuOpening += (_, e) =>
             {
-                if (BlocksThumbnailInput || thumb.IsFiltered || !scatterInteraction.IsOpen || isTransitioning || AnyAnimating ||
+                if (BlocksThumbnailInput || coordinator.drag.IsPressed || thumb.IsFiltered || !scatterInteraction.IsOpen || isTransitioning || AnyAnimating ||
                     isScatterActive || coordinator.movingWindow)
                 { e.Handled = true; return; }
                 coordinator.SelectWindow(thumb.WindowHandle);

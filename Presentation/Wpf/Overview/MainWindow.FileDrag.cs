@@ -18,7 +18,7 @@ public partial class MainWindow
 
     private bool BlocksThumbnailInput => coordinator.fileDrag != null
 #if AMON_PRODUCTION
-        || services.Desktops.PendingAction is DesktopCapabilities.Move or DesktopCapabilities.Reorder
+        || coordinator.Carrying || services.Desktops.PendingAction is DesktopCapabilities.Move or DesktopCapabilities.Reorder
 #endif
         ;
 

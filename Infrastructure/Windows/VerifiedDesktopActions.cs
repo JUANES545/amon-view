@@ -10,7 +10,7 @@ namespace WindowScatter;
 // Private shell contract, Windows 11 x64 26200.9711 only. See docs/desktop-selector-v4.md.
 internal sealed class VerifiedDesktopActions
 {
-    private sealed record Shell(nint Window, uint Pid, long Started);
+    internal sealed record Shell(nint Window, uint Pid, long Started);
     private Task<Shell?>? probe;
     private string? probedEpoch;
     private readonly object gate = new();
@@ -86,19 +86,108 @@ internal sealed class VerifiedDesktopActions
             Desktops.All(d => d.IsViewVisible(View) == (d.GetId() == id));
     }
 
-    private static MoveSource? ResolveMove(IManager manager, DesktopSnapshot current, WindowActivationTarget selection)
+    private static MoveSource? ResolveMove(IManager manager, DesktopSnapshot current, WindowActivationTarget selection,
+        CarrySource? pinned = null)
     {
-        if (!CurrentVirtualDesktop.AssignedTo(selection, current.Active, false)) return null;
+        Guid origin = pinned?.Desktop ?? current.Active;
+        bool Assigned() => CurrentVirtualDesktop.AssignedTo(selection, origin, origin != current.Active);
+        if (!Assigned()) return null;
         var service = typeof(IViews).GUID;
         var views = (IViews)((IServices)new ImmersiveShell()).QueryService(in service, in service);
         var view = views.GetViewForHwnd(selection.Handle);
-        if (view == null || !manager.CanViewMoveDesktops(view)) return null;
+        if (view == null || pinned != null && !ReferenceEquals(view, pinned.View) || !manager.CanViewMoveDesktops(view)) return null;
         var list = manager.GetDesktops();
         var iid = typeof(IDesktop).GUID;
         var desktops = Enumerable.Range(0, current.Ordered.Length).Select(i => (IDesktop)list.GetAt(i, in iid)).ToArray();
         var source = new MoveSource(views, view, desktops);
-        return source.Unique(current, selection, current.Active) &&
-            CurrentVirtualDesktop.AssignedTo(selection, current.Active, false) ? source : null;
+        return source.Unique(current, selection, origin) && Assigned() ? source : null;
+    }
+
+    internal sealed record CarrySource(Shell Explorer, Guid Desktop, WindowActivationTarget Window, IView View,
+        RECT Bounds, RECT Normal, int Show)
+    {
+        internal bool Unchanged()
+        {
+            var p = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+            return GetWindowRect(Window.Handle, out var rect) && rect.Equals(Bounds) &&
+                GetWindowPlacement(Window.Handle, ref p) && p.showCmd == Show && p.rcNormalPosition.Equals(Normal) &&
+                RustWindowActions.amon_window_identity(Window.Handle) == Window;
+        }
+    }
+
+    // Keep the original COM identity alive across the MTA workers, not just a reusable HWND.
+    internal CarrySource? Pin(DesktopSnapshot before, WindowActivationTarget selection)
+    {
+        try
+        {
+            if (!AvailableFor(before) || Verified is not { } shell || !Supported() || shell != CurrentShell()) return null;
+            var manager = Connect();
+            var placement = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+            if (Read(manager) is not { } current || !before.Matches(current) ||
+                !GetWindowRect(selection.Handle, out var bounds) || !GetWindowPlacement(selection.Handle, ref placement) ||
+                ResolveMove(manager, current, selection) is not { } source) return null;
+            var pin = new CarrySource(shell, before.Active, selection, source.View, bounds, placement.rcNormalPosition, placement.showCmd);
+            return pin.Unchanged() && shell == CurrentShell() && Read(manager) is { } last && before.Matches(last) ? pin : null;
+        }
+        catch (Exception e) when (NativeFailure(e))
+        {
+            Trace.TraceWarning($"Could not pin the drag source: 0x{e.HResult:X8}.");
+            return null;
+        }
+    }
+
+    internal static (DesktopChange Status, DesktopSnapshot? After) Carry(CarrySource pin, DesktopSnapshot before,
+        Guid? neighbor, Func<Guid, bool> origin, CancellationToken cancellation)
+    {
+        bool sent = false;
+        try
+        {
+            var rejected = (DesktopChange.Rejected, (DesktopSnapshot?)null);
+            if (cancellation.IsCancellationRequested || !Supported() || pin.Explorer != CurrentShell()) return rejected;
+            var manager = Connect();
+            bool Ready(DesktopSnapshot state) => !cancellation.IsCancellationRequested &&
+                Read(manager) is { } latest && state.Matches(latest) && pin.Explorer == CurrentShell() &&
+                pin.Unchanged() && origin(state.Active) && ExplorerDesktopMetadata.Read().Snapshot is { } final &&
+                state.Matches(final) && !cancellation.IsCancellationRequested;
+            bool AtNeighbor(DesktopSnapshot state) => neighbor is { } target &&
+                AdjacentDesktopHop.Confirm(before, target, state) == DesktopChange.Confirmed;
+            if (Read(manager) is not { } current) return rejected;
+            var action = DesktopCarry.Decide(pin.Desktop, before, neighbor, current);
+            if (action == CarryAction.Reject ||
+                ResolveMove(manager, current, pin.Window, pin) is not { } source) return rejected;
+            if (action != CarryAction.Observe)
+            {
+                var to = source.Desktops[Array.IndexOf(current.Ordered, neighbor ?? current.Active)];
+                if (to.GetId() != (neighbor ?? current.Active) || !Ready(current) ||
+                    !source.Unique(current, pin.Window, pin.Desktop) ||
+                    !CurrentVirtualDesktop.AssignedTo(pin.Window, pin.Desktop, pin.Desktop != current.Active) ||
+                    !Ready(current)) return rejected;
+                sent = true;
+                if (action == CarryAction.Switch) manager.SwitchDesktop(to);
+                else manager.MoveViewToDesktop(source.View, to);
+            }
+
+            // A shell-first switch and an explicit switch share the same read-only confirmation.
+            var elapsed = Stopwatch.StartNew();
+            while (!cancellation.IsCancellationRequested && elapsed.ElapsedMilliseconds < 750)
+            {
+                if (Read(manager) is { } after)
+                {
+                    if (!before.Matches(after) && !AtNeighbor(after)) break;
+                    Guid assigned = neighbor.HasValue ? pin.Desktop : before.Active;
+                    if ((!neighbor.HasValue || AtNeighbor(after)) &&
+                        CurrentVirtualDesktop.AssignedTo(pin.Window, assigned, assigned != after.Active) &&
+                        source.Unique(after, pin.Window, assigned) && Ready(after))
+                        return (DesktopChange.Confirmed, after);
+                }
+                Thread.Sleep(15);
+            }
+        }
+        catch (Exception e) when (NativeFailure(e))
+        {
+            Trace.TraceWarning($"Desktop drag failed: 0x{e.HResult:X8}.");
+        }
+        return (sent ? DesktopChange.Unconfirmed : DesktopChange.StaleSelection, null);
     }
 
     internal bool CanMove(DesktopSnapshot before, WindowActivationTarget selection)
@@ -293,7 +382,7 @@ internal sealed class VerifiedDesktopActions
         IView GetViewForHwnd(nint hwnd);
     }
     [ComImport, Guid("372E1D3B-38D3-42E4-A15B-8AB2B178F513"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IView
+    internal interface IView
     {
         void GetIids(out uint count, out nint iids);
         nint GetRuntimeClassName();
