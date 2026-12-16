@@ -72,7 +72,8 @@ public partial class MainWindow
     }
 
     private bool CanReconcileOverviewWindows => scatterInteraction.IsOpen && !isClosing &&
-        !isScatterActive && !isTransitioning && !AnyAnimating && !movingWindow && !drag.IsPressed &&
+        !isScatterActive && !isTransitioning && !AnyAnimating && !movingWindow && !drag.IsPressed && !iconGesture.IsPressed &&
+        iconCommand is not { IsCancellationRequested: false } &&
         !(desktopChromeReady && settings.EnableVirtualDesktopStrip && DesktopGestureArmed) &&
         !navigationPending && fileDrag == null && !services.Desktops.Pending &&
         !views.Any(v => v.animationManager.IsPreviewAnimating || v.openMoveMenus.Count != 0);
@@ -80,6 +81,7 @@ public partial class MainWindow
     private async Task ObserveOverviewWindowsAsync()
     {
         if (!scatterInteraction.IsOpen || isClosing) { StopWindowObservation(); return; }
+        RefreshDesktopIcons();
         if (windowRefreshQueued || !CanReconcileOverviewWindows) return;
         try
         {

@@ -40,6 +40,9 @@
             </Border.Style>
         </Border>
 
+        <local:DesktopIconLayer x:Name="DesktopIcons" Panel.ZIndex="3" IsHitTestVisible="False"
+                Width="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=ActualWidth}"
+                Height="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=ActualHeight}"/>
         <Canvas x:Name="ChromeCanvas"
                 Width="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=ActualWidth}"
                 Height="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=ActualHeight}">

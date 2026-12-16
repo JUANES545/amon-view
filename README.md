@@ -112,6 +112,14 @@ Remove-Item Env:\MISSIONVIEW_SHORTCUT_TRACE
 
 In PerfView, open `shortcut.nettrace` → **Events** and filter for `AmonView-Shortcuts/Stage`. `register` status 0 means Windows accepted the slot. Count `hook-physical` and `wm-received-origin-unknown` separately: seeing both does not mean two activations. `window-visible` and `focus-acquired` / `focus-not-acquired` describe different outcomes. A fallback uses `bound-hook`; App Exposé uses `bound-press-target`. The application emits at most 256 records per marked process. Its events contain no raw keys, window titles, executable paths, account names or screenshots. Missing events do not prove that a game blocked the shortcut.
 
+### Interactive desktop icons (experimental)
+
+Turn on **Settings → Experimental → Interactive desktop icons** to use exposed desktop icons in Overview. The option starts off. Click an icon or its name to select it. Open it with **Enter** or the same single or double click you use in Explorer. Clicking empty space closes Overview.
+
+Drag an icon to empty space to change its position on the real desktop. Explorer controls grid alignment. Turn off **Auto arrange icons** in Windows to reposition icons. Dropping on a folder, the Recycle Bin, a window or a control cancels the drag. Amon View never transfers files this way. **Escape** cancels a drag, then clears the selection, then closes Overview.
+
+With this option on, normal Overview draws Explorer's icons over the wallpaper, behind window previews. Icons can appear after the windows settle. If Windows hides the icons or Amon View can't verify the desktop view, the background stays inactive. App Exposé and Explorer file drags keep their usual behavior.
+
 ### Virtual desktop strip (experimental)
 
 In **Settings → Experimental**, turn on **Show virtual desktops in Overview**. The thicker outline marks the desktop Windows has confirmed. Release your keys and select a neighboring picture to switch. The outline stays on the source until Windows replies. Scroll horizontally when the cards don't fit. The single **+** requests a new desktop; Windows decides its position. Amon View does not offer a desktop close button or directional creation. Turn the option off to hide the selector.

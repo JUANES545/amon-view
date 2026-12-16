@@ -273,6 +273,7 @@ public partial class MainWindow
             if (!StillCurrent()) return false;
             if (overviewDesktop is { } source && source != observed.Active)
             {
+                InvalidateDesktopIcons();
                 bool exact = services.Desktops.Snapshot != null && !placement.CurrentWithoutId &&
                     (placement.Assigned == source || placement.Assigned == observed.Active);
                 if (!services.Desktops.CanAcceptObservation(observed) || !exact && !placement.Corroborates(observed.Active))
@@ -533,6 +534,7 @@ public partial class MainWindow
             }
             InvalidateDesktopCards();
             InvalidateDesktopWallpapers();
+            InvalidateDesktopIcons();
             bool exact = services.Desktops.Snapshot != null;
             Func<Task<bool>>? verify = window == null ? () => VerifyRailGestureAsync(origin!, foreground, displayed!, generation) : null;
             var task = target is { } destination ? services.Desktops.ChangeAsync(destination, window, displayed, foreground, verify) :

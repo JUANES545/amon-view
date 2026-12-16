@@ -1,5 +1,5 @@
 {
-  "nextVersion": "1.2.0",
-  "publicReleaseApproved": true,
-  "blockers": []
+  "nextVersion": null,
+  "publicReleaseApproved": false,
+  "blockers": ["Interactive desktop icons and the installer upgrade need native acceptance and release approval."]
 }

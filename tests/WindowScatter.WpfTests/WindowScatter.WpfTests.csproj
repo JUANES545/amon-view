@@ -3,6 +3,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsTestProject>true</IsTestProject>
     <IsPackable>false</IsPackable>
     <Nullable>enable</Nullable>
@@ -27,6 +28,11 @@
     <EmbeddedResource Include="../../Presentation/Wpf/Overview/MainWindow.xaml" LogicalName="MainWindow.xaml" />
     <EmbeddedResource Include="../../assets/branding/MissionView.ico" LogicalName="MissionView.TrayIcon.ico" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="TerraFX.Interop.Windows" Version="10.0.20348" />
+    <Compile Include="..\..\Infrastructure\Windows\ExplorerDesktopMetadata.cs" Link="ExplorerDesktopMetadata.cs" />
+    <Compile Include="..\..\Infrastructure\Windows\ExplorerDesktopIcons.cs" Link="ExplorerDesktopIcons.cs" />
+    <Compile Include="..\..\Presentation\Wpf\Rendering\DesktopIconLayer.cs" Link="DesktopIconLayer.cs" />
+    <Compile Include="..\..\Presentation\Wpf\Overview\MainWindow.DesktopIcons.cs" Link="MainWindow.DesktopIcons.cs" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <Compile Include="../../Presentation/Wpf/Overview/OverviewChromeWindow.cs" Link="OverviewChromeWindow.cs" />

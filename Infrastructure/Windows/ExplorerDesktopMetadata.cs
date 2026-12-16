@@ -25,7 +25,7 @@ internal sealed class ExplorerDesktopMetadata : IOverviewDesktops
         Task.FromResult(DesktopChange.Rejected);
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static DesktopRead Read()
+    internal static DesktopRead Read()
     {
 #if RUST_HYBRID_UI
         return RustWindowActions.ReadDesktops();

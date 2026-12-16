@@ -15,6 +15,64 @@ using Xunit;
 
 public class DesktopButtonTests
 {
+    [Fact]
+    public void DesktopIconLayerUsesTheDrawnImageAndNameOnANegativeScaledDisplay() => RunSta(() =>
+    {
+        var layer = new DesktopIconLayer { IsHitTestVisible = false };
+        var host = new Window { Content = layer, Width = 400, Height = 300, Left = -30000, Top = -30000,
+            ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            var map = SyntheticDesktop();
+            layer.Render(map, new() { Left = -1600, Top = -200, Width = 1600, Height = 900 }, 1.5);
+            host.Show();
+            host.UpdateLayout();
+            var item = Assert.Single(map.Items, i => i.Position.X < 0);
+            Assert.Single(layer.Children.OfType<Border>());
+            Assert.Same(item, layer.Hit(new(130, 116)));
+            layer.Highlight(item.Id, item.Id);
+            Assert.Same(item, layer.Hit(new(130, 138)));
+            Assert.Null(layer.Hit(new(102, 102)));
+            layer.Render(null, new(), 1);
+            Assert.Null(layer.Hit(new(130, 116)));
+        }
+        finally { host.Close(); }
+    });
+
+    [Fact]
+    public void IconMovesUsePhysicalGridAndRefuseStaleOrOccupiedTargets() => RunSta(() =>
+    {
+        var map = SyntheticDesktop();
+        var icon = map.Items[0];
+        Win32Interop.RECT work = new() { Left = 0, Top = 0, Right = 1600, Bottom = 860 };
+        Assert.Equal(new IconPoint(180, 100), map.Destination(icon, new(1632, 154), work));
+        Assert.Null(map.Destination(icon, new(1540, 150), work));
+        Assert.Null(map.Destination(icon, new(1700, 900), work));
+        var locked = map with { Source = map.Source with { AutoArrange = true } };
+        Assert.Null(locked.Destination(icon, new(1632, 154), work));
+        var positions = map.Layout.ToArray();
+        Assert.True(map.Matches(map.Source, positions));
+        Assert.False(map.Matches(map.Source with { Desktop = Guid.NewGuid() }, positions));
+        Assert.False(map.Matches(map.Source with { Process = 50 }, positions));
+        positions[0] = new("replacement", icon.Position);
+        Assert.False(map.Matches(map.Source, positions));
+        var missingImage = map with { Items = [icon] };
+        Assert.Null(missingImage.Destination(icon, new(1540, 150), work));
+        var unknown = missingImage with { Layout = [map.Layout[0], new("b", null)] };
+        Assert.Null(unknown.Destination(icon, new(1632, 154), work));
+        Assert.True(unknown.Matches(map.Source, [map.Layout[0], new("b", null)]));
+    });
+
+    private static DesktopIconMap SyntheticDesktop()
+    {
+        var image = System.Windows.Media.Imaging.BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null,
+            new byte[] { 0, 0, 0, 255 }, 4);
+        image.Freeze();
+        DesktopIconItem[] items = [new("a", new(-1450, -50), "Item", image), new("b", new(90, 100), "Item", image)];
+        return new(new(1, 2, 3, 4, Guid.NewGuid(), new(-1600, -200), new(3200, 1100), new(90, 100), 48,
+            true, false, true), items.Select(i => new DesktopIconSlot(i.Id, i.Position)).ToArray(), items);
+    }
+
     private static DesktopRailPlacement Position(VirtualDesktopStrip strip, double width, double bottom, double height = 700, double aspect = 16d / 9)
     {
         var p = strip.Layout(width, height, aspect, strip.FontScale, strip.DesktopCount, strip.HasCreate, bottom, 12);

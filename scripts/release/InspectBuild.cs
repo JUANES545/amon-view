@@ -71,6 +71,7 @@ void Inspect(string directory, bool rust)
         methods.Add(MetadataTokens.GetToken(h), md.GetString(type.Name) + "." + md.GetString(m.Name));
     }
     string cardWorker = methods.Values.Single(n => n.StartsWith("<RefreshDesktopCardsAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
+    string iconWorker = methods.Values.Single(n => n.StartsWith("<ReadDesktopIconsAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string desktopPoll = methods.Values.Single(n => n.StartsWith("<ObserveDesktopAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string desktopAction = methods.Values.Single(n => n.StartsWith("<ChangeVirtualDesktopAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string aliasSave = methods.Values.Single(n => n.StartsWith("<SaveDesktopEditAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
@@ -86,6 +87,20 @@ void Inspect(string directory, bool rust)
         (hybrid ? "MainWindow.RoutePersonalKey" : "MainWindow.Window_KeyUp", "KeyEventArgs.get_SystemKey"),
         ("MainWindow.ReleaseHeldPreview", "HeldPreviewState.Release"),
         ("MainWindow.StartScatter", "MonitorHelper.NearestHandle"), ("MainWindow.StartScatter", "MonitorHelper.SameTopology"),
+        ("MainWindow.StartScatter", "AppSettings.get_InteractiveDesktopIcons"),
+        ("MainWindow.CompleteOverviewOpening", "MainWindow.RefreshDesktopIcons"),
+        ("MainWindow.ScatterCanvas_MouseLeftButtonDown", "MainWindow.BeginDesktopIconPress"),
+        ("MainWindow.DesktopIconMouseUp", "DesktopIconGesture.End"),
+        ("MainWindow.DesktopIconMouseUp", "MainWindow.InvokeDesktopIcon"),
+        (hybrid ? "MainWindow.RoutePersonalKey" : "MainWindow.Window_KeyDown", "MainWindow.RouteDesktopIconKey"),
+        ("MainWindow.RouteDesktopIconKey", "MainWindow.InvokeDesktopIcon"),
+        (iconWorker, "ExplorerDesktopIcons.RunAsync"), (iconWorker, "DesktopIconLayer.Render"),
+        (iconWorker, "MainWindow.CancelSessionImmediately"),
+        ("ExplorerDesktopIcons.Visit", "IShellWindows.FindWindowSW"),
+        ("ExplorerDesktopIcons.Visit", "ExplorerDesktopIcons.Apply"),
+        ("ExplorerDesktopIcons.Apply", "IFolderView2.SelectAndPositionItems"),
+        ("ExplorerDesktopIcons.Apply", "IFolderView2.GetItemPosition"),
+        ("ExplorerDesktopIcons.Apply", "Windows.ShellExecuteExW"),
         ("MainWindow.VirtualDesktopAt", "DesktopRailDrop.At"), ("MainWindow.UpdateDragPreview", "MainWindow.VirtualDesktopAt"),
         ("MainWindow.DesktopButton_Click", "OverviewDesktopButton.get_AvailableGeneration"),
         ("MainWindow.DesktopButton_Click", "MainWindow.ExitOverviewToDesktop"),

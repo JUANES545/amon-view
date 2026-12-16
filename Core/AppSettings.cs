@@ -16,6 +16,7 @@ namespace WindowScatter
         public bool EnableVirtualDesktopStrip { get; set; }
         public bool ShowLiveDesktopCardPreviews { get; set; }
         public bool ShowAssignedDesktopWallpapers { get; set; }
+        public bool InteractiveDesktopIcons { get; set; }
         public bool ShowMinimizedWindows { get; set; } = true;
         public bool ShowMinimizedWindowsInOverview { get; set; } = true;
         public string ThumbnailSize { get; set; } = "Standard";
@@ -65,6 +66,7 @@ namespace WindowScatter
             EnableVirtualDesktopStrip = source.EnableVirtualDesktopStrip;
             ShowLiveDesktopCardPreviews = source.ShowLiveDesktopCardPreviews;
             ShowAssignedDesktopWallpapers = source.ShowAssignedDesktopWallpapers;
+            InteractiveDesktopIcons = source.InteractiveDesktopIcons;
             ShowMinimizedWindows = source.ShowMinimizedWindows;
             ShowMinimizedWindowsInOverview = source.ShowMinimizedWindowsInOverview;
             ThumbnailSize = source.ThumbnailSize;

@@ -12,6 +12,32 @@ using Xunit;
 [Collection("Settings window")]
 public sealed class SettingsWindowTests
 {
+    [Fact]
+    public void DesktopIconOptInRevertsOnFailedSaveAndPersistsOnRetry() => RunSta(() =>
+    {
+        var source = new AppSettings();
+        int attempts = 0;
+        var window = new SettingsWindow(source, candidate =>
+        {
+            if (++attempts == 1) return false;
+            source.CopyFrom(candidate);
+            return true;
+        }, new TextBlock(), () => true);
+        try
+        {
+            var box = Descendants(window).OfType<CheckBox>().Single(b => Equals(b.Content, "Interactive desktop icons"));
+            Assert.False(box.IsChecked);
+            box.IsChecked = true;
+            Assert.False(box.IsChecked);
+            Assert.False(source.InteractiveDesktopIcons);
+            box.IsChecked = true;
+            Assert.True(source.InteractiveDesktopIcons);
+            Assert.False(source.EnableVirtualDesktopStrip);
+            Assert.Equal(2, attempts);
+        }
+        finally { window.Close(); }
+    });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

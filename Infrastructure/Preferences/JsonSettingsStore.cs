@@ -41,6 +41,7 @@ namespace WindowScatter
                 // Importing an old preview is not permission to register startup or install an update.
                 settings.RunOnStartup = false;
                 settings.InstallUpdatesAutomatically = false;
+                settings.InteractiveDesktopIcons = false;
 #endif
                 Write(settings, overwrite: false);
             }

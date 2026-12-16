@@ -20,19 +20,24 @@ public sealed class ProductionPreferencesTests : IDisposable
         var updated = Store.Load();
         Assert.Equal("Win+Tab", updated.Hotkey);
         Assert.True(updated.EnableVirtualDesktopStrip);
+        Assert.False(updated.InteractiveDesktopIcons);
         Assert.Equal(original, File.ReadAllBytes(Canonical));
+        updated.InteractiveDesktopIcons = true;
+        Store.Save(updated);
+        Assert.True(Store.Load().InteractiveDesktopIcons);
     }
 
     [Fact]
     public void ImportKeepsTheOldFileAndDoesNotTransferPermissionForSystemActions()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Old)!);
-        File.WriteAllText(Old, """{"Hotkey":"Ctrl+F12","RunOnStartup":true,"InstallUpdatesAutomatically":true}""", Encoding.Unicode);
+        File.WriteAllText(Old, """{"Hotkey":"Ctrl+F12","RunOnStartup":true,"InstallUpdatesAutomatically":true,"InteractiveDesktopIcons":true}""", Encoding.Unicode);
         byte[] before = File.ReadAllBytes(Old);
         var imported = Store.Load();
         Assert.Equal("Ctrl+F12", imported.Hotkey);
         Assert.False(imported.RunOnStartup);
         Assert.False(imported.InstallUpdatesAutomatically);
+        Assert.False(imported.InteractiveDesktopIcons);
         Assert.Equal(before, File.ReadAllBytes(Old));
         File.WriteAllText(Old, "{");
         Assert.Equal(imported.Hotkey, Store.Load().Hotkey);

@@ -141,6 +141,8 @@ public partial class MainWindow
         }
         if (applied && settings.ShowLiveDesktopCardPreviews != previous.ShowLiveDesktopCardPreviews)
             InvalidateDesktopCards();
+        if (applied && settings.InteractiveDesktopIcons != previous.InteractiveDesktopIcons)
+            InvalidateDesktopIcons();
         if (applied && (desktopsChanged || settings.ShowAssignedDesktopWallpapers != previous.ShowAssignedDesktopWallpapers))
             InvalidateDesktopWallpapers();
         if (applied && settings.InstallUpdatesAutomatically != previous.InstallUpdatesAutomatically)

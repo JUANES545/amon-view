@@ -20,6 +20,7 @@ public partial class MainWindow
     private void RoutePersonalKey(KeyEventArgs e, bool down)
     {
         if (RouteAliasKey(e, down)) return;
+        if (RouteDesktopIconKey(e, down)) return;
         if (e.SystemKey == Key.Space && !previewKey.IsHeld) return;
         var key = e.Key == Key.System ? e.SystemKey switch
         {

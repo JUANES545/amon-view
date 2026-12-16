@@ -64,6 +64,7 @@ namespace WindowScatter
         private void Window_KeyDown(object sender, KeyEventArgs e)
         {
             if (RouteAliasKey(e, true)) return;
+            if (RouteDesktopIconKey(e, true)) return;
             if (desktopEnter.IsHeld && (e.Key == Key.Return || e.SystemKey == Key.Return)) { e.Handled = true; return; }
             if (e.Key == Key.Space || e.SystemKey == Key.Space)
             {
@@ -150,6 +151,7 @@ namespace WindowScatter
         private void Window_KeyUp(object sender, KeyEventArgs e)
         {
             if (RouteAliasKey(e, false)) return;
+            if (RouteDesktopIconKey(e, false)) return;
             if (desktopEnter.IsHeld && (e.Key == Key.Return || e.SystemKey == Key.Return))
             {
                 if (desktopEnter.Take(e.Key == Key.Return ? FocusedDesktopAction : null) is { } desktop)

@@ -40,6 +40,7 @@ internal sealed partial class SettingsWindow : Window
     private readonly CheckBox desktopStrip = new() { Content = "Show virtual desktops in Overview" };
     private readonly CheckBox liveDesktopCardPreviews = new() { Content = "Show live window previews on the current desktop card" };
     private readonly CheckBox assignedDesktopWallpapers = new() { Content = "Show assigned wallpapers on desktop cards" };
+    private readonly CheckBox interactiveDesktopIcons = new() { Content = "Interactive desktop icons" };
     private readonly ComboBox thumbnailSize = new();
     private readonly Slider dimming = new() { Minimum = 0, Maximum = 100, TickFrequency = 5,
         SmallChange = 1, LargeChange = 10, IsMoveToPointEnabled = true };
@@ -149,12 +150,15 @@ internal sealed partial class SettingsWindow : Window
         desktopStrip.IsChecked = source.EnableVirtualDesktopStrip;
         liveDesktopCardPreviews.IsChecked = source.ShowLiveDesktopCardPreviews;
         assignedDesktopWallpapers.IsChecked = source.ShowAssignedDesktopWallpapers;
+        interactiveDesktopIcons.IsChecked = source.InteractiveDesktopIcons;
         AddPreference(experimental, "virtual-desktop-strip", "Virtual desktops", desktopStrip,
             "See desktop order and select the desktop immediately to the left or right. This does not move windows.", "virtual desktop switch spaces");
         AddPreference(experimental, "desktop-card-previews", "Live desktop card previews", liveDesktopCardPreviews,
             "Requires the virtual desktop strip. Shows eligible windows without capturing the screen or saving images.", "virtual desktop live thumbnail preview");
         AddPreference(experimental, "desktop-card-wallpapers", "Desktop card wallpapers", assignedDesktopWallpapers,
             "Requires the virtual desktop strip. Shows assigned local wallpapers, not windows from inactive desktops.", "virtual desktop wallpaper background");
+        AddPreference(experimental, "interactive-desktop-icons", "Interactive desktop icons", interactiveDesktopIcons,
+            "Open items or drag icons to empty space in Overview. Changes to icon positions also appear on your desktop.", "Explorer shortcut folder");
         startup.IsChecked = source.RunOnStartup;
 #if AMON_PRODUCTION
         startup.IsEnabled = UpdateInstaller.IsInstalled();
@@ -991,6 +995,7 @@ internal sealed partial class SettingsWindow : Window
         Check(desktopStrip, (p, value) => p.EnableVirtualDesktopStrip = value);
         Check(liveDesktopCardPreviews, (p, value) => p.ShowLiveDesktopCardPreviews = value);
         Check(assignedDesktopWallpapers, (p, value) => p.ShowAssignedDesktopWallpapers = value);
+        Check(interactiveDesktopIcons, (p, value) => p.InteractiveDesktopIcons = value);
         Check(reduceAnimations, (p, value) => p.ReduceAnimations = value);
         Check(startup, (p, value) => p.RunOnStartup = value);
 #endif
@@ -1101,6 +1106,7 @@ internal sealed partial class SettingsWindow : Window
         desktopStrip.IsChecked = preferences.EnableVirtualDesktopStrip;
         liveDesktopCardPreviews.IsChecked = preferences.ShowLiveDesktopCardPreviews;
         assignedDesktopWallpapers.IsChecked = preferences.ShowAssignedDesktopWallpapers;
+        interactiveDesktopIcons.IsChecked = preferences.InteractiveDesktopIcons;
         reduceAnimations.IsChecked = preferences.ReduceAnimations;
         startup.IsChecked = preferences.RunOnStartup;
     }

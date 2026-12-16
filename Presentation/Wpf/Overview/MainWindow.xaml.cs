@@ -155,6 +155,7 @@ namespace WindowScatter
                     coordinator.RefreshResumeOverviewInput();
                     if (!scatterInteraction.IsOwnWindow(GetForegroundWindow()))
                     {
+                        coordinator.InvalidateDesktopIcons();
                         coordinator.InvalidateDesktopCards();
                         coordinator.CancelDrag();
                         foreach (var view in views) view.ResetPreview();
@@ -173,6 +174,7 @@ namespace WindowScatter
             IsVisibleChanged += (_, _) => { if (!IsVisible && !chromeClosed) chromeWindow.Hide(); };
 
             settings = services.Settings;
+            ConfigureDesktopIconInput();
 
             // Covers the plain .exe release too: registry follows settings (#15).
             if (IsCoordinator)
@@ -305,6 +307,7 @@ namespace WindowScatter
             }
             if (msg is WM_DISPLAYCHANGE or WM_DPICHANGED)
             {
+                coordinator.InvalidateDesktopIcons();
                 coordinator.CancelDesktopEdit();
                 OnDesktopCardViewportChanged();
             }
@@ -314,6 +317,7 @@ namespace WindowScatter
                 coordinator.QueueTopologyCancellation();
             if (msg == WM_SETTINGCHANGE && IsCoordinator)
             {
+                InvalidateDesktopIcons();
                 InvalidateDesktopWallpapers();
                 wallpaperBackdrop.Invalidate();
                 wallpaperBackdrop.Warm();
@@ -542,6 +546,7 @@ namespace WindowScatter
             // dismiss the overview, never a click meant to select a window.
             if (!ReferenceEquals(e.OriginalSource, ScatterCanvas)) return;
             e.Handled = true;
+            if (BeginDesktopIconPress(e)) return;
             RequestDismissScatter();
         }
 
@@ -553,6 +558,8 @@ namespace WindowScatter
             SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
             if (IsCoordinator)
             {
+                scatterInteraction.SessionEnded -= InvalidateDesktopIcons;
+                InvalidateDesktopIcons();
                 ClearLayoutCalculators();
                 InvalidateDesktopWallpapers();
                 if (desktopCardNotifications)
@@ -664,6 +671,7 @@ namespace WindowScatter
         {
             if (IsCoordinator && e.PropertyName == nameof(SystemParameters.HighContrast))
             {
+                InvalidateDesktopIcons();
                 InvalidateDesktopCards();
                 InvalidateDesktopWallpapers();
             }
@@ -702,6 +710,12 @@ namespace WindowScatter
             if (desktopToggle.InFlight) return;
             if (desktopHandoff is { } handoff) { handoff.Cancel(); return; }
             if (animationManager == null || isTransitioning || movingWindow) return;
+            if (iconCommand is { IsCancellationRequested: false })
+            {
+                CancelSessionImmediately(reactivatePrevious: false);
+                return;
+            }
+            if (iconGesture.IsPressed) { CancelIconPress(); return; }
             if (drag.IsPressed) { CancelDrag(); return; }
             if (fileDrag != null) { DismissFileDrag(null); return; }
             // Hot corners use the same primary activation without a keyboard hook.
@@ -800,7 +814,11 @@ namespace WindowScatter
                 var windows = EnumerateOverviewWindows();
                 var sourceOrder = WindowStacking.ForOverview(windows.Values, WindowStacking.Capture);
                 IntPtr desktopSource = IntPtr.Zero;
-                if (desktopBackdrop.TryGet(out var backdrop))
+                // WorkerW may carry wallpaper alone or an entire desktop. Never stack
+                // a second set of icons on an unverified live thumbnail.
+                iconBackdrop = desktopsEligible && settings.InteractiveDesktopIcons;
+                swallowIconUp = false;
+                if (!iconBackdrop && desktopBackdrop.TryGet(out var backdrop))
                 {
                     if (backdrop.IsAvailable) desktopSource = backdrop.Handle;
                     else desktopBackdrop.Invalidate();
@@ -862,7 +880,7 @@ namespace WindowScatter
                     }
                 }
                 // Register live before window thumbnails, or keep wallpaper for this opening.
-                desktopBackdrop.Warm();
+                if (!iconBackdrop) desktopBackdrop.Warm();
                 wallpaperBackdrop.Warm();
             }
             catch (Exception ex)
@@ -900,6 +918,7 @@ namespace WindowScatter
                 if (desktopsEligible)
                 {
                     desktopChromeReady = true;
+                    RefreshDesktopIcons();
                     if (settings.EnableVirtualDesktopStrip) TraceRail("windows-ready", generation);
                     RefreshResumeOverviewInput();
                     if (settings.EnableVirtualDesktopStrip)
@@ -994,6 +1013,8 @@ namespace WindowScatter
 
         private void ReconcileRailEnter()
         {
+            if (coordinator.iconEnter && GetAsyncKeyState(KeyInterop.VirtualKeyFromKey(Key.Return)) >= 0)
+                coordinator.iconEnter = false;
             if (coordinator.aliasCommandStroke != Key.None && GetAsyncKeyState(KeyInterop.VirtualKeyFromKey(coordinator.aliasCommandStroke)) >= 0)
                 coordinator.aliasCommandStroke = Key.None;
             if (desktopEnter.IsHeld) desktopEnter.Reconcile(GetAsyncKeyState(KeyInterop.VirtualKeyFromKey(Key.Return)) < 0);
