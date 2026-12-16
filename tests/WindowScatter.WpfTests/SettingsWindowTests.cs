@@ -66,7 +66,8 @@ public sealed class SettingsWindowTests
             action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Assert.Equal(0, launches);
             Assert.Contains(Descendants(window).OfType<TextBlock>(), t => t.Visibility == Visibility.Visible &&
-                t.Text.Contains("Protected-Setup.exe") && t.Text.Contains("Start with Windows"));
+                t.Text.Contains("Protected-Setup.exe") && t.Text.Contains("Start with Windows") &&
+                t.Text.Contains("in place") && !t.Text.Contains("Uninstall"));
         }
         finally { window.Close(); }
     });

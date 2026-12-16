@@ -107,19 +107,45 @@ or move. Isolated migration tests do not replace installer upgrade acceptance.
 
 Optional protected candidate (not a public release asset)
 ---------------------------------------------------------
-Use the same clean production publish, a separate fresh output directory and:
+Use the same clean production publish and a fresh output directory. Protected
+Setup also requires MSVC x86/x64 build tools and a Windows SDK. Inno Setup 6
+loads the x86 check from the installer, not the destination. The application
+and its bundled runtime are x64.
 
   .\scripts\release\Build-Package.ps1 -ProtectedInstall `
-    -PublishDirectory "$PWD\artifacts\app-1.2.13" `
-    -OutputDirectory "$PWD\artifacts\protected-1.2.13"
+    -PublishDirectory "$PWD\artifacts\app-1.2.14" `
+    -OutputDirectory "$PWD\artifacts\protected-1.2.14"
 
 The protected Setup has its own machine AppId, the fixed x64 Program Files
 folder "Amon View Protected" and a common Start shortcut "Amon View (Protected)".
-Setup rejects an existing folder or a different destination and never starts
-the app. Quit and uninstall a previous protected installation before replacing
-it. The normal per-user installer and its upgrade path are unchanged. The ZIP
+Setup accepts a fresh destination with no registration, or the verified
+protected 1.2.2 baseline below. Quit all instances and run Setup directly.
+Inno keeps the same AppId and appends to its uninstall log. It never starts
+the app, runs the old uninstaller or replaces an existing Start shortcut.
+The normal per-user installer and its upgrade path are unchanged. The ZIP
 is the same payload, not a portable way to enable elevation. The protected
-manifest has installScope=protected-machine; public asset validation rejects it.
+manifest has installScope=protected-machine and preflightSha256. The guard
+appears only in the compiler inventory, not in the installed payload or ZIP.
+Public asset validation rejects the protected manifest.
+
+Run .\scripts\release\Build-ProtectedGuard.ps1 -TestFixtures without elevation.
+With -CheckInstalled it also calls the DLL on the local protected installation
+in read-only mode and expects the reference 1.2.2 upgrade. It never runs Setup.
+Setup checks the HKLM64 identity, protected owners and ACLs, fixed drive,
+canonical paths, links, streams, process list and exclusive file reads before
+copying. It rejects mismatched registration, other versions, unrecognized
+content and changes to either Inno record. The reference is deliberately
+narrow: a different generated uninstall log, even for 1.2.2, can fail.
+
+Baseline: protected 1.2.2, 418ca20d1f2cb066446e525eaec38ab796ffd2d3,
+Inno 6.7.3. The original ZIP SHA-256 is
+992a70768cf99667132f8538aa5db17f02c540db830b51ea5255fa9935cd4d4d.
+The 497 payload entries match the original compiler inventory. Hash the
+ordinal-sorted lines "relative\path|UPPERCASE_SHA256\n" as UTF-16LE without
+a BOM. The build checks the same paths without the pipe or digest. The
+reference installation has 24 subdirectories. ProtectedUpgrade.cpp pins
+unins000.exe and unins000.dat separately. Never derive new trusted payload
+hashes from an unverified destination or ship a catch-all overwrite path.
 
 Both editions start asInvoker without UIAccess. Only a registered protected
 installation can request a one-session restart from General. Both processes

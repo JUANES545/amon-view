@@ -396,7 +396,7 @@ internal sealed partial class SettingsWindow : Window
             {
                 feedback.Tag = null;
                 feedback.Text = "Turn off Start with Windows here if enabled, then quit from the tray. " +
-                    $"Uninstall any older protected edition. Run MissionView-{version}-Protected-Setup.exe. " +
+                    $"Run MissionView-{version}-Protected-Setup.exe. Setup can update a verified protected 1.2.2 in place. " +
                     "Open Amon View (Protected) from Start and choose General > Restart as administrator.";
             };
             return;
