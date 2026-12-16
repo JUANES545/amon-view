@@ -172,8 +172,12 @@ namespace WindowScatter
             return true;
         }
 
+        private bool menuMovePending;
+
         private void OnWindowHovered(IntPtr windowHandle)
         {
+            // Capture release and popup teardown can raise hover before the move becomes Pending.
+            if (coordinator.dragSource != null || coordinator.menuMovePending || views.Any(v => v.openMoveMenus.Count != 0)) return;
             if (scatterInteraction.IsOpen && !AnyAnimating && !isTransitioning && !coordinator.drag.IsPressed &&
                 !coordinator.movingWindow && !coordinator.navigationPending &&
                 (!IsSearching || ViewThumbs.Any(t => t.WindowHandle == windowHandle && !t.IsFiltered)))

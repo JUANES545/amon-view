@@ -48,9 +48,15 @@ internal sealed record DesktopSnapshot(Guid[] Ordered, Guid Active, string Epoch
 }
 internal sealed record DesktopRead(DesktopSnapshot? Snapshot, string? Unavailable, bool Deferred = false)
 {
+    internal const int TimeoutMs = 250;
     internal static readonly DesktopRead ReaderBusy = new(null, null, Deferred: true);
 }
 internal enum DesktopChange { Confirmed, Rejected, Unconfirmed, StaleSelection }
+internal enum DesktopMoveBlock
+{
+    None, Busy, Desktop, Window, Placement, PermissionUnknown, HigherIntegrity, Dialog, Assignment,
+    ShellView, SharedView, ShellRefused, Focus, Input, Selection
+}
 internal readonly record struct DesktopSurfaceLocation(Guid? Assigned, bool CurrentWithoutId = false)
 {
     internal bool Corroborates(Guid active) => active != Guid.Empty && (Assigned is { } id ? id == active : CurrentWithoutId);
@@ -367,14 +373,19 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
         var before = await ReadSnapshotAsync();
         // A card preview may own the reader at button-up. Wait for a fresh sample, never
         // use the preview's result as authority or repeat an already dispatched move.
-        for (int attempt = 0; action == DesktopCapabilities.Move && before.Deferred && attempt < 8; attempt++)
+        const int interval = 15;
+        for (int waited = 0; action == DesktopCapabilities.Move && before.Deferred && waited < DesktopRead.TimeoutMs; waited += interval)
         {
-            await Task.Delay(15);
+            await Task.Delay(interval);
             if (version != generation || !ReferenceEquals(displayed, DisplaySnapshot)) return null;
             before = await ReadSnapshotAsync();
         }
         if (version != generation) return null;
-        if (before.Deferred) return DesktopChange.Rejected;
+        if (before.Deferred)
+        {
+            if (window != null) ActionNotice = "Desktop list busy. Try again.";
+            return DesktopChange.Rejected;
+        }
         if (before.Snapshot is not { } current || !current.Matches(displayed))
         {
             if (reorder != null) Snapshot = membershipSnapshot = suspendedSnapshot = null;
@@ -384,7 +395,11 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
             return DesktopChange.StaleSelection;
         }
 
-        if (!Supports(action)) return DesktopChange.Rejected;
+        if (!Supports(action))
+        {
+            if (window != null) ActionNotice = "Desktop moves unavailable. Use Win+Tab.";
+            return DesktopChange.Rejected;
+        }
         DesktopChange result;
         using var cancellation = new CancellationTokenSource();
         switchCancellation = cancellation;

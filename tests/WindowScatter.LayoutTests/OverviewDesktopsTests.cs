@@ -4,6 +4,69 @@ using Xunit;
 public class OverviewDesktopsTests
 {
     [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(13, true)]
+    [InlineData(32, true)]
+    public async Task MoveWaitsForTheInitiatingReleaseButCancelsOnFocusLoss(int input, bool menu)
+    {
+        int reads = 0;
+        short Releasing(int key) => key == input && ++reads <= 2 ? short.MinValue : (short)0;
+        int primary = input == 2 ? 2 : 1;
+        Assert.True(await ShortcutDesktopSwitch.WaitForMoveReleaseAsync(Releasing, primary, menu, () => true));
+        Assert.True(reads >= 3);
+        reads = 0;
+        Assert.False(await ShortcutDesktopSwitch.WaitForMoveReleaseAsync(Releasing, primary, menu, () => false));
+    }
+
+    [Fact]
+    public async Task AStuckMouseButtonCannotPassTheReleaseCheck()
+    {
+        Assert.False(await ShortcutDesktopSwitch.WaitForMoveReleaseAsync(_ => short.MinValue, 1, false, () => true));
+    }
+
+    [Fact]
+    public async Task BusyReaderDoesNotDispatchOrLoseTheRetryTicket()
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var ticket = state.DisplaySnapshot!;
+        provider.Read = Task.FromResult(DesktopRead.ReaderBusy);
+        Assert.Equal(DesktopChange.Rejected, await state.ChangeAsync(provider.Target, new(7, 8, 9), ticket, 1,
+            () => Task.FromResult(true)));
+        Assert.Same(ticket, state.DisplaySnapshot);
+        Assert.NotNull(state.ActionNotice);
+        Assert.False(state.Pending);
+        Assert.Equal(0, provider.Actions);
+    }
+
+    [Fact]
+    public async Task MoveWaitsForAPreviewThatDrainsWithinTheMetadataBudget()
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var ticket = state.DisplaySnapshot!;
+        provider.BusyReads = 10;
+        var window = new WindowActivationTarget(7, 8, 9);
+        var move = state.ChangeAsync(provider.Target, window, ticket, 1, () =>
+        {
+            Assert.Equal(DesktopCapabilities.Move, state.PendingAction);
+            return Task.FromResult(true);
+        });
+        Assert.True(state.Pending);
+        await Task.WhenAny(move, provider.MoveStarted.Task).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(1, provider.Actions);
+        Assert.Equal(window, provider.Window);
+        provider.Read = Task.FromResult(new DesktopRead(ticket with { Active = provider.Target, Epoch = "next" }, null));
+        provider.Completion.SetResult(DesktopChange.Confirmed);
+        Assert.Equal(DesktopChange.Confirmed, await move);
+        Assert.Equal(provider.Target, state.ConfirmedArrival?.Active);
+        Assert.Equal(1, provider.Actions);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ButtonUpKeepsItsOriginalProofAndNeverFallsBackToAnUnpinnedMove(bool cancel)
@@ -1573,12 +1636,14 @@ public class OverviewDesktopsTests
         internal int Prepends;
         internal Task<DesktopRead>? Read;
         internal int ReadCalls;
+        internal int BusyReads;
         public DesktopCapabilities Capabilities { get; set; } =
             DesktopCapabilities.List | DesktopCapabilities.Move | DesktopCapabilities.Switch;
 
         public Task<DesktopRead> ReadAsync()
         {
             Interlocked.Increment(ref ReadCalls);
+            if (BusyReads > 0) { BusyReads--; return Task.FromResult(DesktopRead.ReaderBusy); }
             return Read ?? Task.FromResult(new DesktopRead(new DesktopSnapshot([Source, Target], Source, "test-epoch"), null));
         }
         public Task<DesktopChange> SwitchAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation,
@@ -1589,12 +1654,14 @@ public class OverviewDesktopsTests
             return Completion.Task;
         }
         internal CancellationToken MoveToken;
+        internal TaskCompletionSource MoveStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<DesktopChange> MoveAsync(DesktopSnapshot snapshot, WindowActivationTarget window, Guid target,
             CancellationToken cancellation, IntPtr expectedForeground)
         {
             MoveToken = cancellation;
             Window = window;
             Actions++;
+            MoveStarted.SetResult();
             return Completion.Task;
         }
         public Task<DesktopChange> PrependAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground)

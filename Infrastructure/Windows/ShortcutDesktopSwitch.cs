@@ -20,7 +20,7 @@ internal sealed class ShortcutDesktopSwitch(
     private Task<DesktopSurfaceLocation>? nativeOrigin;
     private long readStarted;
     private readonly TimeProvider readClock = clock ?? TimeProvider.System;
-    private static readonly TimeSpan MetadataTimeout = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan MetadataTimeout = TimeSpan.FromMilliseconds(DesktopRead.TimeoutMs);
 
     internal ShortcutDesktopSwitch(IOverviewDesktops metadata)
 #if RUST_HYBRID_UI
@@ -30,6 +30,21 @@ internal sealed class ShortcutDesktopSwitch(
 #endif
 
     private volatile DesktopCapabilities verifiedActions;
+
+    // WPF can deliver button-up before the async bit clears, and a menu click on Enter-down.
+    // Only wait for the initiating input. Dispatch still checks every key and button.
+    internal static async Task<bool> WaitForMoveReleaseAsync(Func<int, short> state, int primary, bool menu, Func<bool> current)
+    {
+        int key = menu && state(13) < 0 ? 13 : menu && state(32) < 0 ? 32 : primary;
+        int attempts = key == primary ? 3 : 25;
+        while (state(key) < 0)
+        {
+            if (attempts-- == 0) return false;
+            await Task.Delay(16);
+            if (!current()) return false;
+        }
+        return true;
+    }
 
     // The hook owns the initiating arrow until its physical key-up, even on a quick mouse release.
     internal static bool CarryKeysClear(Func<int, short> state, int primary, bool released, OverviewShortcutInput input)
@@ -55,17 +70,15 @@ internal sealed class ShortcutDesktopSwitch(
 
 #if AMON_PRODUCTION
     private readonly VerifiedDesktopActions shell = new();
-    internal bool CanMove(DesktopSnapshot snapshot, WindowActivationTarget window) =>
-        Capabilities.HasFlag(DesktopCapabilities.Move) && shell.CanMove(snapshot, window);
-
     private readonly SemaphoreSlim pinning = new(1, 1);
-    internal async Task<VerifiedDesktopActions.CarrySource?> PinAsync(DesktopSnapshot snapshot, WindowActivationTarget window,
+    internal async Task<VerifiedDesktopActions.MoveProof> PinAsync(DesktopSnapshot snapshot, WindowActivationTarget window,
         CancellationToken cancellation)
     {
-        if (!await pinning.WaitAsync(300, cancellation).ConfigureAwait(false)) return null;
+        if (!await pinning.WaitAsync(300, cancellation).ConfigureAwait(false)) return new(null, DesktopMoveBlock.Busy);
         try
         {
-            return await Task.Run(() => Capabilities.HasFlag(DesktopCapabilities.Move) ? shell.Pin(snapshot, window) : null,
+            return await Task.Run(() => Capabilities.HasFlag(DesktopCapabilities.Move) ? shell.Pin(snapshot, window) :
+                new VerifiedDesktopActions.MoveProof(null, DesktopMoveBlock.Desktop),
                 cancellation).ConfigureAwait(false);
         }
         finally { pinning.Release(); }
@@ -146,8 +159,8 @@ internal sealed class ShortcutDesktopSwitch(
         DispatchVerifiedAsync(snapshot, target, cancellation, expectedForeground, window);
 
     internal Task<DesktopChange> MovePressedAsync(DesktopSnapshot snapshot, VerifiedDesktopActions.CarrySource pin,
-        Guid target, CancellationToken cancellation, IntPtr expectedForeground) =>
-        DispatchVerifiedAsync(snapshot, target, cancellation, expectedForeground, pin.Window, pin: pin);
+        Guid target, CancellationToken cancellation, IntPtr expectedForeground, Action<DesktopMoveBlock> blocked) =>
+        DispatchVerifiedAsync(snapshot, target, cancellation, expectedForeground, pin.Window, pin: pin, blocked: blocked);
 
     public Task<DesktopChange> PrependAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground) =>
         DispatchVerifiedAsync(snapshot, null, cancellation, expectedForeground);
@@ -160,12 +173,16 @@ internal sealed class ShortcutDesktopSwitch(
 
     private async Task<DesktopChange> DispatchVerifiedAsync(DesktopSnapshot snapshot, Guid? target, CancellationToken cancellation,
         IntPtr expectedForeground, WindowActivationTarget? window = null, DesktopReorder? reorder = null,
-        VerifiedDesktopActions.CarrySource? pin = null)
+        VerifiedDesktopActions.CarrySource? pin = null, Action<DesktopMoveBlock>? blocked = null)
     {
         var action = reorder != null ? DesktopCapabilities.Reorder : window != null ? DesktopCapabilities.Move :
             target == null ? DesktopCapabilities.Prepend : DesktopCapabilities.Close;
         if (cancellation.IsCancellationRequested || !Capabilities.HasFlag(action) || expectedForeground == 0 ||
-            Interlocked.CompareExchange(ref permission, Dispatching, Enabled) != Enabled) return DesktopChange.Rejected;
+            Interlocked.CompareExchange(ref permission, Dispatching, Enabled) != Enabled)
+        {
+            blocked?.Invoke(DesktopMoveBlock.Busy);
+            return DesktopChange.Rejected;
+        }
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(2));
         var token = deadline.Token;
@@ -174,16 +191,24 @@ internal sealed class ShortcutDesktopSwitch(
             try
             {
                 var identity = RustWindowActions.amon_window_identity(expectedForeground);
+                bool Block(DesktopMoveBlock reason)
+                {
+                    blocked?.Invoke(reason);
+                    return false;
+                }
                 bool Origin()
                 {
                     if (identity.ProcessId != Environment.ProcessId || identity.ThreadId == 0 ||
-                        !CurrentVirtualDesktop.ReadId(expectedForeground).Corroborates(snapshot.Active)) return false;
+                        !CurrentVirtualDesktop.ReadId(expectedForeground).Corroborates(snapshot.Active)) return Block(DesktopMoveBlock.Focus);
                     for (int key = window != null || reorder != null ? 1 : 0x08; key <= 0xFE; key++)
-                        if (keyState(key) < 0) return false;
-                    return Volatile.Read(ref permission) == Dispatching && Volatile.Read(ref cleanupFailed) == 0 &&
-                        foreground() == expectedForeground && RustWindowActions.amon_window_identity(expectedForeground) == identity;
+                        if (keyState(key) < 0) return Block(DesktopMoveBlock.Input);
+                    if (Volatile.Read(ref permission) != Dispatching || Volatile.Read(ref cleanupFailed) != 0)
+                        return Block(DesktopMoveBlock.Busy);
+                    if (foreground() != expectedForeground || RustWindowActions.amon_window_identity(expectedForeground) != identity)
+                        return Block(DesktopMoveBlock.Focus);
+                    return true;
                 }
-                return shell.Dispatch(snapshot, target, Origin, token, window, reorder, pin);
+                return shell.Dispatch(snapshot, target, Origin, token, window, reorder, pin, blocked);
             }
             finally { Volatile.Write(ref permission, Enabled); }
         });

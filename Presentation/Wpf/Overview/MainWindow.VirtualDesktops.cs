@@ -548,11 +548,56 @@ public partial class MainWindow
         return default;
     }
 
+    private static string MoveNotice(DesktopMoveBlock block) => block switch
+    {
+        DesktopMoveBlock.HigherIntegrity => "Use Win+Tab for this higher-privilege window.",
+        DesktopMoveBlock.PermissionUnknown => "Can't verify permissions. Use Win+Tab.",
+        DesktopMoveBlock.Dialog => "Check the app's main window and dialogs.",
+        DesktopMoveBlock.Assignment => "Can't verify the source desktop. Use Win+Tab.",
+        DesktopMoveBlock.ShellView => "Can't verify the window's view. Use Win+Tab.",
+        DesktopMoveBlock.SharedView => "No single desktop for this window. Check Win+Tab.",
+        DesktopMoveBlock.ShellRefused => "Windows blocked this move. Use Win+Tab.",
+        DesktopMoveBlock.Placement => "Can't verify window position. Select it again.",
+        DesktopMoveBlock.Selection => "Select the window again.",
+        DesktopMoveBlock.Desktop => "Can't verify desktops. Reopen Overview.",
+        DesktopMoveBlock.Focus => "Focus Overview and try again.",
+        DesktopMoveBlock.Input => "Release all keys and buttons. Try again.",
+        DesktopMoveBlock.Busy => "Desktop check busy. Try again.",
+        _ => "Can't verify this window. Use Win+Tab."
+    };
+
     private void AddVirtualDesktopMoveMenu(ContextMenu menu, WindowThumb thumb)
     {
         if (!CanChangeDesktop(DesktopCapabilities.Move) || thumb.WasMinimized || services.Desktops.DisplaySnapshot is not { } snapshot) return;
         int generation = scatterInteraction.Generation;
+        var selection = thumb.Identity;
         var move = new MenuItem { Header = "Move to desktop and follow" };
+#if AMON_PRODUCTION
+        VerifiedDesktopActions.CarrySource? menuSource = null;
+        move.IsEnabled = false;
+        menu.Opened += async (_, _) =>
+        {
+            menuSource = null;
+            move.IsEnabled = false;
+            move.Header = "Checking desktop move...";
+            VerifiedDesktopActions.MoveProof proof;
+            try
+            {
+                proof = await services.DesktopSwitch.PinAsync(snapshot, selection, CancellationToken.None)
+                    .WaitAsync(TimeSpan.FromMilliseconds(600));
+            }
+            catch (TimeoutException) { proof = new(null, DesktopMoveBlock.Busy); }
+            if (!menu.IsOpen || generation != scatterInteraction.Generation) return;
+            if (!ReferenceEquals(snapshot, services.Desktops.DisplaySnapshot) || !CanChangeDesktop(DesktopCapabilities.Move))
+                proof = new(null, DesktopMoveBlock.Desktop);
+            else if (session.Model.Selection != selection || thumb.Identity != selection)
+                proof = new(null, DesktopMoveBlock.Selection);
+            menuSource = proof.Source;
+            move.IsEnabled = menuSource != null;
+            move.Header = move.IsEnabled ? "Move to desktop and follow" : MoveNotice(proof.Block);
+            if (!move.IsEnabled) coordinator.SetCloseStatus(MoveNotice(proof.Block));
+        };
+#endif
         for (int i = 0; i < snapshot.Ordered.Length; i++)
         {
             Guid target = snapshot.Ordered[i];
@@ -560,10 +605,20 @@ public partial class MainWindow
             var item = new MenuItem { Header = coordinator.desktopLabels?.GetValueOrDefault(target)?.Name(i) ?? $"Desktop {i + 1}" };
             item.Click += async (_, _) =>
             {
-                menu.IsOpen = false;
-                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Input);
-                if (generation == scatterInteraction.Generation && ReferenceEquals(snapshot, services.Desktops.DisplaySnapshot))
-                    await coordinator.ChangeVirtualDesktopAsync(target, thumb.Identity, snapshot);
+                if (!move.IsEnabled || coordinator.menuMovePending) return;
+                coordinator.menuMovePending = true;
+                try
+                {
+                    menu.IsOpen = false;
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Input);
+                    if (generation == scatterInteraction.Generation && scatterInteraction.IsOpen)
+                        await coordinator.ChangeVirtualDesktopAsync(target, selection, snapshot
+#if AMON_PRODUCTION
+                            , menuSource: menuSource
+#endif
+                            );
+                }
+                finally { coordinator.menuMovePending = false; }
             };
             move.Items.Add(item);
         }
@@ -573,7 +628,7 @@ public partial class MainWindow
     private async Task ChangeVirtualDesktopAsync(Guid? target, WindowActivationTarget? window = null, DesktopSnapshot? displayed = null,
         MainWindow? origin = null, DesktopCapabilities action = 0, int reorderIndex = -1
 #if AMON_PRODUCTION
-        , CarryGesture? press = null
+        , CarryGesture? press = null, VerifiedDesktopActions.CarrySource? menuSource = null
 #endif
         )
     {
@@ -582,6 +637,7 @@ public partial class MainWindow
         bool closing = action == DesktopCapabilities.Close;
         bool prepend = action == DesktopCapabilities.Prepend;
         bool reordering = action == DesktopCapabilities.Reorder;
+        var block = DesktopMoveBlock.None;
         void RefuseMove(string stage, string message)
         {
             if (window == null) return;
@@ -596,10 +652,14 @@ public partial class MainWindow
         }
         var foreground = GetForegroundWindow();
         origin ??= views.FirstOrDefault(v => v.IsRailOrigin(foreground));
-        if (origin == null || displayed == null || !ReferenceEquals(displayed, services.Desktops.DisplaySnapshot) ||
-            !origin.IsRailOrigin(foreground))
+        if (origin == null || !origin.IsRailOrigin(foreground))
         {
-            RefuseMove("move-origin-changed", "The desktop list or focus changed. Select the window again.");
+            RefuseMove("move-focus-changed", MoveNotice(DesktopMoveBlock.Focus));
+            return;
+        }
+        if (displayed == null || !ReferenceEquals(displayed, services.Desktops.DisplaySnapshot))
+        {
+            RefuseMove("move-origin-changed", MoveNotice(DesktopMoveBlock.Desktop));
             return;
         }
         if (reordering && (target == null || !CanReorderDesktop(origin))) return;
@@ -619,7 +679,8 @@ public partial class MainWindow
         int generation = scatterInteraction.Generation;
         try
         {
-            if (savingAlias || (window != null || reordering) && !EnsureTopology()) return;
+            if (savingAlias) { RefuseMove("move-busy", MoveNotice(DesktopMoveBlock.Busy)); return; }
+            if ((window != null || reordering) && !EnsureTopology()) return;
             if (editingRail?.Editing != null)
             {
                 if (target == null || window != null) { CancelDesktopEdit(); return; }
@@ -644,7 +705,20 @@ public partial class MainWindow
             }
             async Task<bool> Verify()
             {
-                if (window != null || reordering)
+#if AMON_PRODUCTION
+                if (window != null)
+                {
+                    bool Current() => CanObserveDesktops(generation) && foreground == GetForegroundWindow() &&
+                        origin.railFocusRevision == focus;
+                    if (!await ShortcutDesktopSwitch.WaitForMoveReleaseAsync(GetAsyncKeyState,
+                        System.Windows.Forms.SystemInformation.MouseButtonsSwapped ? 2 : 1, press == null, Current))
+                    {
+                        block = Current() ? DesktopMoveBlock.Input : DesktopMoveBlock.Focus;
+                        return false;
+                    }
+                }
+#endif
+                if (reordering)
                 {
                     // A menu item can fire on Enter-down. Never dispatch while a key is still held.
                     for (int i = 0; i < 25 && (GetAsyncKeyState(13) < 0 || GetAsyncKeyState(32) < 0); i++)
@@ -653,32 +727,47 @@ public partial class MainWindow
                         if (foreground != GetForegroundWindow() || !CanObserveDesktops(generation)) return false;
                     }
                 }
-                return await VerifyRailGestureAsync(origin, foreground, displayed, generation) &&
-                    SelectionValid() && (!reordering || focus == origin.railFocusRevision) &&
-                    (window == null && !reordering || EnsureTopology());
+                if (!await VerifyRailGestureAsync(origin, foreground, displayed, generation) ||
+                    (window != null || reordering) && focus != origin.railFocusRevision)
+                {
+                    if (foreground != GetForegroundWindow() || focus != origin.railFocusRevision) block = DesktopMoveBlock.Focus;
+                    return false;
+                }
+                if (!SelectionValid()) { block = DesktopMoveBlock.Selection; return false; }
+                return window == null && !reordering || EnsureTopology();
             }
             if (window != null) TraceShortcut("move-card-preflight");
             Func<DesktopSnapshot, CancellationToken, Task<DesktopChange>>? movePressed = null;
 #if AMON_PRODUCTION
-            if (press != null && window is { } pressed && target is { } destination)
+            if (window is { } pressed && target is { } destination)
             {
                 // The hover check is only feedback. A quick release retains its own source proof
                 // and the same GUID rather than waiting for a render or hit-testing a second time.
                 movePressed = async (current, cancellation) =>
                 {
-                    VerifiedDesktopActions.CarrySource? pin;
-                    try { pin = await press.Pin.WaitAsync(TimeSpan.FromMilliseconds(600), cancellation); }
-                    catch (TimeoutException) { TraceShortcut("move-card-pin-timeout"); return DesktopChange.Rejected; }
-                    if (pin == null || pin.Window != pressed || press.Route.Window != pressed ||
-                        !ReferenceEquals(press.Route.Source, displayed) || press.Route.Generation != generation ||
-                        !pin.Bounds.Equals(press.Bounds) || !SelectionValid() || !CanObserveDesktops(generation) ||
-                        foreground != press.Foreground || foreground != GetForegroundWindow() ||
-                        origin.railFocusRevision != focus || !EnsureTopology())
+                    DesktopChange Reject(DesktopMoveBlock reason)
                     {
-                        TraceShortcut(pin == null ? "move-card-pin-rejected" : "move-card-changed");
+                        block = reason;
                         return DesktopChange.Rejected;
                     }
-                    return await services.DesktopSwitch.MovePressedAsync(current, pin, destination, cancellation, foreground);
+                    var pin = menuSource;
+                    if (press != null)
+                    {
+                        VerifiedDesktopActions.MoveProof proof;
+                        try { proof = await press.Pin.WaitAsync(TimeSpan.FromMilliseconds(600), cancellation); }
+                        catch (TimeoutException) { return Reject(DesktopMoveBlock.Busy); }
+                        if (proof.Source == null) return Reject(proof.Block);
+                        pin = proof.Source;
+                        if (press.Route.Window != pressed || !ReferenceEquals(press.Route.Source, displayed) ||
+                            press.Route.Generation != generation) return Reject(DesktopMoveBlock.Selection);
+                        if (!pin.Bounds.Equals(press.Bounds)) return Reject(DesktopMoveBlock.Placement);
+                        if (foreground != press.Foreground) return Reject(DesktopMoveBlock.Focus);
+                    }
+                    if (pin == null || pin.Window != pressed || !SelectionValid()) return Reject(DesktopMoveBlock.Selection);
+                    if (!CanObserveDesktops(generation) || !EnsureTopology()) return Reject(DesktopMoveBlock.Desktop);
+                    if (foreground != GetForegroundWindow() || origin.railFocusRevision != focus) return Reject(DesktopMoveBlock.Focus);
+                    return await services.DesktopSwitch.MovePressedAsync(current, pin, destination, cancellation, foreground,
+                        reason => block = reason);
                 };
             }
 #endif
@@ -718,13 +807,11 @@ public partial class MainWindow
             else if (result == null)
                 RefuseMove("move-ticket-expired", "Desktop selection expired. Select the window again.");
             else if (result == DesktopChange.Unconfirmed)
-                ReportMoveError(new InvalidOperationException(services.Desktops.Unavailable), desktopAction: true);
+                RefuseMove("move-unconfirmed", "Move unconfirmed. Check Win+Tab before retrying.");
             else if (result == DesktopChange.Rejected)
-                ReportMoveError(new InvalidOperationException(
-                    "Could not move this window. Release held keys and check that the window is not pinned, protected or elevated."), desktopAction: true);
+                RefuseMove($"move-rejected-{block}", services.Desktops.ActionNotice ?? MoveNotice(block));
             else if (result == DesktopChange.StaleSelection)
-                ReportMoveError(new InvalidOperationException(services.Desktops.Unavailable ??
-                    "The desktop list changed. Select a desktop again."), desktopAction: true);
+                RefuseMove($"move-stale-{block}", MoveNotice(block == DesktopMoveBlock.None ? DesktopMoveBlock.Desktop : block));
         }
         catch (Exception error)
         {
@@ -734,9 +821,9 @@ public partial class MainWindow
                 return;
             }
             services.Desktops.Close();
-            if (window is null && displayed is not null) services.Desktops.InvalidateRailAction(displayed, target, action);
+            services.Desktops.InvalidateRailAction(displayed, target, action);
             foreach (var view in views) view.RenderVirtualDesktopStrip();
-            if (window is not null) ReportMoveError(error, desktopAction: true);
+            if (window is not null) RefuseMove("move-error", "Move unconfirmed. Check Win+Tab before retrying.");
             else
             {
                 System.Diagnostics.Trace.TraceError($"Desktop rail action failed: {error}");

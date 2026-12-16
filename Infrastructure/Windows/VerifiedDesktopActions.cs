@@ -86,27 +86,40 @@ internal sealed class VerifiedDesktopActions
     private sealed record MoveSource(IViews Views, IView View, IDesktop[] Desktops)
     {
         // Pinned and shared views must never qualify, even when Windows reports a source GUID.
+        internal DesktopMoveBlock Check(DesktopSnapshot snapshot, WindowActivationTarget selection, Guid id)
+        {
+            if (View.GetThumbnailWindow() != selection.Handle || !ReferenceEquals(Views.GetViewForHwnd(selection.Handle), View))
+                return DesktopMoveBlock.ShellView;
+            if (!Desktops.Select(d => d.GetId()).SequenceEqual(snapshot.Ordered)) return DesktopMoveBlock.Desktop;
+            return Desktops.All(d => d.IsViewVisible(View) == (d.GetId() == id))
+                ? DesktopMoveBlock.None : DesktopMoveBlock.SharedView;
+        }
+
         internal bool Unique(DesktopSnapshot snapshot, WindowActivationTarget selection, Guid id) =>
-            View.GetThumbnailWindow() == selection.Handle && ReferenceEquals(Views.GetViewForHwnd(selection.Handle), View) &&
-            Desktops.Select(d => d.GetId()).SequenceEqual(snapshot.Ordered) &&
-            Desktops.All(d => d.IsViewVisible(View) == (d.GetId() == id));
+            Check(snapshot, selection, id) == DesktopMoveBlock.None;
     }
 
     private static MoveSource? ResolveMove(IManager manager, DesktopSnapshot current, WindowActivationTarget selection,
-        CarrySource? pinned = null)
+        CarrySource? pinned, out DesktopMoveBlock block)
     {
         Guid origin = pinned?.Desktop ?? current.Active;
-        bool Assigned() => CurrentVirtualDesktop.AssignedTo(selection, origin, origin != current.Active);
-        if (!Assigned()) return null;
+        DesktopMoveBlock Assignment() => CurrentVirtualDesktop.CheckAssignment(selection, origin, origin != current.Active);
+        block = Assignment();
+        if (block != DesktopMoveBlock.None) return null;
         var service = typeof(IViews).GUID;
         var views = (IViews)((IServices)new ImmersiveShell()).QueryService(in service, in service);
         var view = views.GetViewForHwnd(selection.Handle);
-        if (view == null || pinned != null && !ReferenceEquals(view, pinned.View) || !manager.CanViewMoveDesktops(view)) return null;
+        block = DesktopMoveBlock.ShellView;
+        if (view == null || pinned != null && !ReferenceEquals(view, pinned.View)) return null;
+        block = DesktopMoveBlock.ShellRefused;
+        if (!manager.CanViewMoveDesktops(view)) return null;
         var list = manager.GetDesktops();
         var iid = typeof(IDesktop).GUID;
         var desktops = Enumerable.Range(0, current.Ordered.Length).Select(i => (IDesktop)list.GetAt(i, in iid)).ToArray();
         var source = new MoveSource(views, view, desktops);
-        return source.Unique(current, selection, origin) && Assigned() ? source : null;
+        block = source.Check(current, selection, origin);
+        if (block == DesktopMoveBlock.None) block = Assignment();
+        return block == DesktopMoveBlock.None ? source : null;
     }
 
     internal sealed record CarrySource(Shell Explorer, Guid Desktop, WindowActivationTarget Window, IView View,
@@ -122,23 +135,29 @@ internal sealed class VerifiedDesktopActions
     }
 
     // Keep the original COM identity alive across the MTA workers, not just a reusable HWND.
-    internal CarrySource? Pin(DesktopSnapshot before, WindowActivationTarget selection)
+    internal readonly record struct MoveProof(CarrySource? Source, DesktopMoveBlock Block);
+
+    internal MoveProof Pin(DesktopSnapshot before, WindowActivationTarget selection)
     {
         try
         {
-            if (!AvailableFor(before) || Verified is not { } shell || !Supported() || shell != CurrentShell()) return null;
+            if (!AvailableFor(before) || Verified is not { } shell || !Supported() || shell != CurrentShell())
+                return new(null, DesktopMoveBlock.Desktop);
             var manager = Connect();
             var placement = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
-            if (Read(manager) is not { } current || !before.Matches(current) ||
-                !GetWindowRect(selection.Handle, out var bounds) || !GetWindowPlacement(selection.Handle, ref placement) ||
-                ResolveMove(manager, current, selection) is not { } source) return null;
+            if (Read(manager) is not { } current || !before.Matches(current)) return new(null, DesktopMoveBlock.Desktop);
+            if (!GetWindowRect(selection.Handle, out var bounds) || !GetWindowPlacement(selection.Handle, ref placement))
+                return new(null, DesktopMoveBlock.Placement);
+            if (ResolveMove(manager, current, selection, null, out var block) is not { } source) return new(null, block);
             var pin = new CarrySource(shell, before.Active, selection, source.View, bounds, placement.rcNormalPosition, placement.showCmd);
-            return pin.Unchanged() && shell == CurrentShell() && Read(manager) is { } last && before.Matches(last) ? pin : null;
+            if (!pin.Unchanged()) return new(null, DesktopMoveBlock.Placement);
+            return shell == CurrentShell() && Read(manager) is { } last && before.Matches(last)
+                ? new(pin, DesktopMoveBlock.None) : new(null, DesktopMoveBlock.Desktop);
         }
         catch (Exception e) when (NativeFailure(e))
         {
             Trace.TraceWarning($"Could not pin the drag source: 0x{e.HResult:X8}.");
-            return null;
+            return new(null, DesktopMoveBlock.ShellView);
         }
     }
 
@@ -176,7 +195,7 @@ internal sealed class VerifiedDesktopActions
             if (action == CarryAction.Observe) switching();
             else
             {
-                source = ResolveMove(manager, current, pin.Window, pin);
+                source = ResolveMove(manager, current, pin.Window, pin, out _);
                 if (source == null) return rejected;
                 var to = source.Desktops[Array.IndexOf(current.Ordered, neighbor ?? current.Active)];
                 if (to.GetId() != (neighbor ?? current.Active) || !Ready(current) ||
@@ -203,7 +222,7 @@ internal sealed class VerifiedDesktopActions
                     Guid assigned = neighbor.HasValue ? pin.Desktop : before.Active;
                     if ((!neighbor.HasValue || AtNeighbor(after)) &&
                         CurrentVirtualDesktop.AssignedTo(pin.Window, assigned, assigned != after.Active) &&
-                        (source ??= ResolveMove(manager, after, pin.Window, pin)) is { } verified &&
+                        (source ??= ResolveMove(manager, after, pin.Window, pin, out _)) is { } verified &&
                         verified.Unique(after, pin.Window, assigned) && Ready(after))
                         return (DesktopChange.Confirmed, after);
                 }
@@ -217,31 +236,21 @@ internal sealed class VerifiedDesktopActions
         return (sent ? DesktopChange.Unconfirmed : DesktopChange.StaleSelection, null);
     }
 
-    internal bool CanMove(DesktopSnapshot before, WindowActivationTarget selection)
-    {
-        try
-        {
-            if (!AvailableFor(before) || Verified is not { } shell || !Supported() || shell != CurrentShell()) return false;
-            var manager = Connect();
-            return Read(manager) is { } current && before.Matches(current) && ResolveMove(manager, current, selection) != null &&
-                shell == CurrentShell();
-        }
-        catch (Exception error) when (NativeFailure(error))
-        {
-            Trace.TraceWarning($"Could not verify the drag source: 0x{error.HResult:X8}.");
-            return false;
-        }
-    }
-
     internal DesktopChange Dispatch(DesktopSnapshot before, Guid? targetId, Func<bool> origin, CancellationToken cancellation,
-        WindowActivationTarget? window = null, DesktopReorder? reorder = null, CarrySource? pin = null)
+        WindowActivationTarget? window = null, DesktopReorder? reorder = null, CarrySource? pin = null,
+        Action<DesktopMoveBlock>? blocked = null)
     {
         bool sent = false;
+        DesktopChange Reject(DesktopMoveBlock block)
+        {
+            blocked?.Invoke(block);
+            return DesktopChange.Rejected;
+        }
         try
         {
             if (!AvailableFor(before) || Verified is not { } shell || targetId == null && before.Ordered.Length >= 128 ||
                 !Supported() || shell != CurrentShell())
-                return DesktopChange.Rejected;
+                return Reject(DesktopMoveBlock.Desktop);
             var manager = Connect();
             bool Ready() => !cancellation.IsCancellationRequested && shell == CurrentShell() && origin() && !cancellation.IsCancellationRequested;
             if (Read(manager) is not { } current || !before.Matches(current)) return DesktopChange.StaleSelection;
@@ -259,13 +268,17 @@ internal sealed class VerifiedDesktopActions
             }
             if (window is { } selection)
             {
-                if (targetId is not { } destination || destination == current.Active || !current.Ordered.Contains(destination) ||
-                    pin != null && (pin.Explorer != shell || pin.Window != selection || pin.Desktop != current.Active || !pin.Unchanged()) ||
-                    ResolveMove(manager, current, selection, pin) is not { } source) return DesktopChange.Rejected;
+                if (targetId is not { } destination || destination == current.Active || !current.Ordered.Contains(destination))
+                    return Reject(DesktopMoveBlock.Desktop);
+                if (pin != null && (pin.Explorer != shell || pin.Window != selection || pin.Desktop != current.Active || !pin.Unchanged()))
+                    return Reject(DesktopMoveBlock.Placement);
+                if (ResolveMove(manager, current, selection, pin, out var block) is not { } source) return Reject(block);
                 var to = source.Desktops[Array.IndexOf(current.Ordered, destination)];
                 bool StillHere() => Read(manager) is { } latest && current.Matches(latest) && Ready();
-                if (!StillHere() || pin != null && !pin.Unchanged() || cancellation.IsCancellationRequested)
-                    return DesktopChange.Rejected;
+                if (Read(manager) is not { } latest || !current.Matches(latest)) return Reject(DesktopMoveBlock.Desktop);
+                if (!Ready()) return DesktopChange.Rejected;
+                if (pin != null && !pin.Unchanged()) return Reject(DesktopMoveBlock.Placement);
+                if (cancellation.IsCancellationRequested) return Reject(DesktopMoveBlock.Busy);
                 sent = true;
                 manager.MoveViewToDesktop(source.View, to);
                 bool Arrived(bool inactive)
@@ -327,7 +340,7 @@ internal sealed class VerifiedDesktopActions
         catch (Exception e) when (NativeFailure(e))
         {
             Trace.TraceWarning($"Desktop action failed: 0x{e.HResult:X8}.");
-            return sent ? DesktopChange.Unconfirmed : DesktopChange.Rejected;
+            return sent ? DesktopChange.Unconfirmed : Reject(DesktopMoveBlock.ShellView);
         }
     }
 

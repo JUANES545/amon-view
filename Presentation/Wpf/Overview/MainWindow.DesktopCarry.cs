@@ -17,7 +17,7 @@ public partial class MainWindow
         internal readonly bool Exact;
         internal readonly RECT Bounds;
         internal readonly CancellationTokenSource Lifetime = new();
-        internal readonly Task<VerifiedDesktopActions.CarrySource?> Pin;
+        internal readonly Task<VerifiedDesktopActions.MoveProof> Pin;
         internal bool Started, Running, RecoverCapture, Observing, CardDrop;
         internal string? Notice;
 
@@ -73,18 +73,18 @@ public partial class MainWindow
         if (dragDesktop is not { } before || !ReferenceEquals(before, services.Desktops.DisplaySnapshot))
         { TraceShortcut("move-wait-list"); return; }
         if (!views.Any(v => v.IsRailOrigin(foreground)))
-        { TraceShortcut("move-no-overview-focus"); return; }
+        { dragBlock = DesktopMoveBlock.Focus; TraceShortcut("move-no-overview-focus"); return; }
         if (!CanChangeDesktop(DesktopCapabilities.Move) || !CanObserveDesktops(scatterInteraction.Generation))
-        { TraceShortcut("move-no-authority"); return; }
-        if (!CarryContext()) { TraceShortcut("move-input-busy"); return; }
+        { dragBlock = DesktopMoveBlock.Desktop; TraceShortcut("move-no-authority"); return; }
+        if (!CarryContext(allowSearch: true)) { dragBlock = DesktopMoveBlock.Busy; TraceShortcut("move-input-busy"); return; }
         if (!CurrentVirtualDesktop.IsEligibleCardSource(drag.Target) || !GetWindowRect(drag.Target.Handle, out var bounds))
-        { TraceShortcut("move-ineligible-window"); return; }
+        { dragBlock = DesktopMoveBlock.Window; TraceShortcut("move-ineligible-window"); return; }
         carry = new(new(before, drag.Target, scatterInteraction.Generation), owner, foreground, bounds);
         TraceShortcut("move-pin-start");
     }
 
-    private bool CarryContext() => !isTransitioning && !isScatterActive && !movingWindow && !navigationPending &&
-        !IsSearching && !savingAlias && editingRail == null && !desktopEnter.IsHeld && !previewKey.IsHeld &&
+    private bool CarryContext(bool allowSearch = false) => !isTransitioning && !isScatterActive && !movingWindow && !navigationPending &&
+        (allowSearch || !IsSearching) && !savingAlias && editingRail == null && !desktopEnter.IsHeld && !previewKey.IsHeld &&
         !windowClose.HasPending && !moveOperation.IsPending && !iconGesture.IsPressed && iconCommand == null &&
         fileDrag == null && appExposeRequest == null && !services.Desktops.Pending && desktopCardNotifications &&
         !views.Any(v => v.composingSearchText || v.openMoveMenus.Count != 0 || v.virtualDesktopStrip?.ReorderBusy == true);
@@ -101,7 +101,7 @@ public partial class MainWindow
         if (!PrimaryHeld) return false;
         if (carry is not { } gesture || gesture.Route.Released || gesture.Lifetime.IsCancellationRequested ||
             !CarryCurrent(gesture) ||
-            gesture.Pin is { IsCompletedSuccessfully: true, Result: null } ||
+            gesture.Pin is { IsCompletedSuccessfully: true, Result.Source: null } ||
             !(dragCapture?.IsMouseCaptured == true || gesture.Owner.chromeWindow.IsMouseCaptured))
         {
             // Let Windows handle the shortcut, but never turn this press into a stale click or display move.
@@ -111,11 +111,11 @@ public partial class MainWindow
                 Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
                 {
                     if (revision != windowPressRevision || dragCapture != capture) return;
-                    bool sourceRejected = carry?.Pin is { IsCompletedSuccessfully: true, Result: null };
+                    var block = carry?.Pin is { IsCompletedSuccessfully: true } proof ? proof.Result.Block : DesktopMoveBlock.None;
                     CancelDrag();
-                    TraceShortcut(sourceRejected ? "move-pin-rejected" : "move-chord-unavailable");
-                    SetCloseStatus(sourceRejected
-                        ? "Windows could not verify this window. Check that it isn't pinned, protected or elevated."
+                    TraceShortcut(block != DesktopMoveBlock.None ? $"move-pin-{block}" : "move-chord-unavailable");
+                    SetCloseStatus(block != DesktopMoveBlock.None
+                        ? MoveNotice(block)
                         : "Desktop move unavailable. Focus Overview and wait for the desktop list.");
                 }));
             return false;
@@ -243,7 +243,7 @@ public partial class MainWindow
         int remaining = route.Remaining(Environment.TickCount64);
         if (remaining == 0) return (DesktopChange.Rejected, null);
         budget.CancelAfter(remaining);
-        var pin = await gesture.Pin.WaitAsync(budget.Token);
+        var pin = (await gesture.Pin.WaitAsync(budget.Token)).Source;
         if (pin == null || pin.Window != route.Window || pin.Desktop != route.Source.Active || !pin.Bounds.Equals(gesture.Bounds) ||
             MonitorHelper.FindWindowMonitor(pin.Bounds, monitors)?.Handle != gesture.Owner.monitor.Handle ||
             !CarryCurrent(gesture) || !EnsureTopology() || !gesture.Owner.chromeWindow.IsMouseCaptured)
@@ -413,7 +413,7 @@ public partial class MainWindow
         var before = gesture.Route.Current;
         try
         {
-            var pin = await gesture.Pin.WaitAsync(TimeSpan.FromMilliseconds(300));
+            var pin = (await gesture.Pin.WaitAsync(TimeSpan.FromMilliseconds(300))).Source;
             bool valid = pin != null && await Task.Run(() => pin.Unchanged() &&
                 CurrentVirtualDesktop.AssignedTo(pin.Window, pin.Desktop, before.Active != pin.Desktop) &&
                 ExplorerDesktopMetadata.Read().Snapshot is { } latest && before.Matches(latest))

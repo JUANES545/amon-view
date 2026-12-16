@@ -13,6 +13,7 @@ public partial class MainWindow
     private bool checkingDrag;
     private bool verifiedDrag;
     private bool dragChecked;
+    private DesktopMoveBlock dragBlock;
     private bool pointerKnown;
     private bool dragOverStrip;
 
@@ -23,19 +24,23 @@ public partial class MainWindow
         try
         {
             // A new drag can replace the old one while Explorer is busy. Only sample the latest gesture.
-            while (!Carrying && drag.IsDragging && dragDesktop is { } snapshot && dragScale is { } gesture)
+            while (!Carrying && drag.IsDragging && dragDesktop is { } snapshot && dragScale is { } gesture && carry is { } press)
             {
                 var target = drag.Target;
-                var check = Task.Run(() => services.DesktopSwitch.CanMove(snapshot, target));
-                if (await Task.WhenAny(check, Task.Delay(300)) != check && ReferenceEquals(gesture, dragScale))
-                {
-                    verifiedDrag = false;
-                    if (pointerKnown) RenderDragFrame(this, EventArgs.Empty);
-                }
-                bool allowed = await check;
+                // The first highlight must use the same proof that button-up will consume.
+                var check = dragChecked && press.Pin.IsCompletedSuccessfully && press.Pin.Result.Source != null
+                    ? services.DesktopSwitch.PinAsync(snapshot, target, press.Lifetime.Token) : press.Pin;
+                VerifiedDesktopActions.MoveProof proof;
+                try { proof = await check.WaitAsync(TimeSpan.FromMilliseconds(600)); }
+                catch (OperationCanceledException) when (press.Lifetime.IsCancellationRequested) { continue; }
+                catch (TimeoutException) { proof = new(null, DesktopMoveBlock.Busy); }
                 if (!ReferenceEquals(gesture, dragScale) || Carrying) continue;
                 if (!drag.IsDragging || drag.Target != target || !ReferenceEquals(dragDesktop, snapshot)) return;
-                if (!dragChecked || allowed != verifiedDrag) TraceShortcut(allowed ? "move-source-ready" : "move-source-rejected");
+                dragBlock = proof.Block;
+                if (proof.Source is { } current && (current != press.Pin.Result.Source || !current.Bounds.Equals(press.Bounds)))
+                    dragBlock = DesktopMoveBlock.Placement;
+                bool allowed = proof.Source != null && dragBlock == DesktopMoveBlock.None;
+                if (!dragChecked || allowed != verifiedDrag) TraceShortcut(allowed ? "move-source-ready" : $"move-source-{dragBlock}");
                 dragChecked = true;
                 verifiedDrag = allowed;
                 if (pointerKnown) RenderDragFrame(this, EventArgs.Empty);
@@ -45,6 +50,7 @@ public partial class MainWindow
         catch (Exception error)
         {
             verifiedDrag = false;
+            dragBlock = DesktopMoveBlock.ShellView;
             if (pointerKnown && drag.IsDragging) RenderDragFrame(this, EventArgs.Empty);
             System.Diagnostics.Trace.TraceWarning($"Drag verification unavailable: {error.GetType().Name}.");
         }
@@ -173,7 +179,8 @@ public partial class MainWindow
                 valid ? "Release to move here" : "Display already shows 20 windows" : view.IdleMoveStatus;
 #if AMON_PRODUCTION
             if (inside && desktop.Target.HasValue && !verifiedDrag)
-                view.MoveStatus.Text = !dragChecked ? "Checking window..." : "Windows could not verify this window.";
+                view.MoveStatus.Text = dragBlock != DesktopMoveBlock.None ? MoveNotice(dragBlock) :
+                    carry == null ? MoveNotice(DesktopMoveBlock.Selection) : "Checking window...";
             if (Carrying)
             {
                 view.DrawCarryOutline(frame);
@@ -197,6 +204,7 @@ public partial class MainWindow
         dragScale = null;
         verifiedDrag = false;
         dragChecked = false;
+        dragBlock = DesktopMoveBlock.None;
         pointerKnown = false;
         dragOverStrip = false;
 #endif

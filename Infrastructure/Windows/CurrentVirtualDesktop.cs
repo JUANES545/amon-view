@@ -70,21 +70,28 @@ internal static class CurrentVirtualDesktop
     }
 
 #if AMON_PRODUCTION
-    internal static bool EligibleDesktopWindow(WindowActivationTarget window, bool inactive)
+    internal static DesktopMoveBlock CheckAssignment(WindowActivationTarget window, Guid desktop, bool inactive)
     {
         var hwnd = window.Handle;
-        if (!EligibleSource(window, inactive) || !IsWindowEnabled(hwnd) || GetWindow(hwnd, GW_OWNER) != 0 ||
-            GetLastActivePopup(hwnd) != hwnd || !ProcessIdToSessionId(window.ProcessId, out uint session) ||
+        if (RustWindowActions.amon_window_identity(hwnd) != window || !ProcessIdToSessionId(window.ProcessId, out uint session) ||
             session != WTSGetActiveConsoleSessionId() || !ProcessIdToSessionId((uint)Environment.ProcessId, out uint own) ||
-            session != own || !KeyboardMenuMask.AtOrBelowOwnIntegrity(window.ProcessId)) return false;
+            session != own) return DesktopMoveBlock.Window;
+        var higher = KeyboardMenuMask.HigherIntegrity(window.ProcessId);
+        if (higher == null) return DesktopMoveBlock.PermissionUnknown;
+        if (higher.Value) return DesktopMoveBlock.HigherIntegrity;
+        if (desktop == Guid.Empty || RustWindowActions.DesktopId(window, out var id) != 0 || id != desktop ||
+            RustWindowActions.OnCurrentDesktop(window) != !inactive) return DesktopMoveBlock.Assignment;
+        if (!EligibleSource(window, inactive)) return DesktopMoveBlock.Window;
+        if (!IsWindowEnabled(hwnd) || GetWindow(hwnd, GW_OWNER) != 0 || GetLastActivePopup(hwnd) != hwnd)
+            return DesktopMoveBlock.Dialog;
         int style = GetWindowLong(hwnd, GWL_EXSTYLE);
         return (style != 0 || Marshal.GetLastWin32Error() == 0) &&
-            (style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) == 0 && RustWindowActions.amon_window_identity(hwnd) == window;
+            (style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) == 0 && RustWindowActions.amon_window_identity(hwnd) == window
+            ? DesktopMoveBlock.None : DesktopMoveBlock.Window;
     }
 
     internal static bool AssignedTo(WindowActivationTarget window, Guid desktop, bool inactive) =>
-        desktop != Guid.Empty && RustWindowActions.DesktopId(window, out var id) == 0 && id == desktop &&
-        RustWindowActions.OnCurrentDesktop(window) == !inactive && EligibleDesktopWindow(window, inactive);
+        CheckAssignment(window, desktop, inactive) == DesktopMoveBlock.None;
 
     [DllImport("kernel32.dll")] private static extern bool ProcessIdToSessionId(uint pid, out uint session);
     [DllImport("kernel32.dll")] private static extern uint WTSGetActiveConsoleSessionId();

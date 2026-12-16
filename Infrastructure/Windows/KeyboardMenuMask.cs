@@ -16,11 +16,13 @@ namespace WindowScatter
                 GetWindowThreadProcessId(hwnd, out uint current) != 0 && current == pid;
         }
 
-        internal static bool AtOrBelowOwnIntegrity(uint pid)
+        internal static bool AtOrBelowOwnIntegrity(uint pid) => HigherIntegrity(pid) == false;
+
+        internal static bool? HigherIntegrity(uint pid)
         {
             using var process = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
             return !process.IsInvalid && Integrity(process.DangerousGetHandle()) is { } target &&
-                OwnIntegrity.Value is { } own && target <= own;
+                OwnIntegrity.Value is { } own ? target > own : null;
         }
 
         private static readonly Lazy<int?> OwnIntegrity = new(() => Integrity(-1));

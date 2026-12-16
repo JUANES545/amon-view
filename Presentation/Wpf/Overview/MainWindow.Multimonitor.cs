@@ -224,13 +224,16 @@ namespace WindowScatter
                     var ticket = coordinator.dragDesktop;
 #if AMON_PRODUCTION
                     var press = coordinator.carry;
-                    if (desktop.Target.HasValue && press != null) press.CardDrop = true;
+                    var block = coordinator.dragBlock;
+                    if (desktop.Target.HasValue && press != null && block == DesktopMoveBlock.None) press.CardDrop = true;
 #endif
                     var result = coordinator.FinishDrag(cursor);
                     if (result.Dragged)
                     {
 #if AMON_PRODUCTION
-                        if (desktop.Target is { } target)
+                        if (desktop.Target.HasValue && (block != DesktopMoveBlock.None || press == null))
+                            coordinator.SetCloseStatus(MoveNotice(block == DesktopMoveBlock.None ? DesktopMoveBlock.Selection : block));
+                        else if (desktop.Target is { } target)
                             await coordinator.ChangeVirtualDesktopAsync(target, result.Target, ticket, press: press);
                         else if (desktop.OverStrip)
                         {
@@ -417,9 +420,9 @@ namespace WindowScatter
             if (failure != null) ReportMoveError(failure);
         }
 
-        private void ReportMoveError(Exception error, bool desktopAction = false)
+        private void ReportMoveError(Exception error)
         {
-            if (!IsCoordinator) { coordinator.ReportMoveError(error, desktopAction); return; }
+            if (!IsCoordinator) { coordinator.ReportMoveError(error); return; }
             System.Diagnostics.Trace.TraceError($"Overview action failed: {error}");
             if (reportingMoveError) return;
             bool wasMoving = movingWindow;
@@ -429,8 +432,8 @@ namespace WindowScatter
             try
             {
                 foreach (var view in disabled) view.chromeWindow.IsEnabled = false;
-                MessageBox.Show(this, desktopAction ? error.Message : $"Windows could not confirm the requested move.\n{error.Message}",
-                    desktopAction ? "Amon View: Virtual desktops" : "Amon View", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, $"Windows could not confirm the requested move.\n{error.Message}",
+                    "Amon View", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
             {

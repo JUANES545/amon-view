@@ -11,6 +11,21 @@ public class MainWindowDragTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public void HoverCannotRetargetTheSelectionDuringCaptureOrMenuTeardown(bool menu) => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        app.AddThumb(10, 0, 0, 100, 100);
+        app.AddThumb(20, 200, 0, 100, 100);
+        app.Pick(10);
+        app.HoverDuringTeardown(20, menu);
+        Assert.Equal(new IntPtr(10), app.Selected);
+        app.HoverDuringTeardown(20, null);
+        Assert.Equal(new IntPtr(20), app.Selected);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public void ReplacingTheGridKeepsTheHeldIdentityAndEscapeLeavesNoGhostOrClick(bool cancelWhileEmpty)
         => RunSta(() =>
         {
@@ -166,6 +181,14 @@ namespace WindowScatter
 {
     public partial class MainWindow
     {
+        internal void HoverDuringTeardown(int handle, bool? menu)
+        {
+            dragSource = menu == false ? this : null;
+            menuMovePending = menu == true;
+            lastHoverPosition = new() { X = int.MinValue, Y = int.MinValue };
+            OnWindowHovered(new(handle));
+        }
+
         internal int DragSurfaceCount => views.Count(v => v.dragPreview != null);
         internal void SelectFixtureDrag(WindowThumb thumb) => SelectWindow(thumb.WindowHandle);
         internal bool DragPressed => drag.IsPressed;
