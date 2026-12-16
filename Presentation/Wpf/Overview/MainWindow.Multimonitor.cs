@@ -75,7 +75,7 @@ namespace WindowScatter
 
         private void CleanupView()
         {
-            desktopCardSurface.Dispose();
+            ClearDesktopCard();
             overviewSources.Clear();
             InvalidateNavigation();
             RefreshSearchPresentation();

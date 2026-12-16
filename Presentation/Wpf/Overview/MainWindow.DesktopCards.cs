@@ -211,7 +211,8 @@ public partial class MainWindow
                 foreach (var batch in candidates)
                 {
                     var view = batch.View;
-                    if (!batch.IsCurrent()) { view.ClearActiveCard(); continue; }
+                    if (version != desktopCardVersion || !CanPreviewDesktopCards(generation)) return;
+                    if (!settings.ShowLiveDesktopCardPreviews || !batch.IsCurrent()) { view.ClearActiveCard(); continue; }
                     if (view.virtualDesktopStrip?.ActiveFace is not { } face) { view.ClearActiveCard(); continue; }
                     var sources = batch.Selected.Where(w => verified.Contains(w.Window)).ToArray();
                     view.desktopCardSurface.Show(view.chromeHandle, batch.Aperture, view.monitor.Width, view.monitor.Height,

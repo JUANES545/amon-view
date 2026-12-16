@@ -70,10 +70,10 @@ internal sealed class DesktopRailButton : RailActionButton
             return (Brush)brush;
         }).ToArray();
     });
-    internal sealed record Palette(Brush Accent, Brush Edge, Brush Ink, Brush Lit);
-    internal static readonly Palette Green = new(ColorBrush("#A2E8B6"), ColorBrush("#102018"), ColorBrush("#B6CEBD"), ColorBrush("#C8FFDA")),
-        Blue = new(ColorBrush("#9ED7FF"), ColorBrush("#111E29"), ColorBrush("#B3CEDD"), ColorBrush("#D2EDFF")),
-        Amber = new(ColorBrush("#F2CA88"), ColorBrush("#241A10"), ColorBrush("#D7C6A9"), ColorBrush("#FFEBC8"));
+    internal sealed record Palette(Brush Accent, Brush Edge, Brush Lit);
+    internal static readonly Palette Green = new(ColorBrush("#A2E8B6"), ColorBrush("#102018"), ColorBrush("#C8FFDA")),
+        Blue = new(ColorBrush("#9ED7FF"), ColorBrush("#111E29"), ColorBrush("#D2EDFF")),
+        Amber = new(ColorBrush("#F2CA88"), ColorBrush("#241A10"), ColorBrush("#FFEBC8"));
     internal static readonly Brush Hover = ColorBrush("#DCE7DF");
     internal static Palette Theme(string selection, Color systemAccent) => selection.ToUpperInvariant() switch
     {
@@ -400,7 +400,7 @@ internal sealed class DesktopTile : Grid
             dc.DrawRoundedRectangle(ink, null, new Rect(ActualWidth * .30, ActualHeight - 5, ActualWidth * .40, 5), 2, 2);
         }
         else if (Face.IsCurrent || IsMouseOver)
-            DesktopRailButton.Outline(dc, new Rect(RenderSize), Face.IsCurrent ? hc ? SystemColors.HighlightBrush : DesktopRailButton.Blue.Accent :
+            DesktopRailButton.Outline(dc, new Rect(RenderSize), Face.IsCurrent ? hc ? SystemColors.HighlightBrush : Face.Accent :
                 hc ? SystemColors.WindowTextBrush : DesktopRailButton.Hover, Face.IsCurrent ? 3 : 1.5);
     }
 }

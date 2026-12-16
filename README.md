@@ -149,7 +149,7 @@ On Windows 11 x64 build `26200.9711`, drag a window preview onto another desktop
 
 Overview reopens on the confirmed destination and keeps the window selected if it can still verify it. Minimized, pinned, elevated, protected or ambiguous windows cannot move this way. If Windows cannot confirm both steps, check [Task View](https://support.microsoft.com/en-us/windows/experience/configure-multiple-desktops-in-windows) before trying again. The window may already have moved. Amon View never repeats the move or switches through intermediate desktops.
 
-A solid blue outline marks the current desktop. A short line under the picture shows keyboard focus. While you drag, a thick solid border and a bright bar below the name mark the destination. The dragged preview shrinks around your grab point. Move away without releasing to restore its size. Reduced motion and high contrast skip the animation.
+A solid outline in your selection color marks the current desktop. A short line under the picture shows keyboard focus. While you drag, a thick solid border and a bright bar below the name mark the destination. The dragged preview shrinks around your grab point. Move away without releasing to restore its size. Reduced motion and high contrast skip the animation.
 
 The right **+** requests a new desktop and lets Windows choose its position. On Windows 11 x64 build `26200.9711`, a second **+** can appear on the left after Amon View verifies the desktop list with Explorer. It creates a desktop, moves only that new desktop to the start of the full list and switches to it. Both buttons stay in place as you scroll.
 
