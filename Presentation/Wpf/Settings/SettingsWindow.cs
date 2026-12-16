@@ -64,7 +64,8 @@ internal sealed partial class SettingsWindow : Window
     internal int RecordingGeneration { get; private set; }
 
     internal SettingsWindow(AppSettings source, Func<AppSettings, bool> apply, UIElement updates, Func<bool> isAppExposeAvailable,
-        Func<bool>? confirmReset = null, Action<Uri>? openProjectLink = null)
+        Func<bool>? confirmReset = null, Action<Uri>? openProjectLink = null,
+        SessionAccess? access = null, Func<nint, CancellationToken, Task>? restart = null)
     {
         this.source = source;
         this.apply = apply;
@@ -143,6 +144,7 @@ internal sealed partial class SettingsWindow : Window
         KeyboardNavigation.SetTabNavigation(categories, KeyboardNavigationMode.Local);
         root.Children.Add(CreateSearchBody());
         var general = AddCategory("General");
+        if (access.HasValue) AddSessionAccess(general, access.Value, restart);
         var shortcuts = AddCategory("Shortcuts");
         var corners = AddCategory("Hot corners");
         var about = AddCategory("Updates & About");
@@ -301,11 +303,19 @@ internal sealed partial class SettingsWindow : Window
         var license = new TextBlock { Text = "MIT license.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 20, 0, 0) };
         about.Children.Add(license);
-        var credits = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
-        AddProjectLink(credits, "original-project", "Original", "miguelo96/WindowScatter", "https://github.com/miguelo96/WindowScatter");
-        AddProjectLink(credits, "upstream-project", "Based on", "RuoChen5251/WindowScatter", "https://github.com/RuoChen5251/WindowScatter");
-        AddProjectLink(credits, "repository", "Repository", "JUANES545/missionview", "https://github.com/JUANES545/missionview");
-        about.Children.Add(credits);
+        if (access == SessionAccess.Administrator)
+        {
+            Title = "Amon View (Administrator)";
+            foreach (var row in preferenceRows) row.IsEnabled = false;
+        }
+        else
+        {
+            var credits = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
+            AddProjectLink(credits, "original-project", "Original", "miguelo96/WindowScatter", "https://github.com/miguelo96/WindowScatter");
+            AddProjectLink(credits, "upstream-project", "Based on", "RuoChen5251/WindowScatter", "https://github.com/RuoChen5251/WindowScatter");
+            AddProjectLink(credits, "repository", "Repository", "JUANES545/missionview", "https://github.com/JUANES545/missionview");
+            about.Children.Add(credits);
+        }
         categories.SelectionChanged += (_, e) =>
         {
             if (!ReferenceEquals(e.Source, categories)) return;
@@ -365,6 +375,54 @@ internal sealed partial class SettingsWindow : Window
     {
         searchBox.Clear();
         categories.SelectedIndex = 3;
+    }
+
+    private void AddSessionAccess(Panel general, SessionAccess access, Func<nint, CancellationToken, Task>? restart)
+    {
+        if (access != SessionAccess.CanRestart || restart == null)
+        {
+            string text = access switch
+            {
+                SessionAccess.Administrator => "Administrator session. Settings are read-only. Desktop icons, file drags, desktop cards, external links and updates are off. Quit from the tray and open Amon View (Protected) from Start to return to standard mode.",
+                SessionAccess.StandardAccount => "Protected installation, standard session. Restarting as administrator requires the same administrator account and an interactive Windows UAC prompt.",
+                _ => "Standard session. To restart as administrator, install and open Amon View (Protected) from Start."
+            };
+            var status = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 8, 12, 12) };
+            general.Children.Add(status);
+            RegisterSearchRow(general, status, "Administrator session", text);
+            return;
+        }
+        var button = new Button { Content = "Restart as administrator…" };
+        AddPreference(general, "administrator-session", "Protected installation · Standard session", button,
+            "Windows will ask for permission for this session only. Settings will be read-only. Quit and reopen from Start to return to standard mode.",
+            "administrator run elevated UAC");
+        AutomationProperties.SetName(button, "Restart as administrator");
+        var stop = new CancellationTokenSource();
+        Closed += (_, _) => { stop.Cancel(); stop.Dispose(); };
+        button.Click += async (_, _) =>
+        {
+            if (!button.IsEnabled) return;
+            button.IsEnabled = false;
+            feedback.Tag = null;
+            feedback.Text = "Checking the protected installation…";
+            try
+            {
+                await restart(new WindowInteropHelper(this).Handle, stop.Token);
+                Application.Current.Shutdown();
+            }
+            catch (Exception error) when (AdministratorSession.IsFailure(error))
+            {
+                if (!IsVisible) return;
+                feedback.Tag = "Error";
+                feedback.Text = error switch
+                {
+                    System.ComponentModel.Win32Exception { NativeErrorCode: 1223 } => "Restart canceled. Amon View is still running in standard mode.",
+                    OperationCanceledException => "The administrator process did not respond. Amon View is still running in standard mode.",
+                    _ => $"Amon View stayed in standard mode. {error.Message}"
+                };
+                button.IsEnabled = true;
+            }
+        };
     }
 
     private void AddProjectLink(Panel parent, string id, string label, string project, string url)

@@ -16,6 +16,10 @@ internal static class UpdateInstaller
         if (!IsSupported() || Environment.ProcessPath is not { } executable) return false;
         try
         {
+#if AMON_PRODUCTION
+            if (AdministratorSession.Elevated) return false;
+            if (ProtectedInstallation.IsRegistered()) return true;
+#endif
             using var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
             using var registration = user.OpenSubKey(
                 @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{E983258E-4F39-4514-96FD-BCC8D270BAAF}_is1");

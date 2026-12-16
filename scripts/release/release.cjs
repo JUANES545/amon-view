@@ -84,9 +84,11 @@ function assertReleaseReady(policy) {
   }
 }
 
-function validateAssets(directory, plan) {
+function validateAssets(directory, plan, protectedCandidate = false) {
   assertHistoricalSource(plan);
-  const expected = expectedAssets(plan.version).sort();
+  const expected = expectedAssets(plan.version);
+  if (protectedCandidate === true) expected[1] = `MissionView-${plan.version}-Protected-Setup.exe`;
+  expected.sort();
   const actual = fs.readdirSync(directory).sort();
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     throw new Error('Release directory must contain exactly the four expected assets');
@@ -98,7 +100,8 @@ function validateAssets(directory, plan) {
   }
   const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'release-manifest.json')));
   if (manifest.version !== plan.version || manifest.sourceSha !== plan.sha ||
-      manifest.runtime !== 'win-x64' || manifest.selfContained !== true) {
+      manifest.runtime !== 'win-x64' || manifest.selfContained !== true ||
+      manifest.installScope !== (protectedCandidate === true ? 'protected-machine' : undefined)) {
     throw new Error('Release manifest does not match this build');
   }
   const lines = fs.readFileSync(path.join(directory, 'SHA256SUMS.txt'), 'utf8').trim().split(/\r?\n/);

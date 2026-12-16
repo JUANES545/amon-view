@@ -35,8 +35,13 @@ public partial class MainWindow
                 System.Diagnostics.Trace.TraceWarning("Windows did not foreground Amon View Settings.");
             return;
         }
+#if AMON_PRODUCTION
+        settingsWindow = new SettingsWindow(settings, ApplyPreferences, CreateUpdateControls(),
+            () => overviewHotkeys?.AppExpose != null, access: AdministratorSession.Access, restart: AdministratorSession.RestartAsync);
+#else
         settingsWindow = new SettingsWindow(settings, ApplyPreferences, CreateUpdateControls(),
             () => overviewHotkeys?.AppExpose != null);
+#endif
         settingsWindow.RecordingChanged += RefreshShortcutOwnership;
         var handle = new WindowInteropHelper(settingsWindow).EnsureHandle();
         settingsHandle = handle;
@@ -54,6 +59,9 @@ public partial class MainWindow
 
     private bool ApplyPreferences(AppSettings candidate)
     {
+#if AMON_PRODUCTION
+        if (AdministratorSession.Elevated) return false;
+#endif
         var previous = settings.Copy();
         bool hotkeyChanged = candidate.Hotkey != previous.Hotkey || candidate.AppExposeHotkey != previous.AppExposeHotkey;
         bool startupChanged = candidate.RunOnStartup != settings.RunOnStartup;

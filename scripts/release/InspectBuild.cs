@@ -34,6 +34,12 @@ void Inspect(string directory, bool rust)
     bool hybrid = rust && (args.Length == 3 || production);
     string engine = production ? "amon_engine.dll" : "amon_navigation.dll";
     var manifest = ReadAppManifest(Path.Combine(directory, "MissionView.exe"));
+    if (production)
+    {
+        var level = manifest.Descendants().Single(e => e.Name.LocalName == "requestedExecutionLevel");
+        if ((string?)level.Attribute("level") != "asInvoker" || (string?)level.Attribute("uiAccess") != "false")
+            throw new InvalidDataException("Normal startup must be asInvoker without UIAccess.");
+    }
     bool commonControlsV6 = manifest.Descendants().Any(n => n.Name.LocalName == "assemblyIdentity" &&
         (string?)n.Attribute("name") == "Microsoft.Windows.Common-Controls" && (string?)n.Attribute("version") == "6.0.0.0" &&
         (string?)n.Attribute("processorArchitecture") == "amd64" && (string?)n.Attribute("publicKeyToken") == "6595b64144ccf1df");
@@ -272,6 +278,12 @@ void Inspect(string directory, bool rust)
         ("JsonSettingsStore.Write", "JsonSettingsStore.amon_preferences_write"), ("JsonSettingsStore.Write", "AppSettings.Validate"),
         ("JsonSettingsStore.Parse", "AppSettings.Validate")];
     if (production) expected = [.. expected, ("RustOverviewLibrary.EnsureLoaded", "RustOverviewLibrary.amon_engine_contract"),
+        ("App.OnStartup", "AdministratorSession.Initialize"), ("App.OnStartup", "AdministratorSession.TakeOver"),
+        ("SettingsWindow..ctor", "SettingsWindow.AddSessionAccess"), ("MainWindow.OpenSettings", "AdministratorSession.RestartAsync"),
+        ("AdministratorSession.RequestConsent", "ProtectedInstallation.VerifiedExecutable"),
+        ("AdministratorSession.RequestConsent", "Process.Start"),
+        ("AdministratorSession.TakeOver", "AdministratorSession.ConfirmAsync"),
+        ("JsonSettingsStore.ForCurrentUser", "AdministratorSession.get_Elevated"),
         ("StartupRegistration.Apply", "UpdateInstaller.IsInstalled")];
     string[] activationWorkers = hybrid ? methods.Values.Where(m => m.Contains(".<RequestAsync>b__") ||
         m.Contains(".<ListenAsync>b__")).ToArray() : [];
@@ -340,7 +352,9 @@ void Inspect(string directory, bool rust)
             }
             return true;
         }
-        if (!InOrder(startup, "App.TryLoadEngine", "App.ClaimInstance", "JsonSettingsStore.ForCurrentUser") ||
+        if (production && !InOrder(startup, "AdministratorSession.Initialize", "App.TryLoadEngine",
+                "AdministratorSession.TakeOver", "MainWindow..ctor") ||
+            !InOrder(startup, "App.TryLoadEngine", "App.ClaimInstance", "JsonSettingsStore.ForCurrentUser") ||
             !InOrder(shutdown, "CancellationTokenSource.Cancel", "TaskAwaiter.GetResult", "RustOverviewModel.Dispose", "Mutex.ReleaseMutex") ||
             shutdown.Count(name => name == "RustOverviewModel.Dispose") != 1)
             throw new InvalidDataException("Unexpected personal engine startup or listener/model/mutex shutdown order.");

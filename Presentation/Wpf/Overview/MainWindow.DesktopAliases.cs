@@ -33,6 +33,7 @@ public partial class MainWindow
 
     private Task LoadDesktopLabels(DesktopSnapshot snapshot)
     {
+        if (IsAdministratorSession) return Task.CompletedTask;
         if (ReferenceEquals(catalogFor, snapshot)) return catalogLoading;
         CancelCatalogRead();
         catalogFor = snapshot;

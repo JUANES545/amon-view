@@ -90,7 +90,7 @@ conservative packaging policy pending support validation. The Windows targeting
 pack alone does not establish the application's technical minimum OS version.
 No Windows edition check is imposed. Compatibility on older builds or ARM64 has
 not been established; physical hardware acceptance is separate.
-The installer runs per-user without elevation, offers a folder selector, and
+The standard installer runs per-user without elevation, offers a folder selector, and
 defaults to LocalAppData\Programs\MissionView. Users must select a writable path.
 The comma-separated CloseApplicationsFilter covers WindowScatter.exe and
 MissionView.exe. InstallDelete names the four obsolete WindowScatter binaries
@@ -104,6 +104,39 @@ the executable without deleting the legacy file. Existing per-user settings win.
 Invalid/read/migration failures stop startup with an error instead of silently
 loading defaults. Writes use a same-directory temporary file and atomic replace
 or move. Isolated migration tests do not replace installer upgrade acceptance.
+
+Optional protected candidate (not a public release asset)
+---------------------------------------------------------
+Use the same clean production publish, a separate fresh output directory and:
+
+  .\scripts\release\Build-Package.ps1 -ProtectedInstall `
+    -PublishDirectory "$PWD\artifacts\app-1.2.2" `
+    -OutputDirectory "$PWD\artifacts\protected-1.2.2"
+
+The protected Setup has its own machine AppId, the fixed x64 Program Files
+folder "Amon View Protected" and a common Start shortcut "Amon View (Protected)".
+Setup rejects an existing folder or a different destination and never starts
+the app. Quit and uninstall a previous protected installation before replacing
+it. The normal per-user installer and its upgrade path are unchanged. The ZIP
+is the same payload, not a portable way to enable elevation. The protected
+manifest has installScope=protected-machine; public asset validation rejects it.
+
+Both editions start asInvoker without UIAccess. Only a registered protected
+installation can request a one-session restart from General. Both processes
+check the machine path, ownership and access rules before handoff. An unsigned
+build has no publisher guarantee. Windows must prompt for consent on the same
+account. Never change UAC policy or relax directory permissions to enable it.
+The new process confirms its token, reads the existing profile without seeding
+or migrating it, and verifies the initiating installation, user, session and
+process over a one-use channel. It waits for the old UI thread to release the
+instance mutex before creating its own tray or hotkeys. The elevated process
+does not host a Settings activation pipe. Open Settings from its tray.
+
+Native acceptance still needs a disposable Windows session: check UAC refusal,
+wrong-account refusal, successful handoff, concurrent Start launches, one tray
+and shortcut owner, read-only profile, switching to an elevated window and
+returning to standard mode. Compiling and inspecting the packages does not
+exercise Windows consent or foreground behavior.
 
 No signing certificate is configured. Release approval does not mean the binaries
 are signed or trusted by SmartScreen. Apply any future signing

@@ -12,8 +12,14 @@ namespace WindowScatter
     {
 #if RUST_HYBRID_UI
         private readonly string localAppData;
-        internal JsonSettingsStore(string localAppData) => this.localAppData = localAppData;
+        private readonly bool readOnly;
+        internal JsonSettingsStore(string localAppData, bool readOnly = false) =>
+            (this.localAppData, this.readOnly) = (localAppData, readOnly);
+#if AMON_PRODUCTION
+        internal static JsonSettingsStore ForCurrentUser() => new(LocalAppData(), AdministratorSession.Elevated);
+#else
         internal static JsonSettingsStore ForCurrentUser() => new(LocalAppData());
+#endif
 
         [DllImport(RustOverviewLibrary.Name, CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern uint amon_preferences_open(string directory, int length, out SafeFileHandle handle, out int seed);
@@ -27,6 +33,8 @@ namespace WindowScatter
             using (file)
             {
                 if (error != 0) throw new IOException($"Could not open Amon View preferences (Windows error {error}).");
+                if (readOnly && (file.IsInvalid || seed != 0))
+                    throw new IOException("Open Amon View normally to initialize your settings first.");
                 if (file.IsInvalid) settings = new AppSettings();
                 else
                 {
@@ -106,6 +114,9 @@ namespace WindowScatter
 
         private void Write(AppSettings settings, bool overwrite)
         {
+#if RUST_HYBRID_UI
+            if (readOnly) throw new UnauthorizedAccessException("Settings are read-only in an administrator session.");
+#endif
             settings.Validate();
             var options = new JsonSerializerOptions
             {

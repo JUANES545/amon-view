@@ -13,6 +13,50 @@ using Xunit;
 public sealed class SettingsWindowTests
 {
     [Fact]
+    public void CancelingAdministratorConsentKeepsTheStandardSettingsWindowAndShortcut() => RunSta(() =>
+    {
+        var source = new AppSettings { Hotkey = "Ctrl+F12", InteractiveDesktopIcons = true };
+        int requests = 0;
+        var window = new SettingsWindow(source, _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: SessionAccess.CanRestart, restart: (_, _) =>
+            {
+                requests++;
+                throw new System.ComponentModel.Win32Exception(1223);
+            })
+        { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -30000 };
+        try
+        {
+            window.Show();
+            Assert.Equal(0, requests);
+            var action = Button(window, "Restart as administrator…");
+            action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.True(window.IsVisible);
+            Assert.True(action.IsEnabled);
+            Assert.Equal(1, requests);
+            Assert.Equal("Ctrl+F12", source.Hotkey);
+            Assert.True(source.InteractiveDesktopIcons);
+            Assert.Contains(Descendants(window).OfType<TextBlock>(), text => text.Text.StartsWith("Restart canceled."));
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void AdministratorSettingsAreReadOnlyAndHaveNoLaunchLinks() => RunSta(() =>
+    {
+        var window = new SettingsWindow(new(), _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: SessionAccess.Administrator);
+        try
+        {
+            Assert.False(Check(window, "Interactive desktop icons").IsEnabled);
+            Assert.False(Button(window, "Reset settings").IsEnabled);
+            Assert.Empty(Descendants(window).OfType<System.Windows.Documents.Hyperlink>());
+            Assert.DoesNotContain(Descendants(window).OfType<Button>(), b => Equals(b.Content, "Restart as administrator…"));
+            Assert.Contains(Descendants(window).OfType<TextBlock>(), text => text.Text.Contains("Settings are read-only"));
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public void DesktopIconOptInRevertsOnFailedSaveAndPersistsOnRetry() => RunSta(() =>
     {
         var source = new AppSettings();

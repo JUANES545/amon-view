@@ -12,6 +12,17 @@ Requires **Windows 11 x64, version 24H2 (build 26100) or later**. Download `Miss
 
 Press `F13` to open Overview on a new profile. Click a window to switch to it, or press `Escape` to return. Updating keeps your saved shortcut. To switch to F13 without resetting your preferences, choose **Settings → Shortcuts → Use F13**.
 
+### Optional administrator session (local candidate)
+
+Use the regular `MissionView-1.2.2-Setup.exe` for a per-user upgrade. It does not offer elevation. If you need to switch to an application that runs as administrator, use `MissionView-1.2.2-Protected-Setup.exe` **instead**. The protected installer needs administrator approval to install for all users. Neither installer is signed.
+
+1. Turn off **Start with Windows** in the old copy if enabled. Choose **Quit** in the tray. Uninstalling the per-user copy is optional, but avoids conflicting shortcuts. Both editions share your existing per-user settings. To replace an earlier protected copy, uninstall that edition first.
+2. Install the protected edition and open **Amon View (Protected)** from Start. It opens in standard mode. You can turn sign-in startup back on here; that never requests elevation.
+3. Choose **Settings → General → Restart as administrator…** and approve the Windows UAC prompt for your current account. This requires a split-token administrator account and interactive UAC. Canceling leaves the standard instance running.
+4. While elevated, use the tray icon for Settings. Choose **Quit**, then open **Amon View (Protected)** from Start to return to standard mode.
+
+The elevated session uses your saved window shortcuts, including `F13` on a fresh profile. Settings are read-only. Interactive desktop icons, Explorer file drags, the virtual desktop strip and its local labels, wallpaper file loading, external links and updates are unavailable until you return to standard mode. Administrator rights do not guarantee foreground focus or access to protected windows, exclusive full-screen apps, the lock screen or the secure desktop.
+
 ## Animated walkthroughs
 
 ### Overview and window switching

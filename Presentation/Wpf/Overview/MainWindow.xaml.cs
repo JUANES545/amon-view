@@ -21,7 +21,13 @@ namespace WindowScatter
         private HotCornerManager hotCornerManager = null!;
         private DesktopCaptureManager desktopCaptureManager = null!;
         private readonly BackdropCache<DesktopCaptureManager.Source> desktopBackdrop = new(DesktopCaptureManager.FindDesktopSource);
-        private readonly BackdropCache<System.Windows.Media.Imaging.BitmapSource?> wallpaperBackdrop = new(WallpaperManager.LoadWallpaper);
+        private readonly BackdropCache<System.Windows.Media.Imaging.BitmapSource?> wallpaperBackdrop =
+            new(() => IsAdministratorSession ? null : WallpaperManager.LoadWallpaper());
+#if AMON_PRODUCTION
+        private static bool IsAdministratorSession => AdministratorSession.Elevated;
+#else
+        private static bool IsAdministratorSession => false;
+#endif
 
         private List<WindowThumb> windowThumbs = new List<WindowThumb>();
         private readonly MainWindow coordinator;
@@ -180,7 +186,7 @@ namespace WindowScatter
             if (IsCoordinator)
             {
 #if !RUST_HYBRID_UI || AMON_PRODUCTION
-                try { StartupRegistration.Apply(settings.RunOnStartup); }
+                try { if (!IsAdministratorSession) StartupRegistration.Apply(settings.RunOnStartup); }
                 catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException
                     or System.Security.SecurityException or InvalidOperationException)
                 {
@@ -445,7 +451,7 @@ namespace WindowScatter
                 else if (fileDragAtPress != null) ConfirmFileDrag(fileDragAtPress, hover, primaryHeld);
                 else if (primaryHeld)
                 {
-                    if (!wasOpen && IsFileDragButtonDown() && !desktopToggle.RestorePending)
+                    if (!IsAdministratorSession && !wasOpen && IsFileDragButtonDown() && !desktopToggle.RestorePending)
                         await ToggleScatterAsync(openingWithFileDrag: true, systemTabOrigin: origin);
                 }
                 else if (fileDrag == null) await ToggleScatterAsync(systemTabOrigin: origin);
@@ -506,7 +512,7 @@ namespace WindowScatter
                     if (input.Suppress)
                     {
                         bool primaryHeld = !input.AppExpose && input.Activate && !drag.IsPressed && IsFileDragButtonDown();
-                        bool enteringFileDrag = primaryHeld && !scatterInteraction.IsOpen && overviewHotkeys?.NormalRegistered == true;
+                        bool enteringFileDrag = !IsAdministratorSession && primaryHeld && !scatterInteraction.IsOpen && overviewHotkeys?.NormalRegistered == true;
                         if (enteringFileDrag)
                         {
                             // The physical gesture owns the drop target. Retire the normal opening's message ID first.
@@ -816,7 +822,7 @@ namespace WindowScatter
                 IntPtr desktopSource = IntPtr.Zero;
                 // WorkerW may carry wallpaper alone or an entire desktop. Never stack
                 // a second set of icons on an unverified live thumbnail.
-                iconBackdrop = desktopsEligible && settings.InteractiveDesktopIcons;
+                iconBackdrop = !IsAdministratorSession && desktopsEligible && settings.InteractiveDesktopIcons;
                 swallowIconUp = false;
                 if (!iconBackdrop && desktopBackdrop.TryGet(out var backdrop))
                 {
@@ -1090,6 +1096,8 @@ namespace WindowScatter
                 var version = (typeof(MainWindow).Assembly.GetName().Version
                     ?? throw new InvalidOperationException("The Amon View application version is missing.")).ToString(3);
                 menu.Items.Add(new System.Windows.Forms.ToolStripMenuItem($"Amon View v{version}") { Enabled = false, Tag = "Version" });
+                if (IsAdministratorSession)
+                    menu.Items.Add(new System.Windows.Forms.ToolStripMenuItem("Administrator session") { Enabled = false });
                 menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
 
                 var triggerItem = new System.Windows.Forms.ToolStripMenuItem(

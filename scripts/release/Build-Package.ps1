@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$PublishDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$CompilerPath
+    [string]$CompilerPath,
+    [switch]$ProtectedInstall
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -49,10 +50,12 @@ if (-not $CompilerPath) {
 }
 if (-not (Test-Path -LiteralPath $CompilerPath -PathType Leaf)) { throw 'ISCC.exe was not found' }
 New-Item -ItemType Directory -Path $output | Out-Null
-& $CompilerPath "/DAppVersion=$version" "/DPublishDir=$app" "/DOutputDir=$output" `
+$variant = if ($ProtectedInstall) { '-Protected' } else { '' }
+$defines = if ($ProtectedInstall) { @('/DProtectedInstall=1') } else { @() }
+& $CompilerPath @defines "/DAppVersion=$version" "/DPublishDir=$app" "/DOutputDir=$output" `
     (Join-Path $root 'installer\MissionView.iss')
 if ($LASTEXITCODE) { throw "Inno Setup compilation failed ($LASTEXITCODE)" }
-$setup = Join-Path $output "MissionView-$version-Setup.exe"
+$setup = Join-Path $output "MissionView-$version$variant-Setup.exe"
 if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Compiler did not produce the expected installer' }
 $setupInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($setup)
 $setupVersion = @($setupInfo.FileMajorPart, $setupInfo.FileMinorPart,
@@ -75,12 +78,17 @@ foreach ($entry in Import-Csv -LiteralPath $inventory -Delimiter "`t") {
 if ($expected.Count) { throw "Inno omitted $($expected.Count) payload files." }
 [IO.Compression.ZipFile]::CreateFromDirectory($app, (Join-Path $output "MissionView-$version-win-x64.zip"),
     [IO.Compression.CompressionLevel]::Optimal, $false)
-Copy-Item -LiteralPath (Join-Path $app 'build-info.json') -Destination (Join-Path $output 'release-manifest.json')
+if ($ProtectedInstall) {
+    $info | Add-Member -NotePropertyName installScope -NotePropertyValue 'protected-machine'
+    $info | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'release-manifest.json') -Encoding utf8
+} else {
+    Copy-Item -LiteralPath (Join-Path $app 'build-info.json') -Destination (Join-Path $output 'release-manifest.json')
+}
 $lines = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
     (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name
 }
 [IO.File]::WriteAllLines((Join-Path $output 'SHA256SUMS.txt'), [string[]]$lines)
-& node -e "const m=JSON.parse(require('node:fs').readFileSync(process.argv[3])); require(process.argv[1]).validateAssets(process.argv[2], {...m, sha:m.sourceSha})" `
-    (Join-Path $PSScriptRoot 'release.cjs') $output (Join-Path $output 'release-manifest.json')
+& node -e "const m=JSON.parse(require('node:fs').readFileSync(process.argv[3])); require(process.argv[1]).validateAssets(process.argv[2], {...m, sha:m.sourceSha}, process.argv[4]==='True')" `
+    (Join-Path $PSScriptRoot 'release.cjs') $output (Join-Path $output 'release-manifest.json') $ProtectedInstall.IsPresent.ToString()
 if ($LASTEXITCODE) { throw 'Release asset verification failed' }
 Write-Output "Packaged and checksummed release: $output"

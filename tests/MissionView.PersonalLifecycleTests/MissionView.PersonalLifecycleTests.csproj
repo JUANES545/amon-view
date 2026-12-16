@@ -19,6 +19,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <Compile Include="..\..\Core\AppSettings.cs;..\..\Core\OverviewShortcutPair.cs;..\..\Core\HotkeyParser.cs" />
     <Compile Include="..\..\Infrastructure\Preferences\JsonSettingsStore.cs;..\..\Infrastructure\Windows\SettingsActivation.cs" />
+    <Compile Include="..\..\Infrastructure\Windows\AdministratorSession.cs;..\..\Infrastructure\Windows\ProtectedInstallation.cs" />
     <Compile Include="..\..\Infrastructure\RustOverview\RustSettingsActivation.cs;..\..\Infrastructure\RustOverview\RustOverviewLibrary.cs" />
     <Compile Include="..\WindowScatter.WpfTests\SettingsActivationTests.cs" />
   </ItemGroup>

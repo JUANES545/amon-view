@@ -12,6 +12,25 @@ public sealed class ProductionPreferencesTests : IDisposable
     private JsonSettingsStore Store => new(root.FullName);
 
     [Fact]
+    public void ReadOnlySessionNeverSeedsMigratesOrOverwritesTheProfile()
+    {
+        var readOnly = new JsonSettingsStore(root.FullName, readOnly: true);
+        Assert.Throws<IOException>(() => readOnly.Load());
+        Assert.False(File.Exists(Canonical));
+        Directory.CreateDirectory(Path.GetDirectoryName(Old)!);
+        File.WriteAllText(Old, """{"Hotkey":"Ctrl+F12"}""");
+        Assert.Throws<IOException>(() => readOnly.Load());
+        Assert.False(File.Exists(Canonical));
+        File.WriteAllText(Canonical, """{"Hotkey":"F13","InteractiveDesktopIcons":true}""");
+        byte[] before = File.ReadAllBytes(Canonical);
+        var settings = readOnly.Load();
+        Assert.Equal("F13", settings.Hotkey);
+        settings.InteractiveDesktopIcons = false;
+        Assert.Throws<UnauthorizedAccessException>(() => readOnly.Save(settings));
+        Assert.Equal(before, File.ReadAllBytes(Canonical));
+    }
+
+    [Fact]
     public void FreshProductionProfileUsesF13ButUpdatingKeepsTheSavedTaskViewBinding()
     {
         Assert.Equal("F13", Store.Load().Hotkey);

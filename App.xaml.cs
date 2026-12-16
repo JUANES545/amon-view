@@ -9,12 +9,24 @@ namespace WindowScatter
     {
         internal ApplicationServices Services { get; private set; } = null!;
         private Mutex? instanceMutex;
+#if AMON_PRODUCTION
+        private Mutex? administratorReservation;
+#endif
         private CancellationTokenSource? activationStop;
         private Task? activationListener;
 
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+#if AMON_PRODUCTION
+            try { AdministratorSession.Initialize(e.Args); }
+            catch (Exception error) when (AdministratorSession.IsFailure(error))
+            {
+                MessageBox.Show(error.Message, "Amon View", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Shutdown(1);
+                return;
+            }
+#endif
 #if RUST_HYBRID_UI
             if (!TryLoadEngine()) return;
 #endif
@@ -23,17 +35,30 @@ namespace WindowScatter
             try
             {
                 endpoint = SettingsActivation.EndpointName();
+#if AMON_PRODUCTION
+                if (AdministratorSession.Elevated)
+                    openSettings = true;
+                else if (AdministratorSession.IsReserved(endpoint))
+                {
+                    if (openSettings)
+                        MessageBox.Show("An administrator session is starting or running. Open Settings from the Amon View tray icon.",
+                            "Amon View", MessageBoxButton.OK, MessageBoxImage.Information);
+                    Shutdown();
+                    return;
+                }
+                else
+#endif
                 if (!ClaimInstance(endpoint, openSettings))
                 {
                     Shutdown();
                     return;
                 }
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException or WaitHandleCannotBeOpenedException)
             {
                 Trace.TraceError($"Could not start or activate Amon View: {SettingsActivation.Diagnostic(error)}");
                 if (openSettings)
-                    MessageBox.Show("Amon View could not open Settings. If Amon View is running, try its notification area icon.",
+                    MessageBox.Show("Amon View could not open Settings. Use the tray icon, or quit the running copy before opening a different installation.",
                         "Amon View", MessageBoxButton.OK, MessageBoxImage.Error);
                 Shutdown(1);
                 return;
@@ -51,13 +76,32 @@ namespace WindowScatter
                 Shutdown(1);
                 return;
             }
+#if AMON_PRODUCTION
+            if (AdministratorSession.Elevated)
+            {
+                try { (instanceMutex, administratorReservation) = AdministratorSession.TakeOver(e.Args, endpoint); }
+                catch (Exception error) when (AdministratorSession.IsFailure(error))
+                {
+                    Trace.TraceError($"Administrator restart failed: {SettingsActivation.Diagnostic(error)}");
+                    MessageBox.Show("Amon View could not complete the restart with the same account and session. Open it normally from Start.",
+                        "Amon View", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    Shutdown(1);
+                    return;
+                }
+            }
+#endif
             var window = new MainWindow();
             MainWindow = window;
             window.Show();
-            activationStop = new CancellationTokenSource();
-            activationListener = SettingsActivation.ListenAsync(endpoint,
-                token => Dispatcher.InvokeAsync(window.OpenSettings, DispatcherPriority.Background, token).Task,
-                activationStop.Token);
+#if AMON_PRODUCTION
+            if (!AdministratorSession.Elevated)
+#endif
+            {
+                activationStop = new CancellationTokenSource();
+                activationListener = SettingsActivation.ListenAsync(endpoint,
+                    token => Dispatcher.InvokeAsync(window.OpenSettings, DispatcherPriority.Background, token).Task,
+                    activationStop.Token);
+            }
             if (openSettings)
                 Dispatcher.InvokeAsync(window.OpenSettings, DispatcherPriority.Background);
         }
@@ -77,6 +121,9 @@ namespace WindowScatter
 #endif
                 instanceMutex?.ReleaseMutex();
                 instanceMutex?.Dispose();
+#if AMON_PRODUCTION
+                administratorReservation?.Dispose();
+#endif
                 base.OnExit(e);
             }
         }
@@ -84,9 +131,11 @@ namespace WindowScatter
         private bool ClaimInstance(string endpoint, bool openSettings)
         {
             var mutex = new Mutex(false, endpoint, new NamedWaitHandleOptions());
+            bool acquired = false;
             try
             {
-                if (!TryAcquire(mutex))
+                acquired = TryAcquire(mutex);
+                if (!acquired)
                 {
                     if (!openSettings) return false;
                     try
@@ -96,16 +145,25 @@ namespace WindowScatter
                     }
                     catch (Exception error) when (error is IOException or OperationCanceledException)
                     {
-                        if (!TryAcquire(mutex)) throw;
+                        acquired = TryAcquire(mutex);
+                        if (!acquired) throw;
                         Trace.TraceInformation($"Taking over Amon View startup after the previous instance exited: {SettingsActivation.Diagnostic(error, messageOnly: true)}");
                     }
                 }
+#if AMON_PRODUCTION
+                // A launcher may already have been waiting on the old Settings pipe when the restart began.
+                if (AdministratorSession.IsReserved(endpoint)) return false;
+#endif
                 instanceMutex = mutex;
                 return true;
             }
             finally
             {
-                if (instanceMutex != mutex) mutex.Dispose();
+                if (instanceMutex != mutex)
+                {
+                    if (acquired) mutex.ReleaseMutex();
+                    mutex.Dispose();
+                }
             }
         }
 
