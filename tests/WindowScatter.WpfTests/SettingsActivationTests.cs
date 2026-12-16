@@ -4,6 +4,95 @@ using Xunit;
 public class SettingsActivationTests
 {
     [Fact]
+    public void ElevatedLaunchRequiresSplitTokenAndExactArguments()
+    {
+        string[] request = ["--administrator-session", "42", Guid.NewGuid().ToString("N")];
+        Assert.Equal(SessionLaunch.Standard, AdministratorSession.ClassifyLaunch(3, false, ["--settings"]));
+        Assert.Equal(SessionLaunch.Manual, AdministratorSession.ClassifyLaunch(2, true, []));
+        Assert.Equal(SessionLaunch.Manual, AdministratorSession.ClassifyLaunch(2, true, ["--settings"]));
+        Assert.Equal(SessionLaunch.Restart, AdministratorSession.ClassifyLaunch(2, true, request));
+        Assert.Throws<InvalidOperationException>(() => AdministratorSession.ClassifyLaunch(3, false, request));
+        Assert.Throws<InvalidOperationException>(() => AdministratorSession.ClassifyLaunch(1, true, []));
+        Assert.Throws<InvalidOperationException>(() => AdministratorSession.ClassifyLaunch(2, true, ["--settings", "extra"]));
+        Assert.Throws<InvalidOperationException>(() => AdministratorSession.ClassifyLaunch(2, true, [.. request, "--settings"]));
+        Assert.Throws<InvalidOperationException>(() => AdministratorSession.ClassifyLaunch(2, true, ["--administrator-session"]));
+    }
+
+    [Fact]
+    public void OnlyKnownPoliciesAndSplitTokensCanRequestAdministratorAccess()
+    {
+        Assert.Equal(SessionAccess.ConfirmInApp, AdministratorSession.Classify(3, 1, 0));
+        Assert.Equal(SessionAccess.CanRestart, AdministratorSession.Classify(3, 1, 5));
+        Assert.Equal(SessionAccess.StandardAccount, AdministratorSession.Classify(1, 1, 5));
+        Assert.Equal(SessionAccess.PolicyUnavailable, AdministratorSession.Classify(3, 1, null));
+        Assert.Equal(SessionAccess.PolicyUnavailable, AdministratorSession.Classify(3, 0, 5));
+        Assert.Equal(SessionAccess.PolicyUnavailable, AdministratorSession.Classify(2, 0, 0));
+        Assert.Equal(SessionAccess.PolicyUnavailable, AdministratorSession.Classify(2, 1, "0"));
+    }
+
+    [Fact]
+    public void ManualLaunchNeverTakesOverAnExistingInstanceAndReleasesItsReservation()
+    {
+        string endpoint = $"MissionView.Fixture.{Guid.NewGuid():N}";
+        using (var standard = new Mutex(false, endpoint, new NamedWaitHandleOptions()))
+        {
+            Assert.Throws<InvalidOperationException>(() => AdministratorSession.ClaimManual(endpoint));
+            Assert.False(AdministratorSession.IsReserved(endpoint));
+        }
+        var (instance, marker) = AdministratorSession.ClaimManual(endpoint);
+        using (instance)
+        using (marker)
+        {
+            try
+            {
+                Assert.True(AdministratorSession.IsReserved(endpoint));
+                Assert.Throws<InvalidOperationException>(() => AdministratorSession.ClaimManual(endpoint));
+            }
+            finally { instance.ReleaseMutex(); }
+        }
+        Assert.False(AdministratorSession.IsReserved(endpoint));
+    }
+
+    [Fact]
+    public void AdministratorMustMatchTheInteractiveSplitAccountAndSession()
+    {
+        var user = new System.Security.Principal.SecurityIdentifier("S-1-5-21-1-2-3-1001");
+        var other = new System.Security.Principal.SecurityIdentifier("S-1-5-21-1-2-3-1002");
+        Assert.True(AdministratorSession.MatchesDesktop(user, 1, user, 1, 3));
+        Assert.False(AdministratorSession.MatchesDesktop(user, 1, other, 1, 3));
+        Assert.False(AdministratorSession.MatchesDesktop(user, 1, user, 2, 3));
+        Assert.False(AdministratorSession.MatchesDesktop(user, 0, user, 0, 3));
+        Assert.False(AdministratorSession.MatchesDesktop(user, 1, user, 1, 1));
+        Assert.False(AdministratorSession.MatchesDesktop(user, 1, null, 1, 3));
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(9)]
+    public async Task AdministratorHandoffRequiresAnExplicitCommitFromTheVerifiedParent(byte reply)
+    {
+        var name = $"MissionView.Fixture.{Guid.NewGuid():N}";
+        using var parent = new System.IO.Pipes.NamedPipeServerStream(name, System.IO.Pipes.PipeDirection.InOut, 1,
+            System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var child = AdministratorSession.ConfirmAsync(name, Environment.ProcessId);
+        await parent.WaitForConnectionAsync(stop.Token);
+        var message = new byte[1];
+        await parent.ReadExactlyAsync(message, stop.Token);
+        Assert.Equal(1, message[0]);
+        Assert.False(child.IsCompleted);
+        await parent.WriteAsync(new[] { reply }, stop.Token);
+        if (reply != 2)
+        {
+            await Assert.ThrowsAsync<System.IO.IOException>(() => child);
+            return;
+        }
+        await parent.ReadExactlyAsync(message, stop.Token);
+        Assert.Equal(3, message[0]);
+        await child;
+    }
+
+    [Fact]
     public async Task RestartChannelRequiresTheExactInitiatingProcess()
     {
         var name = $"MissionView.Fixture.{Guid.NewGuid():N}";
@@ -38,11 +127,13 @@ public class SettingsActivationTests
         const string root = @"C:\Program Files";
         const string directory = root + @"\Amon View Protected\";
         const string exe = directory + "MissionView.exe";
-        Assert.True(ProtectedInstallation.Matches(root, exe, directory, exe));
-        Assert.False(ProtectedInstallation.Matches(root, exe, @"C:\Users\me\", exe));
-        Assert.False(ProtectedInstallation.Matches(root, @"C:\Users\me\MissionView.exe", directory, exe));
-        Assert.False(ProtectedInstallation.Matches(root, exe, directory, exe + ".old"));
-        Assert.False(ProtectedInstallation.Matches(@"\\server\apps", exe, directory, exe));
+        string current = typeof(ProtectedInstallation).Assembly.GetName().Version!.ToString(3);
+        Assert.True(ProtectedInstallation.Matches(root, exe, directory, exe, current));
+        Assert.False(ProtectedInstallation.Matches(root, exe, directory, exe, "1.2.2"));
+        Assert.False(ProtectedInstallation.Matches(root, exe, @"C:\Users\me\", exe, current));
+        Assert.False(ProtectedInstallation.Matches(root, @"C:\Users\me\MissionView.exe", directory, exe, current));
+        Assert.False(ProtectedInstallation.Matches(root, exe, directory, exe + ".old", current));
+        Assert.False(ProtectedInstallation.Matches(@"\\server\apps", exe, directory, exe, current));
     }
 
     [Theory]

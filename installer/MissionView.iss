@@ -68,7 +68,7 @@ begin
   if CompareText(ExpandConstant('{app}'), Target) <> 0 then
     Result := 'Amon View (Protected) requires its fixed Program Files directory.'
   else if DirExists(Target) or FileExists(Target) then
-    Result := 'Quit and uninstall the previous protected edition before installing. Setup will not reuse an existing folder.';
+    Result := 'Quit Amon View from the tray. In Windows Settings > Apps > Installed apps, uninstall Amon View (Protected), then run this setup again. Your profile stays in LocalAppData. Setup will not reuse an existing folder.';
 end;
 #else
 [InstallDelete]

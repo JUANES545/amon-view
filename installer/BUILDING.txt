@@ -110,8 +110,8 @@ Optional protected candidate (not a public release asset)
 Use the same clean production publish, a separate fresh output directory and:
 
   .\scripts\release\Build-Package.ps1 -ProtectedInstall `
-    -PublishDirectory "$PWD\artifacts\app-1.2.2" `
-    -OutputDirectory "$PWD\artifacts\protected-1.2.2"
+    -PublishDirectory "$PWD\artifacts\app-1.2.13" `
+    -OutputDirectory "$PWD\artifacts\protected-1.2.13"
 
 The protected Setup has its own machine AppId, the fixed x64 Program Files
 folder "Amon View Protected" and a common Start shortcut "Amon View (Protected)".
@@ -124,10 +124,18 @@ manifest has installScope=protected-machine; public asset validation rejects it.
 Both editions start asInvoker without UIAccess. Only a registered protected
 installation can request a one-session restart from General. Both processes
 check the machine path, ownership and access rules before handoff. An unsigned
-build has no publisher guarantee. Windows must prompt for consent on the same
-account. Never change UAC policy or relax directory permissions to enable it.
-The new process confirms its token, reads the existing profile without seeding
-or migrating it, and verifies the initiating installation, user, session and
+build has no publisher guarantee. For migration, turn off Start with Windows
+in the regular copy before quitting. Only re-enable it in the protected copy
+in standard mode. Do not change UAC or folder permissions. See README for steps.
+
+Manual Run as administrator accepts only the protected shortcut (--settings)
+or the protected EXE without arguments. It requires an unused instance and
+reservation. Both launch paths require a split token, enabled UAC, known policy
+and the same user and session as the desktop shell. Windows may omit its own
+prompt. The protected process always requires a separate mouse or keyboard
+decision before loading the engine. Cancel is the default. A fresh profile
+uses in-memory defaults; only standard mode imports or writes preferences.
+For a Settings restart, the child verifies the initiating installation, user, session and
 process over a one-use channel. It waits for the old UI thread to release the
 instance mutex before creating its own tray or hotkeys. The elevated process
 does not host a Settings activation pipe. Open Settings from its tray.

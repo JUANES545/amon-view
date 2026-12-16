@@ -14,14 +14,16 @@ Press `F13` to open Overview on a new profile. Click a window to switch to it, o
 
 ### Optional administrator session (local candidate)
 
-Use the regular `MissionView-1.2.2-Setup.exe` for a per-user upgrade. It does not offer elevation. If you need to switch to an application that runs as administrator, use `MissionView-1.2.2-Protected-Setup.exe` **instead**. The protected installer needs administrator approval to install for all users. Neither installer is signed.
+Use **`MissionView-1.2.13-Protected-Setup.exe`** for both standard and administrator sessions. It installs for all users and includes the x64 desktop runtime. You don't need the regular edition. Both candidate installers are unsigned. Check the SHA-256 against the matching `SHA256SUMS.txt` before running Setup.
 
-1. Turn off **Start with Windows** in the old copy if enabled. Choose **Quit** in the tray. Uninstalling the per-user copy is optional, but avoids conflicting shortcuts. Both editions share your existing per-user settings. To replace an earlier protected copy, uninstall that edition first.
-2. Install the protected edition and open **Amon View (Protected)** from Start. It opens in standard mode. You can turn sign-in startup back on here; that never requests elevation.
-3. Choose **Settings → General → Restart as administrator…** and approve the Windows UAC prompt for your current account. This requires a split-token administrator account and interactive UAC. Canceling leaves the standard instance running.
-4. While elevated, use the tray icon for Settings. Choose **Quit**, then open **Amon View (Protected)** from Start to return to standard mode.
+1. If you use **Amon View** (regular), turn off **Settings → General → Start with Windows** there first. Choose **Quit** from the tray. Both editions share one instance and `%LOCALAPPDATA%\MissionView\settings.json`. You can uninstall the regular copy to avoid confusing the shortcuts. Keep the profile.
+2. If you have **Amon View (Protected) 1.2.2** or another older protected version, uninstall it in **Windows Settings → Apps → Installed apps**. Setup refuses to reuse an existing folder. If the folder remains, stop and check its contents. Don't change permissions or copy files over it.
+3. Run the protected installer. Open **Amon View (Protected)** from Start and check **Updates & About → v1.2.13**. It starts in standard mode. If you want sign-in startup, turn **Start with Windows** back on here. It always starts in standard mode.
+4. Choose **Settings → General → Restart as administrator…**. For a manual launch, first quit any running copy. Right-click **Amon View (Protected)** in Start or `%ProgramFiles%\Amon View Protected\MissionView.exe` and choose **Run as administrator**. Don't add arguments to the EXE.
+5. Approve Windows consent if prompted. Even if Windows skips that prompt, Amon View asks separately. **Cancel** is the default. Click **Run as administrator for this session**, or Tab to it and press Space or Enter. Canceling a restart leaves the standard copy running. Canceling a manual launch closes it.
+6. Use the tray icon for Settings while elevated. Choose **Quit**, then reopen **Amon View (Protected)** from Start to return to standard mode.
 
-If Windows elevates administrators without prompting, the protected edition still starts normally and **Restart as administrator…** stays disabled. Enable UAC notifications in Windows and reopen Amon View to use this option. Amon View never changes Windows policy. A standard account cannot use another account's credentials for this restart.
+Use the same signed-in administrator account and desktop session, with UAC enabled and a standard desktop token. Amon View rejects other credentials, unverified installations and unknown consent policies. It never changes UAC or remembers approval. The per-user `MissionView-1.2.13-Setup.exe` and extracted ZIP cannot elevate. **General → Run as administrator → Protected setup steps** shows the migration steps in those copies.
 
 The elevated session uses your saved window shortcuts, including `F13` on a fresh profile. Settings are read-only. Interactive desktop icons, Explorer file drags, the virtual desktop strip and its local labels, wallpaper file loading, external links and updates are unavailable until you return to standard mode. Administrator rights do not guarantee foreground focus or access to protected windows, exclusive full-screen apps, the lock screen or the secure desktop.
 
@@ -113,7 +115,7 @@ Set shortcuts in **Settings → Shortcuts**. Both support `F1` through `F24` wit
 
 **Use Win+Tab** assigns the Windows Task View shortcut to Overview. Either Windows key works. Choose **Use F13** to restore Task View.
 
-On the regular Windows desktop, a registered F13 opens Overview through Windows' hotkey notification. A notification alone cannot select a window, confirm a file drop, restore Show desktop or identify the app under the pointer. Those actions need a fresh physical press and the original target. If the keyboard handler is unavailable, the registered primary shortcut can still open Overview; use the local controls to finish. Amon View does not request administrator privileges or override a game's input policy.
+On the regular Windows desktop, a registered F13 opens Overview through Windows' hotkey notification. A notification alone cannot select a window, confirm a file drop, restore Show desktop or identify the app under the pointer. Those actions need a fresh physical press and the original target. If the keyboard handler is unavailable, the registered primary shortcut can still open Overview; use the local controls to finish. The shortcut never requests administrator privileges or overrides a game's input policy.
 
 **Diagnose one press.** In an authorized session, quit the existing tray instance first. With `dotnet-trace` already available, run the following in PowerShell, replacing the executable path if needed. Press the shortcut once, note whether the window appeared and accepted keyboard focus, then stop the trace with Ctrl+C.
 

@@ -33,8 +33,11 @@ namespace WindowScatter
             using (file)
             {
                 if (error != 0) throw new IOException($"Could not open Amon View preferences (Windows error {error}).");
-                if (readOnly && (file.IsInvalid || seed != 0))
-                    throw new IOException("Open Amon View normally to initialize your settings first.");
+                if (readOnly && seed != 0)
+                {
+                    if (file.IsInvalid) return new AppSettings();
+                    throw new IOException("Open Amon View normally to import your previous settings first.");
+                }
                 if (file.IsInvalid) settings = new AppSettings();
                 else
                 {

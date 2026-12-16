@@ -19,7 +19,18 @@ namespace WindowScatter
         {
             base.OnStartup(e);
 #if AMON_PRODUCTION
-            try { AdministratorSession.Initialize(e.Args); }
+            SessionLaunch launch;
+            try
+            {
+                launch = AdministratorSession.Initialize(e.Args);
+                if (launch == SessionLaunch.Manual)
+                    (instanceMutex, administratorReservation) = AdministratorSession.ClaimManual(SettingsActivation.EndpointName());
+                if (launch != SessionLaunch.Standard && !AdministratorConsent.Confirm(this))
+                {
+                    Shutdown(1223);
+                    return;
+                }
+            }
             catch (Exception error) when (AdministratorSession.IsFailure(error))
             {
                 MessageBox.Show(error.Message, "Amon View", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -36,7 +47,7 @@ namespace WindowScatter
             {
                 endpoint = SettingsActivation.EndpointName();
 #if AMON_PRODUCTION
-                if (AdministratorSession.Elevated)
+                if (launch != SessionLaunch.Standard)
                     openSettings = true;
                 else if (AdministratorSession.IsReserved(endpoint))
                 {
@@ -77,7 +88,7 @@ namespace WindowScatter
                 return;
             }
 #if AMON_PRODUCTION
-            if (AdministratorSession.Elevated)
+            if (launch == SessionLaunch.Restart)
             {
                 try { (instanceMutex, administratorReservation) = AdministratorSession.TakeOver(e.Args, endpoint); }
                 catch (Exception error) when (AdministratorSession.IsFailure(error))

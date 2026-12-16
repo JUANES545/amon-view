@@ -9,12 +9,13 @@ using Microsoft.Win32.SafeHandles;
 
 namespace WindowScatter;
 
-internal enum SessionAccess { UserInstall, StandardAccount, SilentElevation, PolicyUnavailable, CanRestart, Administrator }
+internal enum SessionAccess { UserInstall, StandardAccount, ConfirmInApp, PolicyUnavailable, CanRestart, Administrator }
+internal enum SessionLaunch { Standard, Manual, Restart }
 
 internal static class AdministratorSession
 {
     private const string Switch = "--administrator-session";
-    internal const string SilentElevationMessage = "Windows is configured to elevate without prompting. Enable UAC notifications in Windows and reopen Amon View to use this option.";
+    private const string AlreadyRunning = "Amon View is already running. Use Settings > General in Amon View (Protected), or quit the running copy from the tray before starting as administrator.";
     private const byte Ready = 1, Commit = 2, Accepted = 3;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
     private static string Marker(string endpoint) => endpoint + ".Administrator";
@@ -23,21 +24,36 @@ internal static class AdministratorSession
     internal static SessionAccess Access { get; private set; }
     internal static bool Elevated => Access == SessionAccess.Administrator;
 
-    internal static void Initialize(string[] args)
+    internal static SessionLaunch ClassifyLaunch(int type, bool elevated, string[] args)
+    {
+        if (!elevated)
+        {
+            if (type == 2 || args.Contains(Switch)) throw new InvalidOperationException("Windows did not start an administrator session.");
+            return SessionLaunch.Standard;
+        }
+        if (type != 2)
+            throw new InvalidOperationException("Administrator sessions require a split-token Windows administrator with UAC enabled.");
+        if (args.Length == 0 || SettingsActivation.IsRequested(args)) return SessionLaunch.Manual;
+        if (TryParse(args, out _, out _)) return SessionLaunch.Restart;
+        throw new InvalidOperationException("Start Amon View (Protected) from Start without extra arguments.");
+    }
+
+    internal static SessionLaunch Initialize(string[] args)
     {
         using var identity = WindowsIdentity.GetCurrent();
         int type = TokenValue(identity.AccessToken, 18); // TokenElevationType
         bool elevated = TokenValue(identity.AccessToken, 20) != 0; // TokenElevation
-        if (elevated)
+        var launch = ClassifyLaunch(type, elevated, args);
+        if (launch != SessionLaunch.Standard)
         {
-            if (type != 2 || !TryParse(args, out _, out _) || !IsReserved(SettingsActivation.EndpointName()))
-                throw new InvalidOperationException("Open Amon View normally, then use Settings > General to request an administrator session.");
             ProtectedInstallation.VerifiedExecutable();
+            if (ReadConsentPolicy(type) != SessionAccess.Administrator || !SameInteractiveUser(identity))
+                throw new InvalidOperationException("Use the signed-in Windows administrator account in its own desktop session with UAC enabled.");
+            if (launch == SessionLaunch.Restart && !IsReserved(SettingsActivation.EndpointName()))
+                throw new InvalidOperationException("This restart request is no longer active. Try again from Settings > General.");
             Access = SessionAccess.Administrator;
-            return;
+            return launch;
         }
-        if (args.Contains(Switch))
-            throw new InvalidOperationException("Windows did not start an administrator session.");
         try
         {
             Access = ProtectedInstallation.IsRegistered() ? ReadConsentPolicy(type) : SessionAccess.UserInstall;
@@ -47,19 +63,38 @@ internal static class AdministratorSession
             Trace.TraceWarning($"Protected setup registration unavailable: 0x{error.HResult:X8}.");
             Access = SessionAccess.UserInstall;
         }
+        return launch;
     }
+
+    // A manual runas has no parent ticket. Check the desktop owner's token, not the elevated environment.
+    private static bool SameInteractiveUser(WindowsIdentity identity)
+    {
+        nint shell = GetShellWindow();
+        if (!Environment.UserInteractive || shell == 0 || GetWindowThreadProcessId(shell, out uint pid) == 0)
+            return false;
+        using var process = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (process.IsInvalid || !OpenProcessToken(process, 8, out var token)) return false;
+        using (token)
+        using (var desktop = new WindowsIdentity(token.DangerousGetHandle()))
+        {
+            int session = TokenValue(identity.AccessToken, 12); // TokenSessionId
+            return MatchesDesktop(identity.User, session, desktop.User, TokenValue(token, 12), TokenValue(token, 18)) &&
+                GetShellWindow() == shell && GetWindowThreadProcessId(shell, out uint current) != 0 && current == pid;
+        }
+    }
+
+    internal static bool MatchesDesktop(SecurityIdentifier? user, int session, SecurityIdentifier? owner, int desktopSession, int type) =>
+        type == 3 && session > 0 && session == desktopSession && user != null && owner != null && user.Equals(owner);
 
     internal static SessionAccess Classify(int type, object? uac, object? prompt)
     {
-        if (type != 3) return SessionAccess.StandardAccount;
-        if (uac is not 1) return SessionAccess.PolicyUnavailable;
-        return prompt switch
-        {
-            0 => SessionAccess.SilentElevation,
-            int value when value is >= 1 and <= 5 => SessionAccess.CanRestart,
-            _ => SessionAccess.PolicyUnavailable
-        };
+        if (type is not (2 or 3)) return SessionAccess.StandardAccount;
+        if (uac is not 1 || prompt is not int value || value is < 0 or > 5) return SessionAccess.PolicyUnavailable;
+        if (type == 2) return SessionAccess.Administrator;
+        return value == 0 ? SessionAccess.ConfirmInApp : SessionAccess.CanRestart;
     }
+
+    internal static bool CanRequest(SessionAccess access) => access is SessionAccess.CanRestart or SessionAccess.ConfirmInApp;
 
     private static SessionAccess ReadConsentPolicy(int type)
     {
@@ -98,11 +133,29 @@ internal static class AdministratorSession
         return true;
     }
 
+    internal static (Mutex Instance, Mutex Reservation) ClaimManual(string endpoint)
+    {
+        var marker = new Mutex(false, Marker(endpoint), new NamedWaitHandleOptions(), out bool reserved);
+        try
+        {
+            if (!reserved) throw new InvalidOperationException(AlreadyRunning);
+            var instance = new Mutex(true, endpoint, new NamedWaitHandleOptions(), out bool created);
+            if (created) return (instance, marker);
+            instance.Dispose();
+            throw new InvalidOperationException(AlreadyRunning);
+        }
+        catch
+        {
+            marker.Dispose();
+            throw;
+        }
+    }
+
     // No resident helper. The standard instance owns both the registration and
     // this one-use rendezvous until its verified replacement has finished preflight.
     internal static async Task RestartAsync(nint owner, CancellationToken stop)
     {
-        if (Access != SessionAccess.CanRestart || owner == 0)
+        if (!CanRequest(Access) || owner == 0)
             throw new InvalidOperationException("This installation cannot request an administrator session.");
         string endpoint = SettingsActivation.EndpointName();
         using var marker = new Mutex(false, Marker(endpoint), new NamedWaitHandleOptions(), out bool created);
@@ -112,8 +165,22 @@ internal static class AdministratorSession
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         using var child = await Task.Run(() => RequestConsent(owner, ticket, stop), stop);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        // Allow time for the user's decision, but stop waiting immediately on refusal.
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token))
+        {
+            var connection = pipe.WaitForConnectionAsync(waiting.Token);
+            var exit = child.WaitForExitAsync(waiting.Token);
+            var completed = await Task.WhenAny(connection, exit);
+            waiting.Cancel();
+            await completed;
+            if (completed == exit)
+            {
+                if (child.ExitCode == 1223) throw new Win32Exception(1223);
+                throw new IOException("The administrator process closed before the restart.");
+            }
+        }
         deadline.CancelAfter(Timeout);
-        await pipe.WaitForConnectionAsync(deadline.Token);
         if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint client) || client != child.Id || child.HasExited)
             throw new IOException("Windows could not verify the new Amon View process.");
         await ExpectAsync(pipe, Ready, deadline.Token);
@@ -127,9 +194,8 @@ internal static class AdministratorSession
         string executable = ProtectedInstallation.VerifiedExecutable();
         using var identity = WindowsIdentity.GetCurrent();
         var access = ReadConsentPolicy(TokenValue(identity.AccessToken, 18));
-        if (access != SessionAccess.CanRestart)
-            throw new InvalidOperationException(access == SessionAccess.SilentElevation ? SilentElevationMessage :
-                "Windows must require interactive consent for this session.");
+        if (!CanRequest(access) || !SameInteractiveUser(identity))
+            throw new InvalidOperationException("Use the signed-in Windows administrator account with UAC enabled.");
         stop.ThrowIfCancellationRequested();
         return Process.Start(new ProcessStartInfo(executable)
         {
@@ -162,7 +228,7 @@ internal static class AdministratorSession
         }
     }
 
-    private static async Task ConfirmAsync(string name, int parentId)
+    internal static async Task ConfirmAsync(string name, int parentId)
     {
         using var deadline = new CancellationTokenSource(Timeout);
         using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut,
@@ -192,6 +258,14 @@ internal static class AdministratorSession
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int field, out int data, int size, out int length);
+    [DllImport("user32.dll")]
+    private static extern nint GetShellWindow();
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, out uint pid);
+    [DllImport("kernel32.dll")]
+    private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("advapi32.dll")]
+    private static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint process);
 }

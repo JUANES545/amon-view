@@ -21,12 +21,14 @@ internal static class ProtectedInstallation
         const RegistryValueOptions raw = RegistryValueOptions.DoNotExpandEnvironmentNames;
         return windows?.GetValue("ProgramFilesDir", null, raw) is string root &&
             registration?.GetValue("DisplayIcon", null, raw) is string icon &&
-            Matches(root, Environment.ProcessPath, AppContext.BaseDirectory, icon);
+            registration.GetValue("DisplayVersion", null, raw) is string version &&
+            Matches(root, Environment.ProcessPath, AppContext.BaseDirectory, icon, version);
     }
 
-    internal static bool Matches(string root, string? executable, string directory, string icon)
+    internal static bool Matches(string root, string? executable, string directory, string icon, string version)
     {
-        if (!Path.IsPathFullyQualified(root) || !char.IsAsciiLetter(root[0]) || root[1] != ':') return false;
+        if (version != typeof(ProtectedInstallation).Assembly.GetName().Version?.ToString(3) ||
+            !Path.IsPathFullyQualified(root) || !char.IsAsciiLetter(root[0]) || root[1] != ':') return false;
         string folder = Path.Combine(root, Folder);
         string expected = Path.Combine(folder, "MissionView.exe");
         return string.Equals(Path.TrimEndingDirectorySeparator(directory), folder, StringComparison.OrdinalIgnoreCase) &&
@@ -36,7 +38,7 @@ internal static class ProtectedInstallation
 
     internal static string VerifiedExecutable()
     {
-        if (!IsRegistered()) throw new InvalidOperationException("Start Amon View (Protected) from the Start menu.");
+        if (!IsRegistered()) throw new InvalidOperationException("Only the matching Amon View (Protected) installation in Program Files can run as administrator. Open it from Start.");
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         if (directory.Parent == null || new DriveInfo(directory.Root.FullName).DriveType != DriveType.Fixed)
             throw new InvalidOperationException("A local Program Files installation is required.");

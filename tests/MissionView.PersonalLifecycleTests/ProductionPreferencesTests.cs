@@ -15,8 +15,8 @@ public sealed class ProductionPreferencesTests : IDisposable
     public void ReadOnlySessionNeverSeedsMigratesOrOverwritesTheProfile()
     {
         var readOnly = new JsonSettingsStore(root.FullName, readOnly: true);
-        Assert.Throws<IOException>(() => readOnly.Load());
-        Assert.False(File.Exists(Canonical));
+        Assert.Equal("F13", readOnly.Load().Hotkey);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(Canonical)));
         Directory.CreateDirectory(Path.GetDirectoryName(Old)!);
         File.WriteAllText(Old, """{"Hotkey":"Ctrl+F12"}""");
         Assert.Throws<IOException>(() => readOnly.Load());

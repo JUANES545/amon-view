@@ -19,6 +19,7 @@
     <Compile Include="../../Core/**/*.cs" Link="Core/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="../../Application/**/*.cs" Link="Application/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="../../Presentation/Wpf/Settings/SettingsWindow.cs" Link="SettingsWindow.cs" />
+    <Compile Include="../../Presentation/Wpf/Settings/AdministratorConsent.cs" Link="AdministratorConsent.cs" />
     <Compile Include="../../Presentation/Wpf/Settings/SettingsWindow.Search.cs" Link="SettingsWindow.Search.cs" />
     <Compile Include="../../Infrastructure/Preferences/JsonSettingsStore.cs" Link="JsonSettingsStore.cs" />
     <Compile Include="../../Presentation/Wpf/Updates/UpdatePanel.cs" Link="UpdatePanel.cs" />

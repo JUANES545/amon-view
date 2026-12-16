@@ -385,26 +385,40 @@ internal sealed partial class SettingsWindow : Window
 
     private void AddSessionAccess(Panel general, SessionAccess access, Func<nint, CancellationToken, Task>? restart)
     {
-        bool enabled = access == SessionAccess.CanRestart && restart != null;
-        if (!enabled)
+        if (access == SessionAccess.UserInstall)
         {
-            string text = access switch
+            string version = typeof(SettingsWindow).Assembly.GetName().Version!.ToString(3);
+            var steps = new Button { Content = "Protected setup steps" };
+            AddPreference(general, "administrator-session", "Run as administrator", steps,
+                $"Requires Amon View (Protected) {version} in Program Files. This copy cannot elevate.", "restart elevated UAC");
+            AutomationProperties.SetName(steps, "Protected setup steps for Run as administrator");
+            steps.Click += (_, _) =>
             {
-                SessionAccess.Administrator => "Administrator session. Settings are read-only. Desktop icons, file drags, desktop cards, external links and updates are off. Quit from the tray and open Amon View (Protected) from Start to return to standard mode.",
-                SessionAccess.StandardAccount => "Restarting as administrator requires a Windows administrator account running with a standard token. Amon View cannot switch accounts.",
-                SessionAccess.SilentElevation => AdministratorSession.SilentElevationMessage,
-                SessionAccess.UserInstall => "Standard session. To restart as administrator, install and open Amon View (Protected) from Start.",
-                _ => "Amon View could not verify that Windows requires an interactive UAC prompt. Administrator restart is unavailable."
+                feedback.Tag = null;
+                feedback.Text = "Turn off Start with Windows here if enabled, then quit from the tray. " +
+                    $"Uninstall any older protected edition. Run MissionView-{version}-Protected-Setup.exe. " +
+                    "Open Amon View (Protected) from Start and choose General > Restart as administrator.";
             };
+            return;
+        }
+        string text = access switch
+        {
+            SessionAccess.Administrator => "Administrator session. Settings are read-only. Desktop icons, file drags, desktop cards, external links and updates are off. Quit from the tray and open Amon View (Protected) from Start to return to standard mode.",
+            SessionAccess.StandardAccount => "Sign in with a Windows administrator account that uses UAC. Amon View cannot switch accounts.",
+            SessionAccess.ConfirmInApp => "Windows may skip its prompt. Amon View will ask you to confirm this session. Settings will be read-only.",
+            SessionAccess.CanRestart => "Approve the Windows prompt and confirm this session in Amon View. Settings will be read-only.",
+            _ => "Amon View could not verify Windows UAC policy. Administrator restart is unavailable."
+        };
+        if (access == SessionAccess.Administrator || !AdministratorSession.CanRequest(access))
+        {
             var status = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 8, 12, 12) };
             general.Children.Add(status);
             RegisterSearchRow(general, status, "Restart as administrator", text);
-            if (access is SessionAccess.UserInstall or SessionAccess.Administrator) return;
+            if (access == SessionAccess.Administrator) return;
         }
+        bool enabled = AdministratorSession.CanRequest(access) && restart != null;
         var button = new Button { Content = "Restart as administrator…", IsEnabled = enabled };
-        AddPreference(general, "administrator-session", "Protected installation · Standard session", button,
-            "Windows will ask for permission for this session only. Settings will be read-only. Quit and reopen from Start to return to standard mode.",
-            "administrator run elevated UAC");
+        AddPreference(general, "administrator-session", "Run as administrator", button, text, "administrator run elevated UAC");
         AutomationProperties.SetName(button, "Restart as administrator");
         if (!enabled || restart == null) return;
         var stop = new CancellationTokenSource();
@@ -414,7 +428,7 @@ internal sealed partial class SettingsWindow : Window
             if (!button.IsEnabled) return;
             button.IsEnabled = false;
             feedback.Tag = null;
-            feedback.Text = "Checking the protected installation…";
+            feedback.Text = "Checking the protected installation. Confirm in Amon View to restart, or cancel to stay in standard mode.";
             try
             {
                 await restart(new WindowInteropHelper(this).Handle, stop.Token);

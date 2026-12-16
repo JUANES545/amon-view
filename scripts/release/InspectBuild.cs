@@ -285,7 +285,14 @@ void Inspect(string directory, bool rust)
         ("JsonSettingsStore.Write", "JsonSettingsStore.amon_preferences_write"), ("JsonSettingsStore.Write", "AppSettings.Validate"),
         ("JsonSettingsStore.Parse", "AppSettings.Validate")];
     if (production) expected = [.. expected, ("RustOverviewLibrary.EnsureLoaded", "RustOverviewLibrary.amon_engine_contract"),
-        ("App.OnStartup", "AdministratorSession.Initialize"), ("App.OnStartup", "AdministratorSession.TakeOver"),
+        ("App.OnStartup", "AdministratorSession.Initialize"), ("App.OnStartup", "AdministratorSession.ClaimManual"),
+        ("App.OnStartup", "AdministratorConsent.Confirm"), ("App.OnStartup", "AdministratorSession.TakeOver"),
+        ("AdministratorConsent.Confirm", "Window.ShowDialog"),
+        ("AdministratorConsent.HardwareInput", "AdministratorConsent.GetCurrentInputMessageSource"),
+        ("AdministratorSession.Initialize", "ProtectedInstallation.VerifiedExecutable"),
+        ("AdministratorSession.Initialize", "AdministratorSession.SameInteractiveUser"),
+        ("AdministratorSession.Initialize", "AdministratorSession.ClassifyLaunch"),
+        ("AdministratorSession.RequestConsent", "AdministratorSession.SameInteractiveUser"),
         ("SettingsWindow..ctor", "SettingsWindow.AddSessionAccess"), ("MainWindow.OpenSettings", "AdministratorSession.RestartAsync"),
         ("AdministratorSession.RequestConsent", "ProtectedInstallation.VerifiedExecutable"),
         ("AdministratorSession.RequestConsent", "Process.Start"),
@@ -359,7 +366,8 @@ void Inspect(string directory, bool rust)
             }
             return true;
         }
-        if (production && !InOrder(startup, "AdministratorSession.Initialize", "App.TryLoadEngine",
+        if (production && !InOrder(startup, "AdministratorSession.Initialize", "AdministratorSession.ClaimManual",
+                "AdministratorConsent.Confirm", "App.TryLoadEngine", "JsonSettingsStore.ForCurrentUser",
                 "AdministratorSession.TakeOver", "MainWindow..ctor") ||
             !InOrder(startup, "App.TryLoadEngine", "App.ClaimInstance", "JsonSettingsStore.ForCurrentUser") ||
             !InOrder(shutdown, "CancellationTokenSource.Cancel", "TaskAwaiter.GetResult", "RustOverviewModel.Dispose", "Mutex.ReleaseMutex") ||

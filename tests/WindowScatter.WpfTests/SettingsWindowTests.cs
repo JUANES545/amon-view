@@ -13,33 +13,73 @@ using Xunit;
 public sealed class SettingsWindowTests
 {
     [Fact]
-    public void SilentElevationLeavesTheRestartActionVisibleButDisabledForSplitAdministrators() => RunSta(() =>
+    public void AdministratorConfirmationDefaultsToCancelAndIgnoresProgrammaticClicks() => RunSta(() =>
     {
-        var access = AdministratorSession.Classify(3, 1, 0);
-        Assert.Equal(SessionAccess.SilentElevation, access);
-        Assert.Equal(SessionAccess.CanRestart, AdministratorSession.Classify(3, 1, 5));
-        Assert.Equal(SessionAccess.StandardAccount, AdministratorSession.Classify(1, 1, 5));
-        Assert.Equal(SessionAccess.PolicyUnavailable, AdministratorSession.Classify(3, 1, null));
-        Assert.Equal(SessionAccess.PolicyUnavailable, AdministratorSession.Classify(3, 0, 5));
+        var dialog = new AdministratorConsent { ShowActivated = false, ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -30000 };
+        try
+        {
+            dialog.Show();
+            var cancel = Button(dialog, "Cancel");
+            Assert.True(cancel.IsDefault && cancel.IsCancel);
+            var allow = Button(dialog, "Run as administrator for this session");
+            Assert.False(allow.IsDefault);
+            allow.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.True(dialog.IsVisible);
+            Assert.Contains(Descendants(dialog).OfType<TextBlock>(), t => t.Text.Contains("could not verify your input"));
+            cancel.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.False(dialog.IsVisible);
+        }
+        finally { dialog.Close(); }
+    });
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
+    public void AdministratorActionReflectsProtectedPolicy(int policy, bool enabled) => RunSta(() =>
+    {
+        var access = AdministratorSession.Classify(3, 1, policy);
         var window = new SettingsWindow(new(), _ => throw new InvalidOperationException("Unexpected save"),
             new TextBlock(), () => true, access: access, restart: (_, _) => throw new InvalidOperationException("Unexpected launch"));
         try
         {
             var button = Button(window, "Restart as administrator…");
             Assert.Equal(Visibility.Visible, button.Visibility);
-            Assert.False(button.IsEnabled);
-            Assert.Contains(Descendants(window).OfType<TextBlock>(), t => t.Text.Contains("without prompting"));
+            Assert.Equal(enabled, button.IsEnabled);
+            Assert.Equal("Restart as administrator", AutomationProperties.GetName(button));
+            if (policy == 0) Assert.Contains("confirm", AutomationProperties.GetHelpText(button));
         }
         finally { window.Close(); }
     });
 
     [Fact]
-    public void CancelingAdministratorConsentKeepsTheStandardSettingsWindowAndShortcut() => RunSta(() =>
+    public void UserEditionShowsAdministratorSetupWithoutRequestingElevation() => RunSta(() =>
+    {
+        int launches = 0;
+        var window = new SettingsWindow(new(), _ => false, new TextBlock(), () => true,
+            access: SessionAccess.UserInstall, restart: (_, _) => { launches++; return Task.CompletedTask; });
+        try
+        {
+            var action = Button(window, "Protected setup steps");
+            Assert.True(action.IsEnabled);
+            action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Equal(0, launches);
+            Assert.Contains(Descendants(window).OfType<TextBlock>(), t => t.Visibility == Visibility.Visible &&
+                t.Text.Contains("Protected-Setup.exe") && t.Text.Contains("Start with Windows"));
+        }
+        finally { window.Close(); }
+    });
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void CancelingAdministratorConsentKeepsTheStandardSettingsWindowAndShortcut(int policy) => RunSta(() =>
     {
         var source = new AppSettings { Hotkey = "Ctrl+F12", InteractiveDesktopIcons = true };
         int requests = 0;
         var window = new SettingsWindow(source, _ => throw new InvalidOperationException("Unexpected save"),
-            new TextBlock(), () => true, access: SessionAccess.CanRestart, restart: (_, _) =>
+            new TextBlock(), () => true, access: AdministratorSession.Classify(3, 1, policy), restart: (_, _) =>
             {
                 requests++;
                 throw new System.ComponentModel.Win32Exception(1223);
