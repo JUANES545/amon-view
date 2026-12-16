@@ -23,7 +23,7 @@ public partial class MainWindow
         appExposeRequest == null && fileDrag == null && !services.Desktops.Pending && desktopHandoff == null &&
         views.Any(v => v.chromeHandle == GetForegroundWindow() && v.chromeWindow.IsVisible);
 
-    private bool CanUseDesktopIcons => CanShowDesktopIcons && iconCommand == null && !IsSearching &&
+    private bool CanUseDesktopIcons => iconMap is { Items.Length: > 0 } && CanShowDesktopIcons && iconCommand == null && !IsSearching &&
         !AnyAnimating && !navigationPending && !movingWindow && !drag.IsPressed && !windowClose.HasPending &&
         !previewKey.IsHeld && !desktopEnter.IsHeld && editingRail?.Editing == null &&
         !views.Any(v => v.composingSearchText || v.previewExpanded || v.animationManager.IsPreviewAnimating ||
@@ -32,6 +32,7 @@ public partial class MainWindow
     private void ConfigureDesktopIconInput()
     {
         if (IsCoordinator) scatterInteraction.SessionEnded += InvalidateDesktopIcons;
+        ChromeCanvas.LayoutUpdated += (_, _) => RefreshIconOcclusion();
         chromeWindow.Deactivated += (_, _) =>
         {
             if (coordinator.iconCapture == this || coordinator.iconCommand != null)
@@ -61,6 +62,34 @@ public partial class MainWindow
         {
             if (coordinator.iconCapture == this) coordinator.CancelIconPress(clear: true);
         };
+    }
+
+    private void RefreshIconOcclusion()
+    {
+        if (DesktopIcons.Surface == DesktopIconSurface.Unavailable || !chromeWindow.IsVisible) return;
+        DesktopIcons.Visibility = previewExpanded || animationManager.IsPreviewAnimating || animationManager.IsAnimating
+            ? Visibility.Hidden : Visibility.Visible;
+        if (!DesktopIcons.IsVisible) return;
+        var covered = new List<Rect>();
+        void Cover(FrameworkElement? element)
+        {
+            if (element is not { IsVisible: true, Opacity: > 0 } || !ChromeCanvas.IsAncestorOf(element)) return;
+            covered.Add(element.TransformToAncestor(ChromeCanvas).TransformBounds(new Rect(element.RenderSize)));
+        }
+        Cover(virtualDesktopStrip);
+        Cover(minimizedStrip);
+        Cover(SearchPanel);
+        Cover(DesktopButton);
+        Cover(MoveStatus);
+        Cover(EmptyMessage);
+        foreach (var thumb in windowThumbs)
+        {
+            if (thumb.IsFiltered) continue;
+            Cover(thumb.ClickBorder);
+            Cover(thumb.TitleLabel);
+            Cover(thumb.CloseButton);
+        }
+        DesktopIcons.Exclude(covered.ToArray());
     }
 
     private void RefreshDesktopIcons()
@@ -126,15 +155,26 @@ public partial class MainWindow
                 CancelSessionImmediately(reactivatePrevious: false);
                 return;
             }
-            if (lifetime.IsCancellationRequested || !ReferenceEquals(before, iconMap)) return;
+            if (!ReferenceEquals(before, iconMap) || request == null && iconCommand != null) return;
+            if (lifetime.IsCancellationRequested)
+            {
+                InvalidateDesktopIcons();
+                return;
+            }
             if (!CanShowDesktopIcons || result?.Source.IsVisible == false) result = null;
             if (request != null && result == null)
                 foreach (var view in views) view.MoveStatus.Text = request.Destination == null
                     ? "Explorer could not open this item." : "Explorer did not confirm the new icon position.";
-            if (ReferenceEquals(result, before)) return;
+            if (ReferenceEquals(result, before) && (result == null || views.All(v =>
+                v.DesktopIcons.Surface == v.desktopCaptureManager.IconSurface(result.Source)))) return;
             CancelIconPress(clear: true);
             iconMap = result;
-            foreach (var view in views) view.DesktopIcons.Render(result, view.monitor, view.currentDpiScale);
+            foreach (var view in views)
+            {
+                view.DesktopIcons.Render(result, view.monitor, view.currentDpiScale,
+                    result == null ? DesktopIconSurface.Unavailable : view.desktopCaptureManager.IconSurface(result.Source));
+                view.RefreshIconOcclusion();
+            }
         }
         finally
         {
@@ -207,6 +247,8 @@ public partial class MainWindow
             Covers(view.DesktopButton) || Covers(view.MoveStatus) || Covers(view.EmptyMessage) ||
             view.windowThumbs.Any(t => !t.IsFiltered && (Covers(t.ClickBorder) || Covers(t.TitleLabel) || Covers(t.CloseButton))))
             return default;
+        if (iconMap != null && (view.DesktopIcons.Surface == DesktopIconSurface.Unavailable ||
+            !iconMap.Source.IsVisible)) return default;
         return (view, view.DesktopIcons.Hit(view.DesktopIcons.PointFromScreen(screen)));
     }
 
@@ -219,7 +261,8 @@ public partial class MainWindow
         var cursor = ScreenPoint(e, chromeWindow);
         var (view, item) = owner.IconHit(cursor);
         if (view != this || owner.iconCommand is { IsCancellationRequested: false }) return true;
-        if (owner.iconMap?.Source.IsVisible == false) { owner.InvalidateDesktopIcons(); return true; }
+        if (owner.iconMap is { } map && DesktopIcons.Surface != desktopCaptureManager.IconSurface(map.Source))
+        { owner.InvalidateDesktopIcons(); return true; }
         if (item != null && (!owner.CanUseDesktopIcons || Keyboard.Modifiers != ModifierKeys.None)) return true;
         if (item != null && !SearchBox.IsKeyboardFocused) FocusOverviewInput();
         uint dpi = GetDpiForWindow(chromeHandle);
@@ -321,7 +364,8 @@ public partial class MainWindow
 
     private void InvokeDesktopIcon(DesktopIconItem icon, IconPoint? destination = null)
     {
-        if (!CanUseDesktopIcons || iconMap == null) return;
+        if (!CanUseDesktopIcons || iconMap == null || views.Any(v =>
+            v.DesktopIcons.Surface != v.desktopCaptureManager.IconSurface(iconMap.Source))) return;
         nint foreground = GetForegroundWindow();
         if (!views.Any(v => v.chromeHandle == foreground)) return;
         try { if (!EnsureTopology()) return; }

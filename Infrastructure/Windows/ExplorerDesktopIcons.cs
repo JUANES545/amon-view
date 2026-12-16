@@ -15,7 +15,10 @@ internal sealed record DesktopIconSource(nint View, nint List, uint Process, uin
     internal bool IsVisible => Win32Interop.IsWindowVisible(View) && Win32Interop.IsWindowVisible(List) &&
         Win32Interop.GetWindowThreadProcessId(List, out uint process) == Thread && process == Process;
 }
-internal sealed record DesktopIconItem(string Id, IconPoint Position, string Name, BitmapSource Image);
+internal sealed record DesktopIconItem(string Id, IconPoint Position, string Name, BitmapSource Image)
+{
+    internal Rect NativeBounds { get; init; } = Rect.Empty;
+}
 internal readonly record struct DesktopIconSlot(string Id, IconPoint? Position);
 internal sealed record DesktopIconMap(DesktopIconSource Source, DesktopIconSlot[] Layout, DesktopIconItem[] Items)
 {
@@ -104,16 +107,19 @@ internal static unsafe class ExplorerDesktopIcons
                 if (previous == null) return null;
                 int index = Array.IndexOf(positions, new DesktopIconSlot(request.Item.Id, request.Item.Position));
                 if (!unchanged || index < 0 || !previous.Items.Contains(request.Item) ||
-                    request.Destination.HasValue && positions.Any(i => i.Position == null) ||
-                    !Apply(host, view, folder, source, index, request, token)) return null;
+                    request.Destination.HasValue && positions.Any(i => i.Position == null)) return null;
+                if (!request.Item.NativeBounds.IsEmpty)
+                {
+                    DesktopIconItem[] current = [request.Item with { NativeBounds = Rect.Empty }];
+                    ReadNativeBounds(source, current, token);
+                    if (current[0].NativeBounds != request.Item.NativeBounds) return null;
+                }
+                if (!Apply(host, view, folder, source, index, request, token)) return null;
                 if (request.Destination == null) return previous;
                 positions = Positions(folder, source, token);
                 if (positions == null || !positions.Any(i => i.Id == request.Item.Id && i.Position is { } actual && actual != request.Item.Position))
                     return null;
             }
-            else if (unchanged && previous!.Items.Length == positions.Count(p => p.Position.HasValue))
-                return ReadSource(host, view, folder) == source ? previous : null;
-
             var cache = previous?.Source == source ? previous.Items.ToDictionary(i => i.Id) : null;
             var items = new List<DesktopIconItem>(positions.Length);
             for (int i = 0; i < positions.Length; i++)
@@ -121,15 +127,18 @@ internal static unsafe class ExplorerDesktopIcons
                 token.ThrowIfCancellationRequested();
                 if (positions[i].Position is not { } point) continue;
                 string id = positions[i].Id;
-                if (cache != null && cache.TryGetValue(id, out var item)) items.Add(item with { Position = point });
+                if (cache != null && cache.TryGetValue(id, out var item))
+                    items.Add(item with { Position = point, NativeBounds = Rect.Empty });
                 else if (LoadIcon(folder, i, id, point) is { } loaded) items.Add(loaded);
             }
+            var icons = items.ToArray();
+            ReadNativeBounds(source, icons, token);
             if (Positions(folder, source, token) is not { } check || !positions.SequenceEqual(check) ||
                 ReadSource(host, view, folder) != source) return null;
-            if (unchanged && items.Count == previous!.Items.Length) return previous;
+            if (unchanged && previous!.Items.AsSpan().SequenceEqual(icons)) return previous;
             if (items.Count != positions.Length)
                 System.Diagnostics.Trace.TraceWarning("Some desktop icons have no verified position or image.");
-            return new(source, positions, items.ToArray());
+            return new(source, positions, icons);
         }
         finally
         {
@@ -140,6 +149,56 @@ internal static unsafe class ExplorerDesktopIcons
             if (desktop != null) desktop->Release();
             if (windows != null) windows->Release();
         }
+    }
+
+    [DllImport("oleacc.dll")]
+    private static extern int AccessibleObjectFromWindow(nint window, uint objectId, in Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible accessible);
+
+    // List-view child indexes need not match the folder enumeration. Only accept
+    // one physical item rectangle around each independently verified Shell position.
+    private static void ReadNativeBounds(DesktopIconSource source, DesktopIconItem[] icons, CancellationToken token)
+    {
+        const uint client = 0xfffffffc;
+        if (icons.Length == 0 || AccessibleObjectFromWindow(source.List, client,
+            typeof(Accessibility.IAccessible).GUID, out var list) != 0 || list == null) return;
+        try
+        {
+            int count = list.accChildCount;
+            if (count is < 1 or > 4097) return;
+            var matches = new HashSet<int>();
+            for (int child = 1; child <= count; child++)
+            {
+                token.ThrowIfCancellationRequested();
+                int x, y, width, height;
+                try { list.accLocation(out x, out y, out width, out height, child); }
+                catch (ArgumentException) { continue; } // The list may include a non-item child.
+                if (width <= 0 || height <= 0 || width > source.Spacing.X + 2 || height > source.Spacing.Y + 2) continue;
+                Rect bounds = new(x, y, width, height);
+                int index = MatchBounds(source, icons, bounds);
+                if (index >= 0)
+                    icons[index] = icons[index] with { NativeBounds = matches.Add(index) ? bounds : Rect.Empty };
+            }
+        }
+        catch (COMException error)
+        {
+            System.Diagnostics.Trace.TraceWarning($"Explorer icon bounds unavailable: 0x{error.HResult:X8}.");
+            for (int i = 0; i < icons.Length; i++) icons[i] = icons[i] with { NativeBounds = Rect.Empty };
+        }
+        finally { if (Marshal.IsComObject(list)) Marshal.ReleaseComObject(list); }
+    }
+
+    internal static int MatchBounds(DesktopIconSource source, DesktopIconItem[] icons, Rect bounds)
+    {
+        int match = -1;
+        for (int i = 0; i < icons.Length; i++)
+        {
+            var p = icons[i].Position;
+            if (!bounds.Contains(p.X + source.Size / 2d, p.Y + source.Size / 2d)) continue;
+            if (match >= 0) return -1;
+            match = i;
+        }
+        return match;
     }
 
     private static DesktopIconSource? ReadSource(nint host, IShellView* view, IFolderView2* folder)
@@ -221,12 +280,11 @@ internal static unsafe class ExplorerDesktopIcons
                 Shell.SHGetFileInfoW((ushort*)child, 0, &info, (uint)sizeof(SHFILEINFOW),
                     SHGFI.SHGFI_PIDL | SHGFI.SHGFI_ICON | SHGFI.SHGFI_ADDOVERLAYS | SHGFI.SHGFI_DISPLAYNAME) == 0 ||
                 (nint)info.hIcon == 0) return null;
-            var name = MemoryMarshal.Cast<ushort, char>(info.szDisplayName);
-            int end = name.IndexOf('\0');
-            if (end <= 0) return null;
+            var name = DisplayName(&info);
+            if (name == null) return null;
             var image = Imaging.CreateBitmapSourceFromHIcon(info.hIcon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
             image.Freeze();
-            return new(id, point, new string(name[..end]), image);
+            return new(id, point, name, image);
         }
         catch (Exception error) when (error is ExternalException or ArgumentException or InvalidOperationException or
             System.IO.IOException or NotSupportedException)
@@ -239,6 +297,15 @@ internal static unsafe class ExplorerDesktopIcons
             if ((nint)info.hIcon != 0) Shell.DestroyIcon(info.hIcon);
             Shell.CoTaskMemFree(child);
         }
+    }
+
+    internal static string? DisplayName(SHFILEINFOW* info)
+    {
+        // TerraFX 10.0.20348's architecture-neutral accessor exposes a one-element span.
+        var chars = new ReadOnlySpan<char>(Environment.Is64BitProcess
+            ? (char*)((SHFILEINFO64W*)info)->szDisplayName : (char*)((SHFILEINFO32W*)info)->szDisplayName, 260);
+        int end = chars.IndexOf('\0');
+        return end > 0 ? new string(chars[..end]) : null;
     }
 
     private static bool Apply(nint host, IShellView* view, IFolderView2* folder, DesktopIconSource source,

@@ -131,7 +131,7 @@ Turn on **Settings → Experimental → Interactive desktop icons** to use expos
 
 Drag an icon to empty space to change its position on the real desktop. Explorer controls grid alignment. Turn off **Auto arrange icons** in Windows to reposition icons. Dropping on a folder, the Recycle Bin, a window or a control cancels the drag. Amon View never transfers files this way. **Escape** cancels a drag, then clears the selection, then closes Overview.
 
-With this option on, normal Overview draws Explorer's icons over the wallpaper, behind window previews. Icons can appear after the windows settle. If Windows hides the icons or Amon View can't verify the desktop view, the background stays inactive. App Exposé and Explorer file drags keep their usual behavior.
+Overview keeps the live Windows desktop when available, including animated wallpaper. When Windows already draws the icons, Amon View uses Explorer's verified positions for hover and selection without drawing a second copy. On a wallpaper-only background, icons can appear after the windows settle. If Windows hides the icons or Amon View can't verify them, the background stays visible without icon actions. App Exposé and Explorer file drags keep their usual behavior.
 
 ### Virtual desktop strip (experimental)
 

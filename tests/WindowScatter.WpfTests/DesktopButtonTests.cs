@@ -16,6 +16,55 @@ using Xunit;
 public class DesktopButtonTests
 {
     [Fact]
+    public unsafe void ShellDisplayNameReadsTheFullUnicodeBufferAndRequiresATerminator()
+    {
+        TerraFX.Interop.Windows.SHFILEINFOW info = default;
+        var buffer = new Span<char>(Environment.Is64BitProcess
+            ? (char*)((TerraFX.Interop.Windows.SHFILEINFO64W*)&info)->szDisplayName
+            : (char*)((TerraFX.Interop.Windows.SHFILEINFO32W*)&info)->szDisplayName, 260);
+        Assert.Null(ExplorerDesktopIcons.DisplayName(&info));
+        const string name = "Résumé — 文档 📁";
+        name.AsSpan().CopyTo(buffer);
+        Assert.Equal(name, ExplorerDesktopIcons.DisplayName(&info));
+        buffer.Fill('a');
+        Assert.Null(ExplorerDesktopIcons.DisplayName(&info));
+        buffer[^1] = '\0';
+        Assert.Equal(259, ExplorerDesktopIcons.DisplayName(&info)!.Length);
+    }
+
+    [Fact]
+    public void NativeDesktopUsesOnlyVerifiedUncoveredGeometryWithoutDrawingAnotherIcon() => RunSta(() =>
+    {
+        var layer = new DesktopIconLayer { IsHitTestVisible = false };
+        var host = new Window { Content = layer, Width = 400, Height = 300, Left = -30000, Top = -30000,
+            ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            var map = SyntheticDesktop();
+            var monitor = new MonitorHelper.MonitorBounds { Left = -1600, Top = -200, Width = 1600, Height = 900 };
+            var icon = map.Items[0] with { NativeBounds = new(-1460, -50, 80, 78) };
+            Assert.Equal(0, ExplorerDesktopIcons.MatchBounds(map.Source, map.Items, icon.NativeBounds));
+            Assert.Equal(-1, ExplorerDesktopIcons.MatchBounds(map.Source, [icon, icon], icon.NativeBounds));
+            layer.Render(map, monitor, 1.5, DesktopIconSurface.Native);
+            host.Show();
+            host.UpdateLayout();
+            Assert.Null(layer.Hit(new(116, 116)));
+            map.Items[0] = icon;
+            layer.Render(map, monitor, 1.5, DesktopIconSurface.Native);
+            layer.Highlight(icon.Id, icon.Id);
+            Assert.Empty(layer.Children);
+            Assert.Same(icon, layer.Hit(new(116, 116)));
+            Assert.Same(icon, layer.Hit(new(116, 140)));
+            layer.Exclude([new(100, 100, 32, 32), new(110, 110, 20, 20)]);
+            Assert.Null(layer.Hit(new(116, 116)));
+            Assert.Same(icon, layer.Hit(new(116, 140)));
+            layer.Render(map, monitor, 1.5, DesktopIconSurface.Unavailable);
+            Assert.Null(layer.Hit(new(116, 140)));
+        }
+        finally { host.Close(); }
+    });
+
+    [Fact]
     public void DesktopIconLayerUsesTheDrawnImageAndNameOnANegativeScaledDisplay() => RunSta(() =>
     {
         var layer = new DesktopIconLayer { IsHitTestVisible = false };

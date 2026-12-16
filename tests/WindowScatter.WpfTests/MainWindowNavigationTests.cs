@@ -1088,6 +1088,7 @@ namespace WindowScatter
         private bool RouteAliasKey(KeyEventArgs e, bool down) => false;
         private OverviewThumbnailCanvas ScatterCanvas => canvas;
         private readonly DesktopIconLayer DesktopIcons = new();
+        private DesktopCaptureManager desktopCaptureManager => throw new NotSupportedException();
         private readonly OverviewDesktopButton DesktopButton = new();
         private readonly HashSet<ContextMenu> openMoveMenus = new();
         private bool desktopChromeReady => false;

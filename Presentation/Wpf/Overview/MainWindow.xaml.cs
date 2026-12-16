@@ -256,7 +256,11 @@ namespace WindowScatter
             scatterInteraction.RegisterSurface(chromeHandle);
             windowEnumerator = new WindowEnumerator(scatterInteraction.IsOwnWindow);
 
-            if (IsCoordinator) wallpaperBackdrop.Warm();
+            if (IsCoordinator)
+            {
+                desktopBackdrop.Warm();
+                wallpaperBackdrop.Warm();
+            }
 
         }
 
@@ -819,12 +823,10 @@ namespace WindowScatter
 
                 var windows = EnumerateOverviewWindows();
                 var sourceOrder = WindowStacking.ForOverview(windows.Values, WindowStacking.Capture);
-                IntPtr desktopSource = IntPtr.Zero;
-                // WorkerW may carry wallpaper alone or an entire desktop. Never stack
-                // a second set of icons on an unverified live thumbnail.
+                var desktopSource = DesktopCaptureManager.CurrentDesktopSource().Handle;
                 iconBackdrop = !IsAdministratorSession && desktopsEligible && settings.InteractiveDesktopIcons;
                 swallowIconUp = false;
-                if (!iconBackdrop && desktopBackdrop.TryGet(out var backdrop))
+                if (desktopSource == 0 && desktopBackdrop.TryGet(out var backdrop))
                 {
                     if (backdrop.IsAvailable) desktopSource = backdrop.Handle;
                     else desktopBackdrop.Invalidate();
@@ -886,7 +888,7 @@ namespace WindowScatter
                     }
                 }
                 // Register live before window thumbnails, or keep wallpaper for this opening.
-                if (!iconBackdrop) desktopBackdrop.Warm();
+                desktopBackdrop.Warm();
                 wallpaperBackdrop.Warm();
             }
             catch (Exception ex)
