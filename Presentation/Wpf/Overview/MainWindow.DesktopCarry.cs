@@ -18,7 +18,8 @@ public partial class MainWindow
         internal readonly RECT Bounds;
         internal readonly CancellationTokenSource Lifetime = new();
         internal readonly Task<VerifiedDesktopActions.CarrySource?> Pin;
-        internal bool Started, Running, RecoverCapture, Observing;
+        internal bool Started, Running, RecoverCapture, Observing, CardDrop;
+        internal string? Notice;
 
         internal CarryGesture(DesktopCarry route, MainWindow owner, nint foreground, RECT bounds)
         {
@@ -32,20 +33,54 @@ public partial class MainWindow
     }
 
     private CarryGesture? carry;
+    private OverviewDesktopState.Opening? pressedOpening;
+    private int windowPressRevision;
     private bool gridWithdrawn;
     private Border? carryOutline;
     private bool Carrying => carry is { Started: true };
     private bool AwaitingCarryFocus => carry?.Route.InHandoff == true && GetForegroundWindow() == 0;
     private static bool PrimaryHeld => GetAsyncKeyState(System.Windows.Forms.SystemInformation.MouseButtonsSwapped ? 2 : 1) < 0;
 
+    private DesktopSnapshot? PressedDesktop()
+    {
+        windowPressRevision++;
+        if (services.Desktops.DisplaySnapshot is { } shown) return shown;
+        // Only the opening already in progress at press time may supply the first list.
+        if (desktopOpening is { } opening && opening.Version == services.Desktops.ObservationVersion &&
+            !services.Desktops.Pending) pressedOpening = opening;
+        return null;
+    }
+
+    private bool PublishingHeldDesktop => drag.IsPressed &&
+        dragCapture?.IsMouseCaptured == true && dragDesktop != null &&
+        ReferenceEquals(dragDesktop, services.Desktops.DisplaySnapshot);
+
+    private void BindDesktopPress(OverviewDesktopState.Opening opening, DesktopSnapshot published)
+    {
+        if (!ReferenceEquals(opening, pressedOpening) || !ReferenceEquals(opening.Read.Result.Snapshot, published) ||
+            !drag.IsPressed || dragCapture?.IsMouseCaptured != true || dragSource is not { } owner ||
+            session.Model.Selection != drag.Target || dragDesktop != null) return;
+        pressedOpening = null;
+        dragDesktop = published;
+        PrepareCarry(owner);
+        if (drag.IsDragging && CanChangeDesktop(DesktopCapabilities.Move)) _ = CheckDragAsync();
+    }
+
     private void PrepareCarry(MainWindow owner)
     {
+        if (carry != null || !drag.IsPressed) return;
         nint foreground = GetForegroundWindow();
-        if (dragDesktop is not { } before || !ReferenceEquals(before, services.Desktops.DisplaySnapshot) ||
-            !owner.IsRailOrigin(foreground) || !CanChangeDesktop(DesktopCapabilities.Move) ||
-            !CanObserveDesktops(scatterInteraction.Generation) || !CarryContext() ||
-            !CurrentVirtualDesktop.IsEligibleCardSource(drag.Target) || !GetWindowRect(drag.Target.Handle, out var bounds)) return;
+        if (dragDesktop is not { } before || !ReferenceEquals(before, services.Desktops.DisplaySnapshot))
+        { TraceShortcut("move-wait-list"); return; }
+        if (!views.Any(v => v.IsRailOrigin(foreground)))
+        { TraceShortcut("move-no-overview-focus"); return; }
+        if (!CanChangeDesktop(DesktopCapabilities.Move) || !CanObserveDesktops(scatterInteraction.Generation))
+        { TraceShortcut("move-no-authority"); return; }
+        if (!CarryContext()) { TraceShortcut("move-input-busy"); return; }
+        if (!CurrentVirtualDesktop.IsEligibleCardSource(drag.Target) || !GetWindowRect(drag.Target.Handle, out var bounds))
+        { TraceShortcut("move-ineligible-window"); return; }
         carry = new(new(before, drag.Target, scatterInteraction.Generation), owner, foreground, bounds);
+        TraceShortcut("move-pin-start");
     }
 
     private bool CarryContext() => !isTransitioning && !isScatterActive && !movingWindow && !navigationPending &&
@@ -56,7 +91,7 @@ public partial class MainWindow
 
     private bool CarryCurrent(CarryGesture gesture) => carry == gesture && drag.IsPressed &&
         drag.Target == gesture.Route.Window && session.Model.Selection == gesture.Route.Window &&
-        dragSource == gesture.Owner && views.Contains(gesture.Owner) && gesture.Owner.IsRailOrigin(gesture.Foreground) &&
+        dragSource == gesture.Owner && views.Contains(gesture.Owner) && views.Any(v => v.IsRailOrigin(gesture.Foreground)) &&
         GetForegroundWindow() == gesture.Foreground && CanObserveDesktops(gesture.Route.Generation) && CarryContext() &&
         ReferenceEquals(services.Desktops.DisplaySnapshot, gesture.Route.Current) && overviewDesktop == gesture.Route.Current.Active;
 
@@ -71,10 +106,17 @@ public partial class MainWindow
         {
             // Let Windows handle the shortcut, but never turn this press into a stale click or display move.
             var capture = dragCapture;
+            int revision = windowPressRevision;
             if (capture != null)
                 Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
                 {
-                    if (dragCapture == capture) CancelDrag();
+                    if (revision != windowPressRevision || dragCapture != capture) return;
+                    bool sourceRejected = carry?.Pin is { IsCompletedSuccessfully: true, Result: null };
+                    CancelDrag();
+                    TraceShortcut(sourceRejected ? "move-pin-rejected" : "move-chord-unavailable");
+                    SetCloseStatus(sourceRejected
+                        ? "Windows could not verify this window. Check that it isn't pinned, protected or elevated."
+                        : "Desktop move unavailable. Focus Overview and wait for the desktop list.");
                 }));
             return false;
         }
@@ -96,9 +138,10 @@ public partial class MainWindow
 
     private void CarryFocusLost(MainWindow view)
     {
-        if (carry is not { Started: true } gesture || gesture.Owner != view) return;
+        if (carry is not { Started: true } gesture || !view.IsRailOrigin(gesture.Foreground) && gesture.Owner != view) return;
         nint foreground = GetForegroundWindow();
-        if (!gesture.Route.InHandoff || foreground != 0 && foreground != gesture.Foreground) CancelDrag();
+        if (!gesture.Route.InHandoff || foreground != 0 && foreground != gesture.Foreground)
+            CancelCarry("move-focus-lost", "Move canceled. Overview lost focus.");
     }
 
     private void CarryCaptureLost(MainWindow view)
@@ -106,7 +149,15 @@ public partial class MainWindow
         if (carry is not { Started: true } gesture || gesture.Owner != view) return;
         if (gesture.Route.CanRecoverCapture(PrimaryHeld, Mouse.Captured != null, GetForegroundWindow(), gesture.Foreground))
             gesture.RecoverCapture = true;
-        else CancelDrag();
+        else CancelCarry("move-capture-lost", "Move canceled. Overview lost the pointer.");
+    }
+
+    private void CancelCarry(string stage, string message)
+    {
+        TraceShortcut(stage);
+        if (carry is { Started: true } gesture) gesture.Notice = message;
+        CancelDrag();
+        if (scatterInteraction.IsOpen && !desktopCardsLocked && !isClosing) SetCloseStatus(message);
     }
 
     private void CarryMouseMove(object sender, MouseEventArgs e)
@@ -135,7 +186,9 @@ public partial class MainWindow
                 !(chromeWindow.IsMouseCaptured || coordinator.dragCapture?.IsMouseCaptured == true) ||
                 !gesture.Route.Release(coordinator.CarryArea(cursor), Environment.TickCount64))
             {
-                coordinator.CancelDrag();
+                if (gesture.Route.AtEdge || (gesture.Route.Pending ?? gesture.Route.Current.Active) == gesture.Route.Source.Active)
+                    coordinator.CancelDrag();
+                else coordinator.CancelCarry("move-release-invalid", "Move canceled. Release on the destination grid on the original display.");
                 return;
             }
             coordinator.dragPointer = cursor;
@@ -194,7 +247,10 @@ public partial class MainWindow
         if (pin == null || pin.Window != route.Window || pin.Desktop != route.Source.Active || !pin.Bounds.Equals(gesture.Bounds) ||
             MonitorHelper.FindWindowMonitor(pin.Bounds, monitors)?.Handle != gesture.Owner.monitor.Handle ||
             !CarryCurrent(gesture) || !EnsureTopology() || !gesture.Owner.chromeWindow.IsMouseCaptured)
+        {
+            TraceShortcut(pin == null ? "move-pin-rejected" : "move-press-changed");
             return (DesktopChange.Rejected, null);
+        }
         if (route.Pending != null) WithdrawCarryGrid();
         var surfaces = views.SelectMany(v => new[] { v.hostHandle, v.chromeHandle }).ToArray();
         var topology = monitors;
@@ -206,8 +262,12 @@ public partial class MainWindow
                 !Volatile.Read(ref sessionLocked) && !Volatile.Read(ref sessionDisconnected) &&
                 Volatile.Read(ref desktopCardNotifications) && !gesture.Lifetime.IsCancellationRequested;
         }
-        return await services.DesktopSwitch.CarryAsync(pin, route.Current, route.Pending,
+        bool hop = route.Pending != null;
+        TraceShortcut(hop ? "move-hop-preflight" : "move-drop-preflight");
+        var result = await services.DesktopSwitch.CarryAsync(pin, route.Current, route.Pending,
             gesture.Foreground, Verify, shortcutInput, route.Switching, budget.Token);
+        TraceShortcut($"move-{(hop ? "hop" : "drop")}-{result.Status}");
+        return result;
     }
 
     private void WithdrawCarryGrid()
@@ -234,14 +294,16 @@ public partial class MainWindow
         if (carry != gesture) return;
         try
         {
-            if (gesture.Lifetime.IsCancellationRequested || !CarryCurrent(gesture)) { CancelDrag(); return; }
+            if (gesture.Lifetime.IsCancellationRequested) { CancelDrag(); return; }
+            if (!CarryCurrent(gesture)) { CancelCarry("move-context-lost", "Move canceled. The selection or focus changed."); return; }
             if (dragCapture != null)
             {
                 // The originating border will be destroyed when we replace the grid.
                 dragCapture = null;
-                if (!gesture.Owner.chromeWindow.CaptureMouse()) { CancelDrag(); return; }
+                if (!gesture.Owner.chromeWindow.CaptureMouse())
+                { CancelCarry("move-capture-failed", "Move canceled. Overview couldn't keep the pointer."); return; }
                 bool started = drag.IsDragging;
-                if (!drag.Carry()) { CancelDrag(); return; }
+                if (!drag.Carry()) { CancelCarry("move-press-expired", "Move canceled. Press and hold the window again."); return; }
                 if (!started) StartDragPreview();
                 dragDesktop = null;
             }
@@ -254,8 +316,9 @@ public partial class MainWindow
                 !gesture.Route.Confirm(result.After, Environment.TickCount64) ||
                 !services.Desktops.FollowCarry(before, gesture.Route.Current))
             {
-                CancelDrag();
-                SetCloseStatus("Could not verify the desktop switch. Move canceled.");
+                CancelCarry("move-hop-failed", result.Status == DesktopChange.Rejected
+                    ? "Windows refused the switch. Check the window and release other keys."
+                    : "Windows did not confirm the destination. Move canceled.");
                 return;
             }
             overviewDesktop = gesture.Route.Current.Active;
@@ -264,10 +327,12 @@ public partial class MainWindow
             if (gesture.RecoverCapture)
             {
                 if (Mouse.Captured != null || !PrimaryHeld || !gesture.Owner.chromeWindow.CaptureMouse())
-                { CancelDrag(); return; }
+                { CancelCarry("move-recapture-failed", "Move canceled. Overview lost the pointer during the switch."); return; }
                 gesture.RecoverCapture = false;
             }
-            if (!EnsureTopology() || !gesture.Owner.chromeWindow.IsMouseCaptured) { CancelDrag(); return; }
+            if (!EnsureTopology()) return;
+            if (!gesture.Owner.chromeWindow.IsMouseCaptured)
+            { CancelCarry("move-capture-lost", "Move canceled. Overview lost the pointer."); return; }
             RebuildCarryGrid();
             if (carry != gesture) return;
             if (gesture.Route.BeginQueued(Environment.TickCount64))
@@ -312,7 +377,13 @@ public partial class MainWindow
         try
         {
             if (!CarryCurrent(gesture) || !CarryArea(dragPointer) || PrimaryHeld ||
-                gesture.Owner.enumeratedWindowCount >= 20) { CancelDrag(); return; }
+                gesture.Owner.enumeratedWindowCount >= 20)
+            {
+                CancelCarry("move-drop-changed", gesture.Owner.enumeratedWindowCount >= 20
+                    ? "Move canceled. This display already shows 20 windows."
+                    : "Move canceled. The destination or pointer changed.");
+                return;
+            }
             UpdateDragPreview(dragPointer);
             var result = await DispatchCarryAsync(gesture);
             if (carry != gesture) return;
@@ -349,7 +420,7 @@ public partial class MainWindow
                 .WaitAsync(TimeSpan.FromMilliseconds(300));
             if (carry == gesture && !gesture.Running && ReferenceEquals(before, gesture.Route.Current) &&
                 (!valid || !CarryCurrent(gesture) || !PrimaryHeld || !gesture.Owner.chromeWindow.IsMouseCaptured))
-                CancelDrag();
+                CancelCarry("move-source-lost", "Move canceled. The original window, focus or desktop changed.");
         }
         catch (Exception error) { CarryFailure(gesture, error); }
         finally { gesture.Observing = false; }
@@ -359,15 +430,16 @@ public partial class MainWindow
     {
         System.Diagnostics.Trace.TraceWarning($"Desktop drag stopped: {error.GetType().Name}.");
         if (carry != gesture) return;
-        CancelDrag();
-        SetCloseStatus("Could not verify the move. Check Task View.");
+        CancelCarry(error is TimeoutException or OperationCanceledException ? "move-timeout" : "move-error",
+            "Could not verify the move. Check Task View.");
     }
 
     private void EndCarry()
     {
+        pressedOpening = null;
         if (carry is not { } gesture) return;
         carry = null;
-        gesture.Lifetime.Cancel();
+        if (!gesture.CardDrop) gesture.Lifetime.Cancel();
         gesture.Lifetime.Dispose();
         gesture.Route.Cancel();
         if (!gesture.Started) return;
@@ -379,13 +451,14 @@ public partial class MainWindow
             view.carryOutline = null;
         }
         if (gesture.Owner.chromeWindow.IsMouseCaptured) gesture.Owner.chromeWindow.ReleaseMouseCapture();
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => _ = ResumeAfterCarryAsync(gesture)));
+        int revision = windowPressRevision;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => _ = ResumeAfterCarryAsync(gesture, revision)));
     }
 
-    private async Task ResumeAfterCarryAsync(CarryGesture gesture)
+    private async Task ResumeAfterCarryAsync(CarryGesture gesture, int revision)
     {
         int generation = gesture.Route.Generation;
-        bool Current() => CanObserveDesktops(generation) && !drag.IsPressed && !services.Desktops.Pending &&
+        bool Current() => revision == windowPressRevision && CanObserveDesktops(generation) && !drag.IsPressed && !services.Desktops.Pending &&
             ReferenceEquals(gesture.Route.Current, services.Desktops.DisplaySnapshot);
         if (!Current()) return;
         try
@@ -401,6 +474,7 @@ public partial class MainWindow
             if (!AllThumbs().Any(t => t.Identity == session.Model.Selection))
                 SelectWindow(AllThumbs().FirstOrDefault()?.WindowHandle ?? 0);
             await ObserveOverviewWindowsAsync();
+            if (Current() && gesture.Notice is { } notice) SetCloseStatus(notice);
         }
         catch (Exception error) { if (Current()) AbortOverview(error); }
     }

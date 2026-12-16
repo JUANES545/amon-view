@@ -13,6 +13,7 @@ internal sealed class VerifiedDesktopActions
     internal sealed record Shell(nint Window, uint Pid, long Started);
     private Task<Shell?>? probe;
     private string? probedEpoch;
+    private long nextProbe;
     private readonly object gate = new();
     private Shell? Verified => Volatile.Read(ref probe) is { IsCompletedSuccessfully: true } result ? result.Result : null;
     internal bool AvailableFor(DesktopSnapshot snapshot)
@@ -28,11 +29,15 @@ internal sealed class VerifiedDesktopActions
             if (probe is { IsCompleted: false }) return;
             if (probe != null && probedEpoch == snapshot.Epoch)
             {
-                if (Verified is not { } previous) return;
-                if (GetShellWindow() == previous.Window && GetWindowThreadProcessId(previous.Window, out var pid) != 0 &&
-                    pid == previous.Pid) return;
+                if (Verified is { } previous)
+                {
+                    if (GetShellWindow() == previous.Window && GetWindowThreadProcessId(previous.Window, out var pid) != 0 &&
+                        pid == previous.Pid) return;
+                }
+                else if (Environment.TickCount64 < nextProbe) return;
             }
             probedEpoch = snapshot.Epoch;
+            nextProbe = Environment.TickCount64 + 1000;
             check = probe = Task.Run<Shell?>(() =>
             {
                 try
@@ -51,7 +56,8 @@ internal sealed class VerifiedDesktopActions
         {
             lock (gate)
             {
-                if (probe == check) probe = Task.FromResult<Shell?>(null);
+                // Keep the worker slot until the RPC drains, but never authorize its late result.
+                if (probe == check) probedEpoch = null;
             }
             Trace.TraceWarning("Desktop action probe timed out.");
         }
@@ -228,7 +234,7 @@ internal sealed class VerifiedDesktopActions
     }
 
     internal DesktopChange Dispatch(DesktopSnapshot before, Guid? targetId, Func<bool> origin, CancellationToken cancellation,
-        WindowActivationTarget? window = null, DesktopReorder? reorder = null)
+        WindowActivationTarget? window = null, DesktopReorder? reorder = null, CarrySource? pin = null)
     {
         bool sent = false;
         try
@@ -254,10 +260,12 @@ internal sealed class VerifiedDesktopActions
             if (window is { } selection)
             {
                 if (targetId is not { } destination || destination == current.Active || !current.Ordered.Contains(destination) ||
-                    ResolveMove(manager, current, selection) is not { } source) return DesktopChange.Rejected;
+                    pin != null && (pin.Explorer != shell || pin.Window != selection || pin.Desktop != current.Active || !pin.Unchanged()) ||
+                    ResolveMove(manager, current, selection, pin) is not { } source) return DesktopChange.Rejected;
                 var to = source.Desktops[Array.IndexOf(current.Ordered, destination)];
                 bool StillHere() => Read(manager) is { } latest && current.Matches(latest) && Ready();
-                if (!StillHere()) return DesktopChange.Rejected;
+                if (!StillHere() || pin != null && !pin.Unchanged() || cancellation.IsCancellationRequested)
+                    return DesktopChange.Rejected;
                 sent = true;
                 manager.MoveViewToDesktop(source.View, to);
                 bool Arrived(bool inactive)

@@ -12,7 +12,9 @@ public partial class MainWindow
     private POINT dragPointer;
     private bool checkingDrag;
     private bool verifiedDrag;
+    private bool dragChecked;
     private bool pointerKnown;
+    private bool dragOverStrip;
 
     private async Task CheckDragAsync()
     {
@@ -33,6 +35,8 @@ public partial class MainWindow
                 bool allowed = await check;
                 if (!ReferenceEquals(gesture, dragScale) || Carrying) continue;
                 if (!drag.IsDragging || drag.Target != target || !ReferenceEquals(dragDesktop, snapshot)) return;
+                if (!dragChecked || allowed != verifiedDrag) TraceShortcut(allowed ? "move-source-ready" : "move-source-rejected");
+                dragChecked = true;
                 verifiedDrag = allowed;
                 if (pointerKnown) RenderDragFrame(this, EventArgs.Empty);
                 return;
@@ -135,12 +139,12 @@ public partial class MainWindow
 #if AMON_PRODUCTION
         dragPointer = cursor;
         pointerKnown = true;
+        dragOverStrip = desktop.OverStrip;
         var pointed = DragDestination(cursor);
         foreach (var view in views)
         {
-            var face = view.virtualDesktopStrip?.SetDropTarget(view == pointed ? desktop.Target : null);
-            if (face != null) scale = geometry.Fit(face.ActualWidth * view.currentDpiScale * .56,
-                face.ActualHeight * view.currentDpiScale * .64);
+            var fit = view.virtualDesktopStrip?.UpdateDropPreview(view == pointed ? desktop : default, verifiedDrag, view.currentDpiScale);
+            if (fit.HasValue) scale = Math.Min(.8, geometry.Fit(fit.Value.Width, fit.Value.Height));
         }
         scale = dragScale!.At(System.Diagnostics.Stopwatch.GetElapsedTime(0).TotalMilliseconds, scale, !System.Windows.SystemParameters.HighContrast &&
             settings.AllowsMotion(System.Windows.SystemParameters.ClientAreaAnimation));
@@ -168,6 +172,8 @@ public partial class MainWindow
                 ? views.Count > 1 ? "Move to another display; Esc cancels" : "Only this display is shown; Esc cancels" :
                 valid ? "Release to move here" : "Display already shows 20 windows" : view.IdleMoveStatus;
 #if AMON_PRODUCTION
+            if (inside && desktop.Target.HasValue && !verifiedDrag)
+                view.MoveStatus.Text = !dragChecked ? "Checking window..." : "Windows could not verify this window.";
             if (Carrying)
             {
                 view.DrawCarryOutline(frame);
@@ -184,12 +190,15 @@ public partial class MainWindow
 
     private void CancelDrag()
     {
+        bool wasPressed = drag.IsPressed;
 #if AMON_PRODUCTION
         EndCarry();
         RenderDrag(false);
         dragScale = null;
         verifiedDrag = false;
+        dragChecked = false;
         pointerKnown = false;
+        dragOverStrip = false;
 #endif
         drag.Cancel();
         dragDesktop = null;
@@ -207,7 +216,7 @@ public partial class MainWindow
             view.dragSurface = null;
             view.virtualDesktopStrip?.SetDropTarget(null);
 #endif
-            if (view.monitor != null) view.MoveStatus.Text = view.IdleMoveStatus;
+            if ((wasPressed || hadGhost) && view.monitor != null) view.MoveStatus.Text = view.IdleMoveStatus;
             if (hadGhost && scatterInteraction.IsOpen && !isTransitioning && !isClosing && !movingWindow)
             {
                 if (dragThumb != null && ReferenceEquals(view, dragSource) && !view.animationManager.UpdateThumbnailPosition(dragThumb))

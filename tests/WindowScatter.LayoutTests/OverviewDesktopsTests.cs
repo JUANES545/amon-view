@@ -4,6 +4,70 @@ using Xunit;
 public class OverviewDesktopsTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ButtonUpKeepsItsOriginalProofAndNeverFallsBackToAnUnpinnedMove(bool cancel)
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        var opening = state.PrepareOpening()!;
+        var ticket = (await opening.Read).Snapshot!;
+        var labels = new TaskCompletionSource();
+        var publishing = state.PublishOpeningAsync(opening, Task.FromResult(new DesktopSurfaceLocation(null, true)),
+            () => true, _ => labels.Task, () => labels.Task);
+        Assert.Null(state.DisplaySnapshot);
+        labels.SetResult();
+        Assert.True(await publishing);
+        Assert.Same(ticket, state.DisplaySnapshot);
+        var proof = new TaskCompletionSource();
+        int moves = 0;
+        var drop = state.ChangeAsync(provider.Target, new(7, 8, 9), ticket, 1, () => Task.FromResult(true),
+            async (snapshot, token) =>
+            {
+                await proof.Task.WaitAsync(token);
+                Assert.True(ticket.Matches(snapshot));
+                moves++;
+                provider.Read = Task.FromResult(new DesktopRead(ticket with { Active = provider.Target, Epoch = "next" }, null));
+                return DesktopChange.Confirmed;
+            });
+        Assert.True(state.Pending);
+        Assert.Null(await state.ChangeAsync(provider.Target, new(8, 8, 9), ticket, 1, () => Task.FromResult(true)));
+        if (cancel) state.Close();
+        proof.SetResult();
+        Assert.Equal(cancel ? null : DesktopChange.Confirmed, await drop);
+        Assert.Equal(cancel ? 0 : 1, moves);
+        Assert.Equal(0, provider.Actions);
+    }
+
+    [Theory]
+    [InlineData("ready")]
+    [InlineData("reordered")]
+    [InlineData("closed")]
+    public async Task AQuickDropWaitsForItsOwnFreshReadAfterAPreview(string outcome)
+    {
+        var provider = new TestProvider();
+        var state = new OverviewDesktopState(provider);
+        await state.OpenAsync();
+        var ticket = state.DisplaySnapshot!;
+        provider.Read = Task.FromResult(DesktopRead.ReaderBusy);
+        var move = state.ChangeAsync(provider.Target, new(7, 8, 9), ticket, 1, () => Task.FromResult(true));
+        Assert.True(state.Pending);
+        Assert.Equal(0, provider.Actions);
+        if (outcome == "closed") state.Close();
+        provider.Read = Task.FromResult(new DesktopRead(outcome == "reordered"
+            ? ticket with { Ordered = [provider.Target, provider.Source] } : ticket, null));
+        provider.Completion.SetResult(DesktopChange.Rejected);
+        var result = await move;
+        Assert.Equal(outcome == "ready" ? 1 : 0, provider.Actions);
+        Assert.Equal(outcome switch
+        {
+            "closed" => (DesktopChange?)null,
+            "reordered" => DesktopChange.StaleSelection,
+            _ => DesktopChange.Rejected
+        }, result);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CarryFollowsOnlyTheCurrentTicketWithoutUpgradingUnassignedHosts(bool membership)

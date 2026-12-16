@@ -102,6 +102,13 @@ internal partial class VirtualDesktopStrip : Border
         return next?.Face;
     }
 
+    internal (double Width, double Height)? UpdateDropPreview((bool OverStrip, Guid? Target) hit, bool verified, double dpi)
+    {
+        SetDropTarget(hit.OverStrip && verified ? hit.Target : null);
+        return hit.OverStrip && Placement is { } p
+            ? (p.ImageWidth * dpi * .56, p.ImageHeight * dpi * .64) : null;
+    }
+
     internal IEnumerable<Rect> CloseBounds()
     {
         if (!IsVisible) yield break;

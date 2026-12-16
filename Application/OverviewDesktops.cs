@@ -265,8 +265,10 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
             prepend ? DesktopCapabilities.Prepend : DesktopCapabilities.Create);
 
     internal Task<DesktopChange?> ChangeAsync(Guid target, WindowActivationTarget? window, DesktopSnapshot? displayed = null,
-        IntPtr expectedForeground = default, Func<Task<bool>>? verifyOrigin = null) => RunActionAsync(target, window, displayed,
-            expectedForeground, verifyOrigin, window == null ? DesktopCapabilities.Switch : DesktopCapabilities.Move);
+        IntPtr expectedForeground = default, Func<Task<bool>>? verifyOrigin = null,
+        Func<DesktopSnapshot, CancellationToken, Task<DesktopChange>>? movePressed = null) => RunActionAsync(target, window, displayed,
+            expectedForeground, verifyOrigin, window == null ? DesktopCapabilities.Switch : DesktopCapabilities.Move,
+            movePressed: movePressed);
 
     internal Task<DesktopChange?> ReorderAsync(DesktopSnapshot displayed, DesktopReorder move, IntPtr expectedForeground,
         Func<Task<bool>> verifyOrigin) => expectedForeground == 0 || !move.ValidFor(displayed)
@@ -286,7 +288,8 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
     }
 
     private async Task<DesktopChange?> RunActionAsync(Guid? target, WindowActivationTarget? window, DesktopSnapshot? displayed,
-        IntPtr expectedForeground, Func<Task<bool>>? verifyOrigin, DesktopCapabilities action, DesktopReorder? reorder = null)
+        IntPtr expectedForeground, Func<Task<bool>>? verifyOrigin, DesktopCapabilities action, DesktopReorder? reorder = null,
+        Func<DesktopSnapshot, CancellationToken, Task<DesktopChange>>? movePressed = null)
     {
         if (!Supports(action) ||
             Pending || DisplaySnapshot is not { } snapshot ||
@@ -315,7 +318,7 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
                     return DesktopChange.StaleSelection;
                 }
             }
-            var result = await ConfirmDesktopActionAsync(snapshot, target, version, expectedForeground, action, window, reorder);
+            var result = await ConfirmDesktopActionAsync(snapshot, target, version, expectedForeground, action, window, reorder, movePressed);
             if (version != generation) return null;
             if (result == DesktopChange.Unconfirmed)
                 InvalidateRailAction(snapshot, target, action);
@@ -358,9 +361,18 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
     }
 
     private async Task<DesktopChange?> ConfirmDesktopActionAsync(DesktopSnapshot displayed, Guid? target, int version,
-        IntPtr expectedForeground, DesktopCapabilities action, WindowActivationTarget? window, DesktopReorder? reorder)
+        IntPtr expectedForeground, DesktopCapabilities action, WindowActivationTarget? window, DesktopReorder? reorder,
+        Func<DesktopSnapshot, CancellationToken, Task<DesktopChange>>? movePressed)
     {
         var before = await ReadSnapshotAsync();
+        // A card preview may own the reader at button-up. Wait for a fresh sample, never
+        // use the preview's result as authority or repeat an already dispatched move.
+        for (int attempt = 0; action == DesktopCapabilities.Move && before.Deferred && attempt < 8; attempt++)
+        {
+            await Task.Delay(15);
+            if (version != generation || !ReferenceEquals(displayed, DisplaySnapshot)) return null;
+            before = await ReadSnapshotAsync();
+        }
         if (version != generation) return null;
         if (before.Deferred) return DesktopChange.Rejected;
         if (before.Snapshot is not { } current || !current.Matches(displayed))
@@ -383,7 +395,8 @@ internal sealed class OverviewDesktopState(IOverviewDesktops provider)
                 DesktopCapabilities.Reorder when reorder != null =>
                     await provider.ReorderAsync(current, reorder, cancellation.Token, expectedForeground),
                 DesktopCapabilities.Move when target is { } id && window is { } selection =>
-                    await provider.MoveAsync(current, selection, id, cancellation.Token, expectedForeground),
+                    movePressed != null ? await movePressed(current, cancellation.Token) :
+                        await provider.MoveAsync(current, selection, id, cancellation.Token, expectedForeground),
                 DesktopCapabilities.Close when target is { } id =>
                     await provider.CloseDesktopAsync(current, id, cancellation.Token, expectedForeground),
                 DesktopCapabilities.Switch when target is { } id =>

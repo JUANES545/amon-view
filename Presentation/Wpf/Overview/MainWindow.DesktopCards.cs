@@ -19,7 +19,10 @@ public partial class MainWindow
     private void OnDesktopCardViewportChanged()
     {
 #if AMON_PRODUCTION
-        if (coordinator.drag.IsDragging && !coordinator.Carrying) coordinator.CancelDrag();
+        if (coordinator.drag.IsDragging && !coordinator.Carrying && coordinator.pointerKnown &&
+            coordinator.DragDestination(coordinator.dragPointer) == this &&
+            (coordinator.dragOverStrip || coordinator.VirtualDesktopAt(coordinator.dragPointer).OverStrip))
+            coordinator.CancelCarry("move-viewport-changed", "Move canceled. The desktop cards changed under the pointer.");
 #endif
         cardViewportVersion++;
         ClearDesktopCard();

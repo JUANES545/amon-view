@@ -143,7 +143,7 @@ namespace WindowScatter
             {
                 if (!coordinator.Carrying) return;
                 e.Handled = true;
-                coordinator.CancelDrag();
+                coordinator.CancelCarry("move-new-press", "Move canceled. Another mouse button was pressed.");
             };
             chromeWindow.LostMouseCapture += (_, e) =>
             {
@@ -158,7 +158,7 @@ namespace WindowScatter
                         const int CaptureChanged = 0x0215;
                         if (msg == CaptureChanged && lParam != 0 && lParam != hwnd &&
                             coordinator.carry is { Started: true } gesture && gesture.Owner == this)
-                            coordinator.CancelDrag();
+                            coordinator.CancelCarry("move-native-capture-changed", "Move canceled. Another window took the pointer.");
                         return 0;
                     });
             };
@@ -167,6 +167,10 @@ namespace WindowScatter
             chromeWindow.SizeChanged += (_, e) => LayoutSearchPanel(e.NewSize.Width, e.NewSize.Height);
             chromeWindow.Activated += (_, _) =>
             {
+#if AMON_PRODUCTION
+                if (coordinator.PublishingHeldDesktop && coordinator.dragSource == this)
+                    coordinator.PrepareCarry(this);
+#endif
                 ReconcileRailEnter();
                 coordinator.RefreshResumeOverviewInput();
                 if (coordinator.continuedOverview && services.Desktops.DisplaySnapshot is { } snapshot)

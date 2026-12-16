@@ -670,6 +670,54 @@ public class DesktopButtonTests
         Assert.Null(strip.DropTarget(Center(((DockPanel)strip.Child).Children.OfType<DesktopRailButton>().Single()), snapshot));
     });
 
+    [Theory]
+    [InlineData(5120, 1440, 1)]
+    [InlineData(1920, 720, 1)]
+    [InlineData(1920, 720, 1.5)]
+    public void WholeStripHasOnePreviewSizeButOnlyAnotherVerifiedPictureLightsUp(int width, int height, double dpi)
+        => RunSta(() =>
+        {
+            using var source = new System.Windows.Interop.HwndSource(new("Strip geometry") { WindowStyle = 0 });
+            var host = new Canvas();
+            source.RootVisual = host;
+            var strip = new VirtualDesktopStrip();
+            host.Children.Add(strip);
+            Guid[] ids = [Guid.NewGuid(), Guid.NewGuid()];
+            var snapshot = new DesktopSnapshot(ids, ids[0], "test");
+            strip.Render(snapshot, false, (_, _) => throw new Exception(), true, (_, _) => true,
+                _ => throw new Exception(), prependDesktop: _ => throw new Exception(),
+                closeDesktop: (_, _) => throw new Exception(), reorderDesktop: (_, _, _) => throw new Exception());
+            var p = strip.Layout(width / dpi, height / dpi, (double)width / height, strip.FontScale, 2, true, 0, 12, true);
+            strip.Position(p);
+            host.Measure(new(width / dpi, height / dpi));
+            host.Arrange(new Rect(0, 0, width / dpi, height / dpi));
+            host.UpdateLayout();
+            var tiles = strip.Cards.Children.Cast<DesktopTile>().ToArray();
+            Point Center(FrameworkElement e) => e.TranslatePoint(new(e.ActualWidth / 2, e.ActualHeight / 2), strip);
+            (bool OverStrip, Guid? Target) Hit(Point point) => DesktopRailDrop.At(point.X, point.Y,
+                strip.ActualWidth, strip.ActualHeight, () => snapshot, () => strip.DropTarget(point, snapshot));
+            var target = Hit(Center(tiles[1].Face));
+            Assert.Equal(ids[1], target.Target);
+            var size = strip.UpdateDropPreview(target, false, dpi);
+            Assert.True(size.HasValue && size.Value.Width > 0 && size.Value.Height > 0);
+            Assert.False(tiles[1].IsDropTarget);
+            Assert.Equal(size, strip.UpdateDropPreview(target, true, dpi));
+            Assert.True(tiles[1].IsDropTarget);
+            var controls = ((DockPanel)((Grid)strip.Child).Children[0]).Children.OfType<DesktopRailButton>().ToArray();
+            Assert.Equal(2, controls.Length);
+            foreach (var point in new[] { new Point(1, 1), Center(tiles[0].Face), Center(tiles[1].NameButton),
+                Center(tiles[1].CloseButton!), Center(controls[0]), Center(controls[1]),
+                tiles[0].TranslatePoint(new(tiles[0].ActualWidth + 1, 12), strip) })
+            {
+                var hit = Hit(point);
+                Assert.True(hit.OverStrip);
+                Assert.Null(hit.Target);
+                Assert.Equal(size, strip.UpdateDropPreview(hit, true, dpi));
+                Assert.DoesNotContain(tiles, t => t.IsDropTarget);
+            }
+            Assert.Null(strip.UpdateDropPreview(Hit(new(2, strip.ActualHeight + 1)), true, dpi));
+        });
+
     [Fact]
     public void CloseIsIndependentOfThePictureAndCannotOutliveItsCardOrAliasEdit() => RunSta(() =>
     {

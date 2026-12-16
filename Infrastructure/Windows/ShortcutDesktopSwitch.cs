@@ -145,6 +145,10 @@ internal sealed class ShortcutDesktopSwitch(
         CancellationToken cancellation, IntPtr expectedForeground) =>
         DispatchVerifiedAsync(snapshot, target, cancellation, expectedForeground, window);
 
+    internal Task<DesktopChange> MovePressedAsync(DesktopSnapshot snapshot, VerifiedDesktopActions.CarrySource pin,
+        Guid target, CancellationToken cancellation, IntPtr expectedForeground) =>
+        DispatchVerifiedAsync(snapshot, target, cancellation, expectedForeground, pin.Window, pin: pin);
+
     public Task<DesktopChange> PrependAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground) =>
         DispatchVerifiedAsync(snapshot, null, cancellation, expectedForeground);
 
@@ -155,7 +159,8 @@ internal sealed class ShortcutDesktopSwitch(
         DispatchVerifiedAsync(snapshot, move.Source, cancellation, expectedForeground, reorder: move);
 
     private async Task<DesktopChange> DispatchVerifiedAsync(DesktopSnapshot snapshot, Guid? target, CancellationToken cancellation,
-        IntPtr expectedForeground, WindowActivationTarget? window = null, DesktopReorder? reorder = null)
+        IntPtr expectedForeground, WindowActivationTarget? window = null, DesktopReorder? reorder = null,
+        VerifiedDesktopActions.CarrySource? pin = null)
     {
         var action = reorder != null ? DesktopCapabilities.Reorder : window != null ? DesktopCapabilities.Move :
             target == null ? DesktopCapabilities.Prepend : DesktopCapabilities.Close;
@@ -178,7 +183,7 @@ internal sealed class ShortcutDesktopSwitch(
                     return Volatile.Read(ref permission) == Dispatching && Volatile.Read(ref cleanupFailed) == 0 &&
                         foreground() == expectedForeground && RustWindowActions.amon_window_identity(expectedForeground) == identity;
                 }
-                return shell.Dispatch(snapshot, target, Origin, token, window, reorder);
+                return shell.Dispatch(snapshot, target, Origin, token, window, reorder, pin);
             }
             finally { Volatile.Write(ref permission, Enabled); }
         });

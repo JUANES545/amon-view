@@ -167,7 +167,11 @@ namespace WindowScatter
                     coordinator.drag.Press(thumb.Identity, cursor.X, cursor.Y,
                         GetSystemMetricsForDpi(68, dpi), GetSystemMetricsForDpi(69, dpi));
                     coordinator.dragSource = this;
+#if AMON_PRODUCTION
+                    coordinator.dragDesktop = coordinator.PressedDesktop();
+#else
                     coordinator.dragDesktop = services.Desktops.DisplaySnapshot;
+#endif
                     coordinator.dragThumb = thumb;
                     coordinator.dragCapture = border;
                     coordinator.dragGrabX = Math.Clamp((cursor.X - monitor.Left - thumb.CurrentX) / thumb.CurrentWidth, 0, 1);
@@ -176,6 +180,7 @@ namespace WindowScatter
                         throw new InvalidOperationException("Windows could not capture the drag.");
 #if AMON_PRODUCTION
                     coordinator.PrepareCarry(this);
+                    coordinator.TraceShortcut("move-pressed");
 #endif
                 }
                 catch (Exception ex) { coordinator.CancelDrag(); ReportMoveError(ex); }
@@ -211,13 +216,35 @@ namespace WindowScatter
                 try
                 {
                     var cursor = ReadPointer();
+                    // WPF can coalesce the last mouse move into the release.
+                    if (!coordinator.drag.IsDragging && coordinator.VirtualDesktopAt(cursor).OverStrip &&
+                        coordinator.drag.Move(cursor.X, cursor.Y))
+                        coordinator.StartDragPreview();
                     var desktop = coordinator.drag.IsDragging ? coordinator.VirtualDesktopAt(cursor) : default;
                     var ticket = coordinator.dragDesktop;
+#if AMON_PRODUCTION
+                    var press = coordinator.carry;
+                    if (desktop.Target.HasValue && press != null) press.CardDrop = true;
+#endif
                     var result = coordinator.FinishDrag(cursor);
                     if (result.Dragged)
                     {
+#if AMON_PRODUCTION
+                        if (desktop.Target is { } target)
+                            await coordinator.ChangeVirtualDesktopAsync(target, result.Target, ticket, press: press);
+                        else if (desktop.OverStrip)
+                        {
+                            coordinator.TraceShortcut("move-card-no-target");
+                            coordinator.SetCloseStatus(!coordinator.CanChangeDesktop(DesktopCapabilities.Move)
+                                ? "Windows has not verified desktop moves. Wait for the desktop list to refresh."
+                                : !CurrentVirtualDesktop.IsEligibleCardSource(result.Target)
+                                ? "Windows cannot move this window. Check its privacy and permission settings."
+                                : "Move canceled. Drop on another desktop's picture.");
+                        }
+#else
                         if (desktop.Target is { } target)
                             await coordinator.ChangeVirtualDesktopAsync(target, result.Target, ticket);
+#endif
                         else if (!desktop.OverStrip && !ReferenceEquals(result.Destination, result.Source))
                             await coordinator.MoveWindowAsync(result.Target, result.Source, result.Destination!);
                     }
