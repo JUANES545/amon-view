@@ -21,6 +21,8 @@ Use the regular `MissionView-1.2.2-Setup.exe` for a per-user upgrade. It does no
 3. Choose **Settings → General → Restart as administrator…** and approve the Windows UAC prompt for your current account. This requires a split-token administrator account and interactive UAC. Canceling leaves the standard instance running.
 4. While elevated, use the tray icon for Settings. Choose **Quit**, then open **Amon View (Protected)** from Start to return to standard mode.
 
+If Windows elevates administrators without prompting, the protected edition still starts normally and **Restart as administrator…** stays disabled. Enable UAC notifications in Windows and reopen Amon View to use this option. Amon View never changes Windows policy. A standard account cannot use another account's credentials for this restart.
+
 The elevated session uses your saved window shortcuts, including `F13` on a fresh profile. Settings are read-only. Interactive desktop icons, Explorer file drags, the virtual desktop strip and its local labels, wallpaper file loading, external links and updates are unavailable until you return to standard mode. Administrator rights do not guarantee foreground focus or access to protected windows, exclusive full-screen apps, the lock screen or the secure desktop.
 
 ## Animated walkthroughs

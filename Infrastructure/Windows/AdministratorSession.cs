@@ -9,11 +9,12 @@ using Microsoft.Win32.SafeHandles;
 
 namespace WindowScatter;
 
-internal enum SessionAccess { UserInstall, StandardAccount, CanRestart, Administrator }
+internal enum SessionAccess { UserInstall, StandardAccount, SilentElevation, PolicyUnavailable, CanRestart, Administrator }
 
 internal static class AdministratorSession
 {
     private const string Switch = "--administrator-session";
+    internal const string SilentElevationMessage = "Windows is configured to elevate without prompting. Enable UAC notifications in Windows and reopen Amon View to use this option.";
     private const byte Ready = 1, Commit = 2, Accepted = 3;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
     private static string Marker(string endpoint) => endpoint + ".Administrator";
@@ -39,8 +40,7 @@ internal static class AdministratorSession
             throw new InvalidOperationException("Windows did not start an administrator session.");
         try
         {
-            Access = !ProtectedInstallation.IsRegistered() ? SessionAccess.UserInstall :
-                type == 3 && InteractiveConsentEnabled() ? SessionAccess.CanRestart : SessionAccess.StandardAccount;
+            Access = ProtectedInstallation.IsRegistered() ? ReadConsentPolicy(type) : SessionAccess.UserInstall;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -49,11 +49,30 @@ internal static class AdministratorSession
         }
     }
 
-    private static bool InteractiveConsentEnabled()
+    internal static SessionAccess Classify(int type, object? uac, object? prompt)
     {
-        using var policy = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System");
-        return policy?.GetValue("EnableLUA") is 1 && policy.GetValue("ConsentPromptBehaviorAdmin") is int prompt &&
-            prompt is >= 1 and <= 5;
+        if (type != 3) return SessionAccess.StandardAccount;
+        if (uac is not 1) return SessionAccess.PolicyUnavailable;
+        return prompt switch
+        {
+            0 => SessionAccess.SilentElevation,
+            int value when value is >= 1 and <= 5 => SessionAccess.CanRestart,
+            _ => SessionAccess.PolicyUnavailable
+        };
+    }
+
+    private static SessionAccess ReadConsentPolicy(int type)
+    {
+        try
+        {
+            using var policy = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System");
+            return Classify(type, policy?.GetValue("EnableLUA"), policy?.GetValue("ConsentPromptBehaviorAdmin"));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            Trace.TraceWarning($"Windows consent policy unavailable: 0x{error.HResult:X8}.");
+            return SessionAccess.PolicyUnavailable;
+        }
     }
 
     private static int TokenValue(SafeAccessTokenHandle token, int field)
@@ -106,8 +125,11 @@ internal static class AdministratorSession
     private static Process RequestConsent(nint owner, Guid ticket, CancellationToken stop)
     {
         string executable = ProtectedInstallation.VerifiedExecutable();
-        if (!InteractiveConsentEnabled())
-            throw new InvalidOperationException("Windows must require interactive consent for this session.");
+        using var identity = WindowsIdentity.GetCurrent();
+        var access = ReadConsentPolicy(TokenValue(identity.AccessToken, 18));
+        if (access != SessionAccess.CanRestart)
+            throw new InvalidOperationException(access == SessionAccess.SilentElevation ? SilentElevationMessage :
+                "Windows must require interactive consent for this session.");
         stop.ThrowIfCancellationRequested();
         return Process.Start(new ProcessStartInfo(executable)
         {

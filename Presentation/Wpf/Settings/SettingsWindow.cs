@@ -379,24 +379,28 @@ internal sealed partial class SettingsWindow : Window
 
     private void AddSessionAccess(Panel general, SessionAccess access, Func<nint, CancellationToken, Task>? restart)
     {
-        if (access != SessionAccess.CanRestart || restart == null)
+        bool enabled = access == SessionAccess.CanRestart && restart != null;
+        if (!enabled)
         {
             string text = access switch
             {
                 SessionAccess.Administrator => "Administrator session. Settings are read-only. Desktop icons, file drags, desktop cards, external links and updates are off. Quit from the tray and open Amon View (Protected) from Start to return to standard mode.",
-                SessionAccess.StandardAccount => "Protected installation, standard session. Restarting as administrator requires the same administrator account and an interactive Windows UAC prompt.",
-                _ => "Standard session. To restart as administrator, install and open Amon View (Protected) from Start."
+                SessionAccess.StandardAccount => "Restarting as administrator requires a Windows administrator account running with a standard token. Amon View cannot switch accounts.",
+                SessionAccess.SilentElevation => AdministratorSession.SilentElevationMessage,
+                SessionAccess.UserInstall => "Standard session. To restart as administrator, install and open Amon View (Protected) from Start.",
+                _ => "Amon View could not verify that Windows requires an interactive UAC prompt. Administrator restart is unavailable."
             };
             var status = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 8, 12, 12) };
             general.Children.Add(status);
-            RegisterSearchRow(general, status, "Administrator session", text);
-            return;
+            RegisterSearchRow(general, status, "Restart as administrator", text);
+            if (access is SessionAccess.UserInstall or SessionAccess.Administrator) return;
         }
-        var button = new Button { Content = "Restart as administrator…" };
+        var button = new Button { Content = "Restart as administrator…", IsEnabled = enabled };
         AddPreference(general, "administrator-session", "Protected installation · Standard session", button,
             "Windows will ask for permission for this session only. Settings will be read-only. Quit and reopen from Start to return to standard mode.",
             "administrator run elevated UAC");
         AutomationProperties.SetName(button, "Restart as administrator");
+        if (!enabled || restart == null) return;
         var stop = new CancellationTokenSource();
         Closed += (_, _) => { stop.Cancel(); stop.Dispose(); };
         button.Click += async (_, _) =>

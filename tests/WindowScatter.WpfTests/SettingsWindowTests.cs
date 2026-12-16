@@ -13,6 +13,27 @@ using Xunit;
 public sealed class SettingsWindowTests
 {
     [Fact]
+    public void SilentElevationLeavesTheRestartActionVisibleButDisabledForSplitAdministrators() => RunSta(() =>
+    {
+        var access = AdministratorSession.Classify(3, 1, 0);
+        Assert.Equal(SessionAccess.SilentElevation, access);
+        Assert.Equal(SessionAccess.CanRestart, AdministratorSession.Classify(3, 1, 5));
+        Assert.Equal(SessionAccess.StandardAccount, AdministratorSession.Classify(1, 1, 5));
+        Assert.Equal(SessionAccess.PolicyUnavailable, AdministratorSession.Classify(3, 1, null));
+        Assert.Equal(SessionAccess.PolicyUnavailable, AdministratorSession.Classify(3, 0, 5));
+        var window = new SettingsWindow(new(), _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: access, restart: (_, _) => throw new InvalidOperationException("Unexpected launch"));
+        try
+        {
+            var button = Button(window, "Restart as administrator…");
+            Assert.Equal(Visibility.Visible, button.Visibility);
+            Assert.False(button.IsEnabled);
+            Assert.Contains(Descendants(window).OfType<TextBlock>(), t => t.Text.Contains("without prompting"));
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public void CancelingAdministratorConsentKeepsTheStandardSettingsWindowAndShortcut() => RunSta(() =>
     {
         var source = new AppSettings { Hotkey = "Ctrl+F12", InteractiveDesktopIcons = true };
