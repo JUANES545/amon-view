@@ -510,7 +510,7 @@ internal class VirtualDesktopStrip : Border
 
     internal void ClearLayouts()
     {
-        foreach (var tile in tiles) if (!tile.Face.IsCurrent) tile.Face.SetLayout(null, false);
+        foreach (var tile in tiles) if (!tile.Face.IsCurrent) tile.Face.SetVerified(false, false);
     }
     internal IEnumerable<(Guid Desktop, DesktopRailButton Face)> VisibleLayouts(DesktopSnapshot snapshot)
     {

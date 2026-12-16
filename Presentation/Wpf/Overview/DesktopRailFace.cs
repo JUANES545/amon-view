@@ -89,15 +89,6 @@ internal sealed class DesktopRailButton : RailActionButton
     internal bool Verified { get; private set; }
     internal bool? PreviewEnabled { get; set; }
     private bool verifiedEmpty;
-    private Drawing? layout;
-    internal void SetLayout(Drawing? drawing, bool empty, bool live = false)
-    {
-        if (IsAdd || layout == drawing && verifiedEmpty == empty && Verified == (live || empty || drawing != null)) return;
-        layout = drawing;
-        SetVerified(live || drawing != null || empty, empty);
-        DescribeSource();
-        InvalidateVisual();
-    }
     internal int Scene { get; set; } = -1;
     internal Palette Colors { get; set; } = Green;
     internal bool HighContrast { get; set; } = SystemParameters.HighContrast;
@@ -162,7 +153,6 @@ internal sealed class DesktopRailButton : RailActionButton
         string source = HighContrast ? "Preview unavailable" : PreviewEnabled == false ?
             IsCurrent ? "Show current desktop previews in Settings > Experimental" :
             "Show windows from other desktops in Settings > Experimental" :
-            layout != null ? "Window layout and app icons" :
             Verified ? verifiedEmpty ? "Verified empty desktop" : "Live preview" :
             PreviewEnabled == true ? "Window previews unavailable" :
             wallpaper != null ? "Assigned wallpaper" : "Preview unavailable";
@@ -195,35 +185,34 @@ internal sealed class DesktopRailButton : RailActionButton
             var p = Line(ink, 1.8);
             double x = ActualWidth / 2, y = ActualHeight / 2;
             dc.DrawLine(p, new(x - 7, y), new(x + 7, y)); dc.DrawLine(p, new(x, y - 7), new(x, y + 7));
-            if (hover || focus || hc) Outline(dc, bounds, ink, 1.5, focus);
+            if (hover || focus || hc) Outline(dc, bounds, ink, focus ? 2.5 : 1.5);
             return;
         }
         var aperture = hc ? Rect.Empty : Rect.Inflate(bounds, -2, -2);
         UpdateAperture(aperture);
         dc.DrawRoundedRectangle(hc ? SystemColors.WindowBrush : Backdrop,
             hc ? Line(SystemColors.GrayTextBrush, 1) : null, bounds, 7, 7);
-        if (!hc && layout != null) dc.DrawDrawing(layout);
-        if (hc || !Verified && (wallpaper is null || PreviewEnabled.HasValue))
+        if (hc)
         {
             double scale = Math.Min(1, Math.Min(ActualWidth * .55 / 24, ActualHeight * .55 / 20));
             dc.PushTransform(new TranslateTransform(ActualWidth / 2, ActualHeight / 2));
             dc.PushTransform(new ScaleTransform(scale, scale));
-            bool lit = hover || focus || (Parent is Panel host && (host.IsMouseOver || host.IsKeyboardFocusWithin));
-            foreach (var pen in new[] { Line(hc ? SystemColors.WindowBrush : Colors.Edge, 3.3),
-                Line(hc ? ink : lit ? Colors.Lit : Colors.Ink, 1.5) })
-            {
-                dc.DrawRoundedRectangle(null, pen, new(-9, -6.5, 18, 11), 2, 2);
-                dc.DrawLine(pen, new(-4, 7.5), new(4, 7.5));
-            }
+            var pen = Line(ink, 1.5);
+            dc.DrawRoundedRectangle(null, pen, new(-9, -6.5, 18, 11), 2, 2);
+            dc.DrawLine(pen, new(-4, 7.5), new(4, 7.5));
             dc.Pop(); dc.Pop();
         }
-        if (focus) Outline(dc, bounds, ink, 1.5, true);
+        if (focus)
+        {
+            var cue = new Rect(ActualWidth * .32, ActualHeight - 2, ActualWidth * .36, 2);
+            if (!hc) dc.DrawRoundedRectangle(Colors.Edge, null, Rect.Inflate(cue, 1, 1), 2, 2);
+            dc.DrawRoundedRectangle(hc ? SystemColors.HighlightBrush : ink, null, cue, 1, 1);
+        }
     }
     internal static Pen Line(Brush ink, double width) => new(ink, width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-    internal static void Outline(DrawingContext dc, Rect bounds, Brush ink, double width, bool dashed)
+    internal static void Outline(DrawingContext dc, Rect bounds, Brush ink, double width)
     {
         var pen = Line(ink, width);
-        if (dashed) pen.DashStyle = DashStyles.Dash;
         dc.DrawRoundedRectangle(null, pen, Rect.Inflate(bounds, -width / 2, -width / 2), 8, 8);
     }
     private static Brush ColorBrush(string value)
@@ -273,7 +262,7 @@ internal sealed class DesktopCloseButton : RailActionButton
         dc.DrawEllipse(paper, DesktopRailButton.Line(IsMouseOver ? accent : ink, IsMouseOver ? 2.5 : 1.5), new(14, 14), 12, 12);
         dc.DrawLine(pen, new(9, 9), new(19, 19));
         dc.DrawLine(pen, new(9, 19), new(19, 9));
-        if (IsKeyboardFocused) dc.DrawEllipse(null, new Pen(ink, 1) { DashStyle = DashStyles.Dash }, new(14, 14), 10, 10);
+        if (IsKeyboardFocused) dc.DrawEllipse(null, new Pen(ink, 1.5), new(14, 14), 10, 10);
 #endif
     }
 }
@@ -324,7 +313,7 @@ internal sealed class DesktopTile : Grid
         <ControlTemplate TargetType="Button" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
           <Grid Background="Transparent"><Border Padding="{TemplateBinding Padding}"><ContentPresenter VerticalAlignment="Center"/></Border>
             <Rectangle x:Name="FocusRing" RadiusX="3" RadiusY="3" Margin="1" Stroke="{TemplateBinding Foreground}"
-                       StrokeThickness="1.5" StrokeDashArray="2 2" Visibility="Hidden" IsHitTestVisible="False"/>
+                       StrokeThickness="1.5" Visibility="Hidden" IsHitTestVisible="False"/>
           </Grid>
           <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True">
             <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
@@ -365,7 +354,7 @@ internal sealed class DesktopTile : Grid
             VerticalContentAlignment = VerticalAlignment.Center, Margin = NameButton.Margin, FontSize = caption.FontSize,
             Foreground = caption.Foreground, Background = Face.HighContrast ? SystemColors.WindowBrush : SharedBrushes.Surface,
             BorderBrush = Face.HighContrast ? SystemColors.HighlightBrush : Face.Accent, BorderThickness = new(1),
-            IsUndoEnabled = true, AcceptsReturn = false, AcceptsTab = false };
+            IsUndoEnabled = true, AcceptsReturn = false, AcceptsTab = false, FocusVisualStyle = null };
         AutomationProperties.SetName(editor, $"Local name for {name}");
         SetRow(editor, 1); NameButton.Visibility = Visibility.Collapsed; Children.Add(editor);
         editor.Focus(); editor.SelectAll(); return editor;
@@ -407,11 +396,11 @@ internal sealed class DesktopTile : Grid
         if (IsDropTarget)
         {
             var ink = hc ? SystemColors.HighlightBrush : Face.Colors.Lit;
-            DesktopRailButton.Outline(dc, new Rect(RenderSize), ink, 4, true);
+            DesktopRailButton.Outline(dc, new Rect(RenderSize), ink, 4);
             dc.DrawRoundedRectangle(ink, null, new Rect(ActualWidth * .30, ActualHeight - 5, ActualWidth * .40, 5), 2, 2);
         }
         else if (Face.IsCurrent || IsMouseOver)
-            DesktopRailButton.Outline(dc, new Rect(RenderSize), Face.IsCurrent ? hc ? SystemColors.HighlightBrush : Face.Accent :
-                hc ? SystemColors.WindowTextBrush : DesktopRailButton.Hover, Face.IsCurrent ? 3 : 1.5, false);
+            DesktopRailButton.Outline(dc, new Rect(RenderSize), Face.IsCurrent ? hc ? SystemColors.HighlightBrush : DesktopRailButton.Blue.Accent :
+                hc ? SystemColors.WindowTextBrush : DesktopRailButton.Hover, Face.IsCurrent ? 3 : 1.5);
     }
 }

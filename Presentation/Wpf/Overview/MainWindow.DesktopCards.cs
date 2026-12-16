@@ -30,7 +30,7 @@ public partial class MainWindow
     {
         desktopCardSurface.Dispose();
         verifiedCard = false;
-        virtualDesktopStrip?.ActiveFace?.SetLayout(null, false);
+        virtualDesktopStrip?.ActiveFace?.SetVerified(false, false);
     }
     private void ClearDesktopCard()
     {
@@ -75,7 +75,7 @@ public partial class MainWindow
         {
             if (!surface.IsShowing) continue;
             surface.DiscardIfMoved(CardAperture(face), (face.Parent as DesktopTile)?.CloseBounds());
-            if (!surface.IsShowing) face.SetLayout(null, false);
+            if (!surface.IsShowing) face.SetVerified(false, false);
         }
         if (!settings.ShowLiveDesktopCardPreviews) { ClearActiveCard(); return; }
         var aperture = CardAperture();
@@ -123,6 +123,21 @@ public partial class MainWindow
             Dictionary<IntPtr, int>? rank = null;
             IEnumerable<WindowInfo> BackToFront(WindowInfo[] windows) =>
                 WindowStacking.BackToFront(windows, w => w.Handle, rank ??= WindowStacking.Rank(WindowStacking.Capture()));
+            // Main Overview owns one tile per HWND. Each desktop card shows its intersecting portion instead.
+            IEnumerable<WindowInfo> SourcesFor(MainWindow view)
+            {
+                foreach (var owner in views)
+                foreach (var item in owner.overviewSources)
+                {
+                    if (owner == view) { yield return item; continue; }
+                    if (item.WasMinimized) continue;
+                    int dx = owner.monitor.Left - view.monitor.Left, dy = owner.monitor.Top - view.monitor.Top;
+                    var r = item.OriginalRect;
+                    r.Left += dx; r.Right += dx; r.Top += dy; r.Bottom += dy;
+                    if (r.Right > 0 && r.Bottom > 0 && r.Left < view.monitor.Width && r.Top < view.monitor.Height)
+                        yield return new() { Handle = item.Handle, Identity = item.Identity, OriginalRect = r };
+                }
+            }
             int remaining = MaxCardWindows;
             var candidates = new List<CardBatch>();
 #if AMON_PRODUCTION
@@ -135,10 +150,10 @@ public partial class MainWindow
             {
                 if (!settings.ShowLiveDesktopCardPreviews) break;
                 var aperture = view.CardAperture();
-                var sources = view.overviewSources;
-                if (aperture is { } emptyBounds && sources.Count == 0 && windowEnumerator.LastScanComplete)
+                var sources = SourcesFor(view).ToArray();
+                if (aperture is { } emptyBounds && sources.Length == 0 && windowEnumerator.LastScanComplete)
                 {
-                    candidates.Add(new(view, sources, view.cardViewportVersion, emptyBounds, []));
+                    candidates.Add(new(view, view.overviewSources, view.cardViewportVersion, emptyBounds, []));
                     continue;
                 }
                 if (remaining == 0) { view.ClearActiveCard(); continue; }
@@ -146,7 +161,7 @@ public partial class MainWindow
                     sources, Math.Min(remaining, MaxCardWindowsPerDisplay), BackToFront);
                 if (aperture is not { } bounds || selected.Length == 0) { view.ClearActiveCard(); continue; }
                 view.desktopCardSurface.DiscardIfMoved(aperture, (view.virtualDesktopStrip?.ActiveFace?.Parent as DesktopTile)?.CloseBounds());
-                candidates.Add(new(view, sources, view.cardViewportVersion, bounds, selected));
+                candidates.Add(new(view, view.overviewSources, view.cardViewportVersion, bounds, selected));
                 remaining -= selected.Length;
             }
 #if AMON_PRODUCTION
@@ -156,15 +171,11 @@ public partial class MainWindow
 #endif
             if (candidates.Count == 0 && !hasLayouts) return;
             var ids = candidates.SelectMany(c => c.Selected.Select(s => s.Window)).Distinct().ToArray();
-            var icons = new Dictionary<WindowActivationTarget, System.Windows.Media.ImageSource?>();
             desktopCardBudget = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
             var token = desktopCardBudget.Token;
             var verification = desktopCardVerification = Task.Run(() =>
             {
                 var members = CurrentVirtualDesktop.VerifyCardSources(snapshot.Active, ids);
-                foreach (var id in members)
-                    if (!token.IsCancellationRequested && (GetWindowLong(id.Handle, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) != 0)
-                        icons[id] = MinimizedWindowStrip.ReadPreviewIcon(id.Handle);
 #if AMON_PRODUCTION
                 if (hasLayouts)
                 {
@@ -188,7 +199,7 @@ public partial class MainWindow
                 }
                 candidates.RemoveAll(batch =>
                 {
-                    if (batch.IsCurrent() && ((batch.Sources.Count == 0 && windowEnumerator.LastScanComplete) ||
+                    if (batch.IsCurrent() && ((batch.Selected.Length == 0 && windowEnumerator.LastScanComplete) ||
                         batch.Selected.Any(s => verified.Contains(s.Window)))) return false;
                     batch.View.ClearActiveCard();
                     return true;
@@ -204,10 +215,9 @@ public partial class MainWindow
                     if (view.virtualDesktopStrip?.ActiveFace is not { } face) { view.ClearActiveCard(); continue; }
                     var sources = batch.Selected.Where(w => verified.Contains(w.Window)).ToArray();
                     view.desktopCardSurface.Show(view.chromeHandle, batch.Aperture, view.monitor.Width, view.monitor.Height,
-                        sources, (face.Parent as DesktopTile)?.CloseBounds(),
-                        backdrop: settings.ShowAssignedDesktopWallpapers ? view.desktopCaptureManager.CardBackground() : null);
-                    var drawing = view.desktopCardSurface.Fallback(face, batch.Aperture, view.monitor, sources, icons, false);
-                    face.SetLayout(drawing, batch.Sources.Count == 0, view.desktopCardSurface.HasWindows);
+                        sources, (face.Parent as DesktopTile)?.CloseBounds());
+                    bool empty = batch.Selected.Length == 0 && windowEnumerator.LastScanComplete;
+                    face.SetVerified(empty || view.desktopCardSurface.IsShowing, empty);
                     view.verifiedCard = face.Verified;
                 }
 #if AMON_PRODUCTION
@@ -219,7 +229,7 @@ public partial class MainWindow
                         view.virtualDesktopStrip?.CanApplyWallpapers(snapshot) != true || card.Face.Aperture.IsEmpty)
                     {
                         if (view.otherCardSurfaces.Remove(card.Face, out var old)) old.Dispose();
-                        card.Face.SetLayout(null, false);
+                        card.Face.SetVerified(false, false);
                         continue;
                     }
                     if (!view.otherCardSurfaces.TryGetValue(card.Face, out var surface))

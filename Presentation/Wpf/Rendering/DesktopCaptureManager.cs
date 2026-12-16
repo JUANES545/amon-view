@@ -76,19 +76,6 @@ namespace WindowScatter
             desktopSource = IntPtr.Zero;
         }
 
-        internal (Source Source, RECT Crop)? CardBackground()
-        {
-            var source = CurrentDesktopSource();
-            if (desktopThumbnail == 0 || source.Handle != desktopSource || !source.IsAvailable ||
-                !CurrentVirtualDesktop.IsEligibleCardSource(new(source.Handle, source.Thread, source.Process)) ||
-                !GetWindowRect(source.Handle, out var r) || currentMonitorBounds.Left < r.Left ||
-                currentMonitorBounds.Top < r.Top || currentMonitorBounds.Right > r.Right || currentMonitorBounds.Bottom > r.Bottom ||
-                DwmQueryThumbnailSourceSize(desktopThumbnail, out var size) != 0 ||
-                size.cx != r.Right - r.Left || size.cy != r.Bottom - r.Top) return null;
-            return (source, new RECT { Left = currentMonitorBounds.Left - r.Left, Top = currentMonitorBounds.Top - r.Top,
-                Right = currentMonitorBounds.Right - r.Left, Bottom = currentMonitorBounds.Bottom - r.Top });
-        }
-
         internal DesktopIconSurface IconSurface(DesktopIconSource source)
         {
             if (desktopThumbnail == 0) return DesktopIconSurface.Draw;

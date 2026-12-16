@@ -1,13 +1,12 @@
 #if AMON_PRODUCTION
-using System.Windows.Media;
 using static WindowScatter.Win32Interop;
 
 namespace WindowScatter;
 
-// Keep titles out of this inventory. Icons and frames also serve as the fallback for unavailable DWM sources.
+// Keep titles out of this inventory.
 internal sealed class DesktopWindowLayouts
 {
-    private sealed record Entry(WindowActivationTarget Window, Guid Desktop, RECT Frame, ImageSource? Icon);
+    private sealed record Entry(WindowActivationTarget Window, Guid Desktop, RECT Frame);
     private readonly List<Entry> entries = [];
     private readonly HashSet<Guid> uncertain = [];
     private bool complete = true;
@@ -37,8 +36,7 @@ internal sealed class DesktopWindowLayouts
             if ((long)frame.Right - frame.Left < 100 || (long)frame.Bottom - frame.Top < 100) continue;
             if (WindowEnumerator.EligibleTitle(hwnd, out var failed) == null)
             { if (failed) result.uncertain.Add(desktop); continue; }
-            var icon = MinimizedWindowStrip.ReadPreviewIcon(hwnd);
-            result.entries.Add(new(window, desktop, frame, icon));
+            result.entries.Add(new(window, desktop, frame));
         }
         result.entries.RemoveAll(entry =>
         {
@@ -64,8 +62,8 @@ internal sealed class DesktopWindowLayouts
         if (bounds is { } aperture) surface.Show(owner, aperture, monitor.Width, monitor.Height, sources,
             (face.Parent as DesktopTile)?.CloseBounds(), inactive: true);
         else surface.Dispose();
-        var drawing = surface.Fallback(face, bounds, monitor, sources, frames.ToDictionary(f => f.Window, f => f.Icon), true);
-        face.SetLayout(drawing, complete && !uncertain.Contains(desktop) && frames.Length == 0, surface.HasWindows);
+        bool empty = complete && !uncertain.Contains(desktop) && frames.Length == 0;
+        face.SetVerified(empty || surface.IsShowing, empty);
     }
 }
 #endif

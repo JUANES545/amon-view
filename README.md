@@ -149,7 +149,7 @@ On Windows 11 x64 build `26200.9711`, drag a window preview onto another desktop
 
 Overview reopens on the confirmed destination and keeps the window selected if it can still verify it. Minimized, pinned, elevated, protected or ambiguous windows cannot move this way. If Windows cannot confirm both steps, check [Task View](https://support.microsoft.com/en-us/windows/experience/configure-multiple-desktops-in-windows) before trying again. The window may already have moved. Amon View never repeats the move or switches through intermediate desktops.
 
-A dashed border and a bright bar under the name mark the one desktop that can receive the window. The dragged preview shrinks around your grab point. Move away without releasing to restore its size. With reduced motion or high contrast, the size changes without animation. The solid outline still marks the current desktop.
+A solid blue outline marks the current desktop. A short line under the picture shows keyboard focus. While you drag, a thick solid border and a bright bar below the name mark the destination. The dragged preview shrinks around your grab point. Move away without releasing to restore its size. Reduced motion and high contrast skip the animation.
 
 The right **+** requests a new desktop and lets Windows choose its position. On Windows 11 x64 build `26200.9711`, a second **+** can appear on the left after Amon View verifies the desktop list with Explorer. It creates a desktop, moves only that new desktop to the start of the full list and switches to it. Both buttons stay in place as you scroll.
 
@@ -159,15 +159,15 @@ On the same verified build, use **×** in the upper-left corner of a card to clo
 
 Windows moves open windows to the desktop immediately to the left, or to the right if you close the first desktop. Closing a background desktop keeps you on the current one. Closing the current desktop takes you to that neighbor. If Windows doesn't confirm the result, check Task View before closing another desktop.
 
-Each GUID keeps one of six bundled landscapes across renames and reordering. The hollow monitor watermark means no verified preview is available. An empty, verified eligible window list on the current display shows the landscape without that mark. High contrast uses system colors instead of artwork.
+Each desktop keeps its bundled landscape across renames and reordering. High contrast uses system colors instead of artwork.
 
 In **Settings → Experimental**, **Show current desktop windows** covers only the active card. Turn on **Show windows from other desktops** separately to see their windows too. This option is off by default, including after an update. It can reveal private content on each display without switching desktops.
 
-Windows draws eligible windows in their actual positions without switching desktops or saving screenshots. A window that cannot supply live pixels can appear as an outline with its app icon alongside other live windows. Each card shows up to six windows per display. Amon View omits windows it cannot verify.
+Windows draws eligible windows in their actual positions and stacking order without switching desktops or saving screenshots. A window spanning two displays appears cropped on each display. Each card shows up to six windows per display. If Amon View cannot verify a window or Windows rejects its thumbnail, the card omits it instead of drawing an app icon.
 
 A clipped card, missing desktop or capture permissions, or high contrast can prevent live previews. Window previews pause when Overview loses focus.
 
-Turn on **Show desktop backgrounds** to use the local JPEG or PNG assigned to each desktop. With current desktop previews enabled, the active card can use Windows' live desktop surface cropped to that display. Animated wallpapers appear only if Windows includes them in that surface. Other cards never borrow the active desktop's live background. Missing or unsupported files, remote paths and offline placeholders retain the landscape. Amon View does not save or send wallpaper images.
+Turn on **Show desktop backgrounds** to use the local JPEG or PNG assigned to each desktop. Card backgrounds stay still, even when the main Overview background is animated. Missing or unsupported files, remote paths and offline placeholders retain the landscape. Amon View does not save or send wallpaper images.
 
 For each desktop snapshot, Amon View can retry a busy wallpaper read twice. Confirming which desktop is active has its own timeout and retry budget, so a slow file read does not consume the last chance to confirm its result. If Windows temporarily cannot identify the desktops, Amon View hides the pictures. A matching observation can show previously confirmed pictures again without reopening the files. Changing the wallpaper or the desktop list starts a fresh attempt.
 

@@ -23,7 +23,7 @@ public class DragPreviewGeometryTests
     }
 
     [Fact]
-    public void NativePixelsLeaveTheCloseButtonAndFallbackWindowUncovered()
+    public void NativePixelsLeaveTheCloseButtonAndAdjacentExclusionUncovered()
     {
         var area = Rect(0, 0, 160, 80);
         var button = Rect(-2, -3, 30, 31);
@@ -40,6 +40,21 @@ public class DragPreviewGeometryTests
             Assert.Equal(100 + part.Bottom * 10, mapped.Bottom);
         }
         Assert.Empty(DesktopCardGeometry.Except(area, area));
+    }
+
+    [Fact]
+    public void SpanningDesktopCardKeepsComplementarySourceCropsEvenUnderACloseButton()
+    {
+        var source = Rect(0, 0, 1200, 800);
+        var upperFrame = Rect(100, 750, 600, 400);
+        var lowerFrame = Rect(100, -250, 600, 400);
+        var upper = DesktopCardGeometry.Map(DesktopCardGeometry.Clip(upperFrame, 1600, 1000), upperFrame, source);
+        var lower = DesktopCardGeometry.Map(DesktopCardGeometry.Clip(lowerFrame, 1600, 1000), lowerFrame, source);
+        Assert.Equal(Rect(0, 0, 1200, 500), upper);
+        Assert.Equal(Rect(0, 500, 1200, 300), lower);
+        var target = Rect(10, 0, 60, 15);
+        var visible = Assert.Single(DesktopCardGeometry.Except(target, Rect(0, 0, 30, 30)));
+        Assert.Equal(Rect(400, 500, 800, 300), DesktopCardGeometry.Map(visible, target, lower));
     }
 
     [Theory]

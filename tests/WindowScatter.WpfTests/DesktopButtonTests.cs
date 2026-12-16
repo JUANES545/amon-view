@@ -487,6 +487,24 @@ public class DesktopButtonTests
     });
 
     [Fact]
+    public void DesktopPictureFocusUsesASolidCueWithoutReplacingTheWallpaper() => RunSta(() =>
+    {
+        var face = new DesktopRailButton("Desktop 1", false, false, true) { HighContrast = false, PreviewEnabled = true };
+        var wallpaper = System.Windows.Media.Imaging.BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32,
+            null, new byte[] { 40, 50, 60, 255 }, 4);
+        face.Place(184, 52);
+        face.SetWallpaper(wallpaper);
+        face.Measure(new(184, 52)); face.Arrange(new(0, 0, 184, 52));
+        var drawing = new DrawingGroup();
+        using (var dc = drawing.Open()) face.DrawFace(dc, false, false, true);
+        var shapes = drawing.Children.OfType<GeometryDrawing>().ToArray();
+        Assert.Contains(shapes, s => s.Brush is ImageBrush image && image.ImageSource == wallpaper);
+        Assert.Contains(shapes, s => s.Brush is SolidColorBrush && s.Bounds.Height >= 2 && s.Bounds.Width > 20);
+        Assert.DoesNotContain(shapes, s => s.Pen?.DashStyle.Dashes.Count > 0);
+        Assert.Contains("unavailable", AutomationProperties.GetHelpText(face));
+    });
+
+    [Fact]
     public void OnlyAnotherDesktopPictureAcceptsADropEvenWhenItCannotSwitchByClick() => RunSta(() =>
     {
         using var source = new System.Windows.Interop.HwndSource(new("Drop fixture") { WindowStyle = 0 });
@@ -515,7 +533,7 @@ public class DesktopButtonTests
         Assert.Null(tiles[2].Face.ToolTip);
         strip.DescribePreviewOptions(true, true);
         Assert.Contains("unavailable", AutomationProperties.GetHelpText(tiles[2].Face));
-        tiles[2].Face.SetLayout(null, true);
+        tiles[2].Face.SetVerified(true, true);
         Assert.Contains("empty", AutomationProperties.GetHelpText(tiles[2].Face));
         strip.ClearLayouts();
         Assert.False(tiles[2].Face.Verified);
