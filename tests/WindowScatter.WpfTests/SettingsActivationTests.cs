@@ -1,3 +1,6 @@
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using WindowScatter;
 using Xunit;
 
@@ -72,8 +75,15 @@ public class SettingsActivationTests
     public async Task AdministratorHandoffRequiresAnExplicitCommitFromTheVerifiedParent(byte reply)
     {
         var name = $"MissionView.Fixture.{Guid.NewGuid():N}";
-        using var parent = new System.IO.Pipes.NamedPipeServerStream(name, System.IO.Pipes.PipeDirection.InOut, 1,
-            System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
+        // A hosted runner's default owner can be Administrators. Model the standard parent's user-owned pipe.
+        using var identity = WindowsIdentity.GetCurrent();
+        var user = Assert.IsType<SecurityIdentifier>(identity.User);
+        var security = new PipeSecurity();
+        security.SetOwner(user);
+        security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
+        using var parent = NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
+        Assert.Equal(user, parent.GetAccessControl().GetOwner(typeof(SecurityIdentifier)));
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var child = AdministratorSession.ConfirmAsync(name, Environment.ProcessId);
         await parent.WaitForConnectionAsync(stop.Token);
