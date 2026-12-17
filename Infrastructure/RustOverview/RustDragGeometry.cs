@@ -27,15 +27,21 @@ internal sealed class RustDragGeometry
         fragments = new Fragment[count];
     }
     internal int Count => surfaces.Length;
+    internal double Fit(double width, double height) =>
+        Math.Min(1, Math.Min(width / gesture.Width, height / gesture.Height));
     internal void SetSurface(int i, PhysicalWindowRect monitor, (int Width, int Height) source) =>
         surfaces[i] = new(monitor, source.Width, source.Height);
 
-    internal unsafe int Frame(int x, int y, out PhysicalWindowRect image)
+    internal unsafe int Frame(int x, int y, out PhysicalWindowRect image, double scale = 1)
     {
+        var frame = gesture;
+        if (scale != 1)
+            Check(amon_drag_begin(gesture.Width * scale, gesture.Height * scale, int.MaxValue, int.MaxValue,
+                (double)gesture.GrabX / gesture.Width, (double)gesture.GrabY / gesture.Height, out frame));
         fixed (Surface* s = surfaces)
         fixed (Fragment* f = fragments)
         {
-            Check(amon_drag_frame(gesture, x, y, s, surfaces.Length, f, out image, out int destination));
+            Check(amon_drag_frame(frame, x, y, s, surfaces.Length, f, out image, out int destination));
             return destination;
         }
     }

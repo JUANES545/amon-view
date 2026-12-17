@@ -12,27 +12,55 @@ public sealed class ProductionPreferencesTests : IDisposable
     private JsonSettingsStore Store => new(root.FullName);
 
     [Fact]
+    public void ReadOnlySessionNeverSeedsMigratesOrOverwritesTheProfile()
+    {
+        var readOnly = new JsonSettingsStore(root.FullName, readOnly: true);
+        Assert.Equal("F13", readOnly.Load().Hotkey);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(Canonical)));
+        Directory.CreateDirectory(Path.GetDirectoryName(Old)!);
+        File.WriteAllText(Old, """{"Hotkey":"Ctrl+F12"}""");
+        Assert.Throws<IOException>(() => readOnly.Load());
+        Assert.False(File.Exists(Canonical));
+        File.WriteAllText(Canonical, """{"Hotkey":"F13","InteractiveDesktopIcons":true}""");
+        byte[] before = File.ReadAllBytes(Canonical);
+        var settings = readOnly.Load();
+        Assert.Equal("F13", settings.Hotkey);
+        settings.InteractiveDesktopIcons = false;
+        Assert.Throws<UnauthorizedAccessException>(() => readOnly.Save(settings));
+        Assert.Equal(before, File.ReadAllBytes(Canonical));
+    }
+
+    [Fact]
     public void FreshProductionProfileUsesF13ButUpdatingKeepsTheSavedTaskViewBinding()
     {
         Assert.Equal("F13", Store.Load().Hotkey);
-        File.WriteAllText(Canonical, """{"Hotkey":"Win+Tab","EnableVirtualDesktopStrip":true}""");
+        File.WriteAllText(Canonical, """{"Hotkey":"Win+Tab","EnableVirtualDesktopStrip":true,"ShowLiveDesktopCardPreviews":true}""");
         var original = File.ReadAllBytes(Canonical);
         var updated = Store.Load();
         Assert.Equal("Win+Tab", updated.Hotkey);
         Assert.True(updated.EnableVirtualDesktopStrip);
+        Assert.True(updated.ShowLiveDesktopCardPreviews);
+        Assert.False(updated.ShowOtherDesktopPreviews);
+        Assert.False(updated.InteractiveDesktopIcons);
         Assert.Equal(original, File.ReadAllBytes(Canonical));
+        updated.InteractiveDesktopIcons = true;
+        updated.ShowOtherDesktopPreviews = true;
+        Store.Save(updated);
+        Assert.True(Store.Load().InteractiveDesktopIcons);
+        Assert.True(Store.Load().ShowOtherDesktopPreviews);
     }
 
     [Fact]
     public void ImportKeepsTheOldFileAndDoesNotTransferPermissionForSystemActions()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Old)!);
-        File.WriteAllText(Old, """{"Hotkey":"Ctrl+F12","RunOnStartup":true,"InstallUpdatesAutomatically":true}""", Encoding.Unicode);
+        File.WriteAllText(Old, """{"Hotkey":"Ctrl+F12","RunOnStartup":true,"InstallUpdatesAutomatically":true,"InteractiveDesktopIcons":true}""", Encoding.Unicode);
         byte[] before = File.ReadAllBytes(Old);
         var imported = Store.Load();
         Assert.Equal("Ctrl+F12", imported.Hotkey);
         Assert.False(imported.RunOnStartup);
         Assert.False(imported.InstallUpdatesAutomatically);
+        Assert.False(imported.InteractiveDesktopIcons);
         Assert.Equal(before, File.ReadAllBytes(Old));
         File.WriteAllText(Old, "{");
         Assert.Equal(imported.Hotkey, Store.Load().Hotkey);

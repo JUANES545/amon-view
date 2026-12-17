@@ -42,6 +42,7 @@ public partial class MainWindow
         try
         {
             coordinator.windowClose.Request(thumb.Identity);
+            coordinator.InvalidateDesktopCards();
             thumb.SuppressSelectionOutlineForClose();
             coordinator.TraceClosePhase("request-queued");
             if (thumb.CloseButton?.IsKeyboardFocused == true)
@@ -72,7 +73,8 @@ public partial class MainWindow
     }
 
     private bool CanReconcileOverviewWindows => scatterInteraction.IsOpen && !isClosing &&
-        !isScatterActive && !isTransitioning && !AnyAnimating && !movingWindow && !drag.IsPressed &&
+        !isScatterActive && !isTransitioning && !AnyAnimating && !movingWindow && !drag.IsPressed && !iconGesture.IsPressed &&
+        iconCommand is not { IsCancellationRequested: false } &&
         !(desktopChromeReady && settings.EnableVirtualDesktopStrip && DesktopGestureArmed) &&
         !navigationPending && fileDrag == null && !services.Desktops.Pending &&
         !views.Any(v => v.animationManager.IsPreviewAnimating || v.openMoveMenus.Count != 0);
@@ -80,6 +82,35 @@ public partial class MainWindow
     private async Task ObserveOverviewWindowsAsync()
     {
         if (!scatterInteraction.IsOpen || isClosing) { StopWindowObservation(); return; }
+#if AMON_PRODUCTION
+        if (Carrying) { await ObserveCarryAsync(); return; }
+#endif
+        RefreshDesktopIcons();
+        if (views.FirstOrDefault(v => v.virtualDesktopStrip?.ReorderBusy == true) is { } origin)
+        {
+            var strip = origin.virtualDesktopStrip!;
+            if (!CanReorderDesktop(origin)) { strip.CancelReorder(); return; }
+            if (desktopObservationPending) return;
+            desktopObservationPending = true;
+            var ticket = services.Desktops.DisplaySnapshot;
+            try
+            {
+                var read = await services.Desktops.ObserveAsync();
+                if (ReferenceEquals(ticket, services.Desktops.DisplaySnapshot) && !read.Deferred &&
+                    (read.Snapshot == null || ticket?.Matches(read.Snapshot) != true || !CanReorderDesktop(origin)))
+                    strip.CancelReorder();
+            }
+            finally { desktopObservationPending = false; }
+            return;
+        }
+        if (drag.IsDragging && dragDesktop is { } snapshot)
+        {
+#if AMON_PRODUCTION
+            _ = CheckDragAsync();
+#endif
+            _ = RefreshCardContentAsync(scatterInteraction.Generation, snapshot);
+            return;
+        }
         if (windowRefreshQueued || !CanReconcileOverviewWindows) return;
         try
         {
@@ -127,6 +158,15 @@ public partial class MainWindow
     {
         try
         {
+#if AMON_PRODUCTION
+            if (gridWithdrawn)
+            {
+                if (!EnsureTopology()) return;
+                RebuildCarryGrid();
+                SelectWindow(AllThumbs().FirstOrDefault()?.WindowHandle ?? 0);
+                return;
+            }
+#endif
             var previousDiagnostics = (appExposeRequest?.UnidentifiedWindows, appExposeRequest?.WindowsOverLimit);
             var names = views.SelectMany(v => v.overviewSources).ToDictionary(w => w.Identity, w => w.ApplicationName);
             var windows = EnumerateOverviewWindows(names);
@@ -192,6 +232,9 @@ public partial class MainWindow
 
     private void StopWindowObservation()
     {
+#if AMON_PRODUCTION
+        coordinator.gridWithdrawn = false;
+#endif
         coordinator.windowObservationTimer?.Stop();
         coordinator.windowClose.EndSession();
         coordinator.confirmedCloseAwaitingRefresh = false;

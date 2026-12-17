@@ -87,6 +87,29 @@ test('public releases require explicit approval and an empty blocker list', () =
   assert.doesNotThrow(() => assertReleaseReady({ publicReleaseApproved: true, blockers: [] }));
 });
 
+test('protected candidates cannot pass as public per-user assets', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'missionview-protected-test-'));
+  const plan = { version: '1.2.2', sha };
+  const names = expectedAssets(plan.version);
+  names[1] = 'MissionView-1.2.2-Protected-Setup.exe';
+  try {
+    fs.writeFileSync(path.join(directory, names[0]), 'zip fixture');
+    fs.writeFileSync(path.join(directory, names[1]), 'protected setup fixture');
+    fs.writeFileSync(path.join(directory, names[2]), JSON.stringify({
+      version: plan.version, sourceSha: sha, runtime: 'win-x64', selfContained: true, installScope: 'protected-machine'
+    }));
+    fs.writeFileSync(path.join(directory, names[3]), names.slice(0, -1).map(name =>
+      `${crypto.createHash('sha256').update(fs.readFileSync(path.join(directory, name))).digest('hex')}  ${name}`
+    ).join('\n') + '\n');
+    assert.doesNotThrow(() => validateAssets(directory, plan, true));
+    assert.throws(() => validateAssets(directory, plan));
+    fs.renameSync(path.join(directory, names[1]), path.join(directory, expectedAssets(plan.version)[1]));
+    assert.throws(() => validateAssets(directory, plan), /manifest/);
+  } finally {
+    fs.rmSync(directory, { recursive: true });
+  }
+});
+
 test('release assets reject tampering, traversal, extra files and mismatched source', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'missionview-release-test-'));
   const plan = planRelease([{ name: 'v0.1.9', sha: otherSha }], sha, '0.2.0');

@@ -14,6 +14,7 @@ namespace WindowScatter
         public bool IsOpen => sessionOpen;
         internal event Action? SessionEnded;
         public WindowActivationTarget PreviousWindow => previousWindow;
+        internal void ForgetPreviousWindow() => previousWindow = default;
         public IReadOnlySet<IntPtr> Surfaces => surfaces;
         public void RegisterSurface(IntPtr handle) { if (handle != IntPtr.Zero) surfaces.Add(handle); }
         public void UnregisterSurface(IntPtr handle) => surfaces.Remove(handle);

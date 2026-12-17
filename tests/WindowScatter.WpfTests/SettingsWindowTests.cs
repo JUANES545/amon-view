@@ -12,6 +12,138 @@ using Xunit;
 [Collection("Settings window")]
 public sealed class SettingsWindowTests
 {
+    [Fact]
+    public void AdministratorConfirmationDefaultsToCancelAndIgnoresProgrammaticClicks() => RunSta(() =>
+    {
+        var dialog = new AdministratorConsent { ShowActivated = false, ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -30000 };
+        try
+        {
+            dialog.Show();
+            var cancel = Button(dialog, "Cancel");
+            Assert.True(cancel.IsDefault && cancel.IsCancel);
+            var allow = Button(dialog, "Run as administrator for this session");
+            Assert.False(allow.IsDefault);
+            allow.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.True(dialog.IsVisible);
+            Assert.Contains(Descendants(dialog).OfType<TextBlock>(), t => t.Text.Contains("could not verify your input"));
+            cancel.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.False(dialog.IsVisible);
+        }
+        finally { dialog.Close(); }
+    });
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
+    public void AdministratorActionReflectsProtectedPolicy(int policy, bool enabled) => RunSta(() =>
+    {
+        var access = AdministratorSession.Classify(3, 1, policy);
+        var window = new SettingsWindow(new(), _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: access, restart: (_, _) => throw new InvalidOperationException("Unexpected launch"));
+        try
+        {
+            var button = Button(window, "Restart as administrator…");
+            Assert.Equal(Visibility.Visible, button.Visibility);
+            Assert.Equal(enabled, button.IsEnabled);
+            Assert.Equal("Restart as administrator", AutomationProperties.GetName(button));
+            if (policy == 0) Assert.Contains("confirm", AutomationProperties.GetHelpText(button));
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void UserEditionShowsAdministratorSetupWithoutRequestingElevation() => RunSta(() =>
+    {
+        int launches = 0;
+        var window = new SettingsWindow(new(), _ => false, new TextBlock(), () => true,
+            access: SessionAccess.UserInstall, restart: (_, _) => { launches++; return Task.CompletedTask; });
+        try
+        {
+            var action = Button(window, "Protected setup steps");
+            Assert.True(action.IsEnabled);
+            action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Equal(0, launches);
+            Assert.Contains(Descendants(window).OfType<TextBlock>(), t => t.Visibility == Visibility.Visible &&
+                t.Text.Contains("Protected-Setup.exe") && t.Text.Contains("Start with Windows") &&
+                t.Text.Contains("in place") && !t.Text.Contains("Uninstall"));
+        }
+        finally { window.Close(); }
+    });
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void CancelingAdministratorConsentKeepsTheStandardSettingsWindowAndShortcut(int policy) => RunSta(() =>
+    {
+        var source = new AppSettings { Hotkey = "Ctrl+F12", InteractiveDesktopIcons = true };
+        int requests = 0;
+        var window = new SettingsWindow(source, _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: AdministratorSession.Classify(3, 1, policy), restart: (_, _) =>
+            {
+                requests++;
+                throw new System.ComponentModel.Win32Exception(1223);
+            })
+        { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -30000 };
+        try
+        {
+            window.Show();
+            Assert.Equal(0, requests);
+            var action = Button(window, "Restart as administrator…");
+            action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.True(window.IsVisible);
+            Assert.True(action.IsEnabled);
+            Assert.Equal(1, requests);
+            Assert.Equal("Ctrl+F12", source.Hotkey);
+            Assert.True(source.InteractiveDesktopIcons);
+            Assert.Contains(Descendants(window).OfType<TextBlock>(), text => text.Text.StartsWith("Restart canceled."));
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void AdministratorSettingsAreReadOnlyAndHaveNoLaunchLinks() => RunSta(() =>
+    {
+        var window = new SettingsWindow(new(), _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: SessionAccess.Administrator);
+        try
+        {
+            Assert.False(Check(window, "Interactive desktop icons").IsEnabled);
+            Assert.False(Button(window, "Reset settings").IsEnabled);
+            Assert.Empty(Descendants(window).OfType<System.Windows.Documents.Hyperlink>());
+            Assert.DoesNotContain(Descendants(window).OfType<Button>(), b => Equals(b.Content, "Restart as administrator…"));
+            Assert.Contains(Descendants(window).OfType<TextBlock>(), text => text.Text.Contains("Settings are read-only"));
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void DesktopIconOptInRevertsOnFailedSaveAndPersistsOnRetry() => RunSta(() =>
+    {
+        var source = new AppSettings();
+        int attempts = 0;
+        var window = new SettingsWindow(source, candidate =>
+        {
+            if (++attempts == 1) return false;
+            source.CopyFrom(candidate);
+            return true;
+        }, new TextBlock(), () => true);
+        try
+        {
+            var box = Descendants(window).OfType<CheckBox>().Single(b => Equals(b.Content, "Interactive desktop icons"));
+            Assert.False(box.IsChecked);
+            box.IsChecked = true;
+            Assert.False(box.IsChecked);
+            Assert.False(source.InteractiveDesktopIcons);
+            box.IsChecked = true;
+            Assert.True(source.InteractiveDesktopIcons);
+            Assert.False(source.EnableVirtualDesktopStrip);
+            Assert.Equal(2, attempts);
+        }
+        finally { window.Close(); }
+    });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

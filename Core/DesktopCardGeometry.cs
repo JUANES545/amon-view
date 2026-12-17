@@ -14,6 +14,29 @@ internal sealed record DesktopCardRequest(PhysicalWindowRect Bounds, (WindowActi
 
 internal static class DesktopCardGeometry
 {
+    // DWM does not clip thumbnails to a destination window region. Split around WPF content above them.
+    internal static IEnumerable<PhysicalWindowRect> Except(PhysicalWindowRect rect, PhysicalWindowRect hole)
+    {
+        int l = Math.Max(rect.Left, hole.Left), r = Math.Min(rect.Right, hole.Right);
+        int t = Math.Max(rect.Top, hole.Top), b = Math.Min(rect.Bottom, hole.Bottom);
+        if (l >= r || t >= b) { yield return rect; yield break; }
+        if (rect.Top < t) yield return new() { Left = rect.Left, Right = rect.Right, Top = rect.Top, Bottom = t };
+        if (rect.Bottom > b) yield return new() { Left = rect.Left, Right = rect.Right, Top = b, Bottom = rect.Bottom };
+        if (rect.Left < l) yield return new() { Left = rect.Left, Right = l, Top = t, Bottom = b };
+        if (rect.Right > r) yield return new() { Left = r, Right = rect.Right, Top = t, Bottom = b };
+    }
+
+    internal static PhysicalWindowRect Map(PhysicalWindowRect part, PhysicalWindowRect whole, PhysicalWindowRect source)
+    {
+        int X(int x) => source.Left + (int)Math.Round((double)(x - whole.Left) * (source.Right - source.Left) / (whole.Right - whole.Left));
+        int Y(int y) => source.Top + (int)Math.Round((double)(y - whole.Top) * (source.Bottom - source.Top) / (whole.Bottom - whole.Top));
+        return new() { Left = X(part.Left), Top = Y(part.Top), Right = X(part.Right), Bottom = Y(part.Bottom) };
+    }
+
+    internal static PhysicalWindowRect Clip(PhysicalWindowRect frame, int width, int height) =>
+        new() { Left = Math.Max(0, frame.Left), Right = Math.Min(width, frame.Right),
+            Top = Math.Max(0, frame.Top), Bottom = Math.Min(height, frame.Bottom) };
+
     internal static PhysicalWindowRect? PixelBounds(double left, double top, double right, double bottom)
     {
         left = Math.Ceiling(left); top = Math.Ceiling(top);
@@ -30,7 +53,8 @@ internal static class DesktopCardGeometry
         if (aperture is not { } a || limit <= 0) return [];
         var candidates = sources.Where(w => !w.WasMinimized && w.Handle != 0 && w.Identity.Handle == w.Handle &&
             w.Identity.ThreadId != 0 && w.Identity.ProcessId != 0 &&
-            Project(w.OriginalRect, monitorWidth, monitorHeight, a.Right - a.Left, a.Bottom - a.Top).HasValue).ToArray();
+            Project(Clip(w.OriginalRect, monitorWidth, monitorHeight), monitorWidth, monitorHeight,
+                a.Right - a.Left, a.Bottom - a.Top).HasValue).ToArray();
         return (candidates.Length > 1 ? backToFront(candidates) : candidates)
             .TakeLast(limit).Select(w => (w.Identity, w.OriginalRect)).ToArray();
     }

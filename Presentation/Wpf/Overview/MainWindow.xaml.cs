@@ -21,7 +21,13 @@ namespace WindowScatter
         private HotCornerManager hotCornerManager = null!;
         private DesktopCaptureManager desktopCaptureManager = null!;
         private readonly BackdropCache<DesktopCaptureManager.Source> desktopBackdrop = new(DesktopCaptureManager.FindDesktopSource);
-        private readonly BackdropCache<System.Windows.Media.Imaging.BitmapSource?> wallpaperBackdrop = new(WallpaperManager.LoadWallpaper);
+        private readonly BackdropCache<System.Windows.Media.Imaging.BitmapSource?> wallpaperBackdrop =
+            new(() => IsAdministratorSession ? null : WallpaperManager.LoadWallpaper());
+#if AMON_PRODUCTION
+        private static bool IsAdministratorSession => AdministratorSession.Elevated;
+#else
+        private static bool IsAdministratorSession => false;
+#endif
 
         private List<WindowThumb> windowThumbs = new List<WindowThumb>();
         private readonly MainWindow coordinator;
@@ -130,12 +136,45 @@ namespace WindowScatter
             PreviewMouseDown += DesktopEditPointerDown;
             chromeWindow.PreviewMouseUp += DesktopEditPointerUp;
             PreviewMouseUp += DesktopEditPointerUp;
+#if AMON_PRODUCTION
+            chromeWindow.PreviewMouseMove += CarryMouseMove;
+            chromeWindow.PreviewMouseUp += CarryMouseUp;
+            chromeWindow.PreviewMouseDown += (_, e) =>
+            {
+                if (!coordinator.Carrying) return;
+                e.Handled = true;
+                coordinator.CancelCarry("move-new-press", "Move canceled. Another mouse button was pressed.");
+            };
+            chromeWindow.LostMouseCapture += (_, e) =>
+            {
+                if (ReferenceEquals(e.OriginalSource, chromeWindow)) coordinator.CarryCaptureLost(this);
+            };
+            chromeWindow.SourceInitialized += (_, _) =>
+            {
+                // WPF can report a null Mouse.Captured even when another HWND took Win32 capture.
+                if (PresentationSource.FromVisual(chromeWindow) is HwndSource source)
+                    source.AddHook((nint hwnd, int msg, nint wParam, nint lParam, ref bool handled) =>
+                    {
+                        const int CaptureChanged = 0x0215;
+                        if (msg == CaptureChanged && lParam != 0 && lParam != hwnd &&
+                            coordinator.carry is { Started: true } gesture && gesture.Owner == this)
+                            coordinator.CancelCarry("move-native-capture-changed", "Move canceled. Another window took the pointer.");
+                        return 0;
+                    });
+            };
+#endif
             SearchPanel.SizeChanged += (_, _) => LayoutVirtualDesktopStrip(chromeWindow.ActualWidth);
             chromeWindow.SizeChanged += (_, e) => LayoutSearchPanel(e.NewSize.Width, e.NewSize.Height);
             chromeWindow.Activated += (_, _) =>
             {
+#if AMON_PRODUCTION
+                if (coordinator.PublishingHeldDesktop && coordinator.dragSource == this)
+                    coordinator.PrepareCarry(this);
+#endif
                 ReconcileRailEnter();
                 coordinator.RefreshResumeOverviewInput();
+                if (coordinator.continuedOverview && services.Desktops.DisplaySnapshot is { } snapshot)
+                    _ = coordinator.RefreshCardContentAsync(scatterInteraction.Generation, snapshot);
                 if (!CanUseSearch || coordinator.searchInputView == this) return;
                 SetSearchInputView();
                 SearchBox.Focus();
@@ -147,6 +186,9 @@ namespace WindowScatter
             Activated += (_, _) => ReconcileRailEnter();
             chromeWindow.Deactivated += (_, _) =>
             {
+#if AMON_PRODUCTION
+                coordinator.CarryFocusLost(this);
+#endif
                 railFocusRevision++;
                 virtualDesktopStrip?.RevokeQueuedInput();
                 desktopEnter.Disarm();
@@ -155,8 +197,12 @@ namespace WindowScatter
                     coordinator.RefreshResumeOverviewInput();
                     if (!scatterInteraction.IsOwnWindow(GetForegroundWindow()))
                     {
+                        coordinator.InvalidateDesktopIcons();
                         coordinator.InvalidateDesktopCards();
-                        coordinator.CancelDrag();
+#if AMON_PRODUCTION
+                        if (!coordinator.AwaitingCarryFocus)
+#endif
+                            coordinator.CancelDrag();
                         foreach (var view in views) view.ResetPreview();
                         if (!services.Desktops.Pending) coordinator.TryExposeCloseAttention();
                     }
@@ -173,12 +219,13 @@ namespace WindowScatter
             IsVisibleChanged += (_, _) => { if (!IsVisible && !chromeClosed) chromeWindow.Hide(); };
 
             settings = services.Settings;
+            ConfigureDesktopIconInput();
 
             // Covers the plain .exe release too: registry follows settings (#15).
             if (IsCoordinator)
             {
 #if !RUST_HYBRID_UI || AMON_PRODUCTION
-                try { StartupRegistration.Apply(settings.RunOnStartup); }
+                try { if (!IsAdministratorSession) StartupRegistration.Apply(settings.RunOnStartup); }
                 catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException
                     or System.Security.SecurityException or InvalidOperationException)
                 {
@@ -248,7 +295,11 @@ namespace WindowScatter
             scatterInteraction.RegisterSurface(chromeHandle);
             windowEnumerator = new WindowEnumerator(scatterInteraction.IsOwnWindow);
 
-            if (IsCoordinator) wallpaperBackdrop.Warm();
+            if (IsCoordinator)
+            {
+                desktopBackdrop.Warm();
+                wallpaperBackdrop.Warm();
+            }
 
         }
 
@@ -305,6 +356,10 @@ namespace WindowScatter
             }
             if (msg is WM_DISPLAYCHANGE or WM_DPICHANGED)
             {
+#if AMON_PRODUCTION
+                if (coordinator.Carrying) coordinator.CancelDrag();
+#endif
+                coordinator.InvalidateDesktopIcons();
                 coordinator.CancelDesktopEdit();
                 OnDesktopCardViewportChanged();
             }
@@ -314,6 +369,8 @@ namespace WindowScatter
                 coordinator.QueueTopologyCancellation();
             if (msg == WM_SETTINGCHANGE && IsCoordinator)
             {
+                InvalidateDesktopIcons();
+                InvalidateDesktopCards();
                 InvalidateDesktopWallpapers();
                 wallpaperBackdrop.Invalidate();
                 wallpaperBackdrop.Warm();
@@ -441,7 +498,7 @@ namespace WindowScatter
                 else if (fileDragAtPress != null) ConfirmFileDrag(fileDragAtPress, hover, primaryHeld);
                 else if (primaryHeld)
                 {
-                    if (!wasOpen && IsFileDragButtonDown() && !desktopToggle.RestorePending)
+                    if (!IsAdministratorSession && !wasOpen && IsFileDragButtonDown() && !desktopToggle.RestorePending)
                         await ToggleScatterAsync(openingWithFileDrag: true, systemTabOrigin: origin);
                 }
                 else if (fileDrag == null) await ToggleScatterAsync(systemTabOrigin: origin);
@@ -474,7 +531,12 @@ namespace WindowScatter
                         updatingShortcuts || shortcutsSuspended || desktopCardsLocked ? null : overviewHotkeys, injected,
                         key == VK_TAB ? CanHandleExactSystemTab : null, key == VK_TAB ? TryMaskWinTab : null,
                         hadDesktopRequest || desktopToggle.InFlight ? RoutePendingDesktop : null, OrdinaryOpeningContext,
-                        ShortcutTraceEnabled ? app => TraceShortcut("hook-physical", app ? "app" : "overview") : null, HookShortcutAllowed);
+                        ShortcutTraceEnabled ? app => TraceShortcut("hook-physical", app ? "app" : "overview") : null, HookShortcutAllowed
+#if AMON_PRODUCTION
+                        , carry: drag.IsPressed && !updatingShortcuts && !shortcutsSuspended ? QueueCarry : null,
+                        cancelCarry: Carrying ? QueueCarryCancel : null
+#endif
+                        );
                     // A real, unhandled Win+D hands the desktop back to Windows. Do not mask or replay it.
                     if (hadDesktopRequest) desktopToggle.ObservePassedStroke(input, key, down, injected, recording);
                     if (hadDesktopRequest && !desktopToggle.RestorePending)
@@ -502,7 +564,7 @@ namespace WindowScatter
                     if (input.Suppress)
                     {
                         bool primaryHeld = !input.AppExpose && input.Activate && !drag.IsPressed && IsFileDragButtonDown();
-                        bool enteringFileDrag = primaryHeld && !scatterInteraction.IsOpen && overviewHotkeys?.NormalRegistered == true;
+                        bool enteringFileDrag = !IsAdministratorSession && primaryHeld && !scatterInteraction.IsOpen && overviewHotkeys?.NormalRegistered == true;
                         if (enteringFileDrag)
                         {
                             // The physical gesture owns the drop target. Retire the normal opening's message ID first.
@@ -542,6 +604,7 @@ namespace WindowScatter
             // dismiss the overview, never a click meant to select a window.
             if (!ReferenceEquals(e.OriginalSource, ScatterCanvas)) return;
             e.Handled = true;
+            if (BeginDesktopIconPress(e)) return;
             RequestDismissScatter();
         }
 
@@ -553,6 +616,8 @@ namespace WindowScatter
             SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
             if (IsCoordinator)
             {
+                scatterInteraction.SessionEnded -= InvalidateDesktopIcons;
+                InvalidateDesktopIcons();
                 ClearLayoutCalculators();
                 InvalidateDesktopWallpapers();
                 if (desktopCardNotifications)
@@ -664,6 +729,7 @@ namespace WindowScatter
         {
             if (IsCoordinator && e.PropertyName == nameof(SystemParameters.HighContrast))
             {
+                InvalidateDesktopIcons();
                 InvalidateDesktopCards();
                 InvalidateDesktopWallpapers();
             }
@@ -702,6 +768,12 @@ namespace WindowScatter
             if (desktopToggle.InFlight) return;
             if (desktopHandoff is { } handoff) { handoff.Cancel(); return; }
             if (animationManager == null || isTransitioning || movingWindow) return;
+            if (iconCommand is { IsCancellationRequested: false })
+            {
+                CancelSessionImmediately(reactivatePrevious: false);
+                return;
+            }
+            if (iconGesture.IsPressed) { CancelIconPress(); return; }
             if (drag.IsPressed) { CancelDrag(); return; }
             if (fileDrag != null) { DismissFileDrag(null); return; }
             // Hot corners use the same primary activation without a keyboard hook.
@@ -751,7 +823,7 @@ namespace WindowScatter
 
         private void StartScatter(AppExposeRequest? request = null,
             bool openingWithFileDrag = false, WindowActivationTarget? systemTabOrigin = null, DesktopSnapshot? continuedDesktop = null,
-            IReadOnlyDictionary<Guid, int>? continuedScenes = null)
+            IReadOnlyDictionary<Guid, int>? continuedScenes = null, WindowActivationTarget? continuedSelection = null)
         {
             if (!CanActivateScatter()) return;
             isScatterActive = true;
@@ -799,8 +871,10 @@ namespace WindowScatter
 
                 var windows = EnumerateOverviewWindows();
                 var sourceOrder = WindowStacking.ForOverview(windows.Values, WindowStacking.Capture);
-                IntPtr desktopSource = IntPtr.Zero;
-                if (desktopBackdrop.TryGet(out var backdrop))
+                var desktopSource = DesktopCaptureManager.CurrentDesktopSource().Handle;
+                iconBackdrop = !IsAdministratorSession && desktopsEligible && settings.InteractiveDesktopIcons;
+                swallowIconUp = false;
+                if (desktopSource == 0 && desktopBackdrop.TryGet(out var backdrop))
                 {
                     if (backdrop.IsAvailable) desktopSource = backdrop.Handle;
                     else desktopBackdrop.Invalidate();
@@ -835,14 +909,17 @@ namespace WindowScatter
                 }
                 if (desktopOpening != null && views.Any(v => v.reserveDesktopBand)) openingLocation = ReadOverviewDesktopAsync();
                 activeView = this;
-                SelectWindow(fileDrag != null ? IntPtr.Zero :
+                SelectWindow(fileDrag != null ? IntPtr.Zero : continuedSelection is { } moved &&
+                    AllThumbs().Any(t => t.Identity == moved && !t.IsFiltered) ? moved.Handle :
                     OverviewPreview.InitialSelection(previousWindow, AllThumbs().Select(t => t.WindowHandle)));
                 if (systemTabOrigin is { } selectedOrigin && windowActivation.Capture(GetForegroundWindow()) != selectedOrigin)
                 {
                     CancelSessionImmediately();
                     return;
                 }
-                if (continuedDesktop is null) activeView!.FocusOverviewInput();
+                if (continuedDesktop is null || continuedSelection is { } followed && selectedWindowHandle == followed.Handle &&
+                    windowActivation.Capture(GetForegroundWindow()) == followed)
+                    activeView!.FocusOverviewInput();
                 TraceShortcut(GetForegroundWindow() == activeView!.chromeHandle ? "focus-acquired" : "focus-not-acquired");
                 desktopToggle.ForgetRestore();
                 ApplyWorkingSetFloor();
@@ -900,6 +977,7 @@ namespace WindowScatter
                 if (desktopsEligible)
                 {
                     desktopChromeReady = true;
+                    RefreshDesktopIcons();
                     if (settings.EnableVirtualDesktopStrip) TraceRail("windows-ready", generation);
                     RefreshResumeOverviewInput();
                     if (settings.EnableVirtualDesktopStrip)
@@ -994,6 +1072,8 @@ namespace WindowScatter
 
         private void ReconcileRailEnter()
         {
+            if (coordinator.iconEnter && GetAsyncKeyState(KeyInterop.VirtualKeyFromKey(Key.Return)) >= 0)
+                coordinator.iconEnter = false;
             if (coordinator.aliasCommandStroke != Key.None && GetAsyncKeyState(KeyInterop.VirtualKeyFromKey(coordinator.aliasCommandStroke)) >= 0)
                 coordinator.aliasCommandStroke = Key.None;
             if (desktopEnter.IsHeld) desktopEnter.Reconcile(GetAsyncKeyState(KeyInterop.VirtualKeyFromKey(Key.Return)) < 0);
@@ -1069,6 +1149,8 @@ namespace WindowScatter
                 var version = (typeof(MainWindow).Assembly.GetName().Version
                     ?? throw new InvalidOperationException("The Amon View application version is missing.")).ToString(3);
                 menu.Items.Add(new System.Windows.Forms.ToolStripMenuItem($"Amon View v{version}") { Enabled = false, Tag = "Version" });
+                if (IsAdministratorSession)
+                    menu.Items.Add(new System.Windows.Forms.ToolStripMenuItem("Administrator session") { Enabled = false });
                 menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
 
                 var triggerItem = new System.Windows.Forms.ToolStripMenuItem(

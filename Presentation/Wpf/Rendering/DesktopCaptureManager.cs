@@ -6,6 +6,8 @@ using static WindowScatter.Win32Interop;
 
 namespace WindowScatter
 {
+    internal enum DesktopIconSurface { Unavailable, Draw, Native }
+
     internal class DesktopCaptureManager
     {
         private readonly Window owner;
@@ -74,28 +76,69 @@ namespace WindowScatter
             desktopSource = IntPtr.Zero;
         }
 
+        internal DesktopIconSurface IconSurface(DesktopIconSource source)
+        {
+            if (desktopThumbnail == 0) return DesktopIconSurface.Draw;
+            if (!source.IsVisible || !IsWindowVisible(desktopSource) ||
+                GetWindowThreadProcessId(desktopSource, out uint pid) == 0 || pid != source.Process ||
+                !GetWindowRect(desktopSource, out var bounds) ||
+                currentMonitorBounds.Left < bounds.Left || currentMonitorBounds.Top < bounds.Top ||
+                currentMonitorBounds.Right > bounds.Right || currentMonitorBounds.Bottom > bounds.Bottom ||
+                DwmQueryThumbnailSourceSize(desktopThumbnail, out var size) < 0 || size.cx <= 0 || size.cy <= 0)
+                return DesktopIconSurface.Unavailable;
+
+            if (GetAncestor(source.View, GA_ROOT) == desktopSource &&
+                FindWindowEx(desktopSource, 0, "SHELLDLL_DefView", null) == source.View &&
+                FindWindowEx(source.View, 0, "SysListView32", null) == source.List &&
+                source.Origin == new IconPoint(bounds.Left, bounds.Top) &&
+                source.Extent == new IconPoint(bounds.Right - bounds.Left, bounds.Bottom - bounds.Top))
+                return DesktopIconSurface.Native;
+
+            // A separate Explorer WorkerW behind the view contains wallpaper only.
+            var root = GetAncestor(source.View, GA_ROOT);
+            return root != 0 && root != desktopSource &&
+                FindWindowEx(0, root, "WorkerW", null) == desktopSource &&
+                FindWindowEx(desktopSource, 0, "SHELLDLL_DefView", null) == 0
+                ? DesktopIconSurface.Draw : DesktopIconSurface.Unavailable;
+        }
+
         internal readonly record struct Source(IntPtr Handle, uint Process, uint Thread)
         {
             internal bool IsAvailable => Handle != IntPtr.Zero && Thread != 0 &&
                 GetWindowThreadProcessId(Handle, out uint pid) == Thread && pid == Process;
         }
 
+        internal static Source CurrentDesktopSource()
+        {
+            var shell = GetShellWindow();
+            uint thread = GetWindowThreadProcessId(shell, out uint process);
+            if (shell == 0 || thread == 0) return default;
+            var view = FindWindowEx(shell, 0, "SHELLDLL_DefView", null);
+            if (view != 0 && IsWindowVisible(shell))
+                return new(shell, process, thread);
+            return default;
+        }
+
         public static Source FindDesktopSource()
         {
+            // On Windows 11 the wallpaper WorkerW can be a child alongside DefView.
+            // Only the top-level Shell window can be a DWM thumbnail source.
+            var current = CurrentDesktopSource();
+            if (current.IsAvailable) return current;
             IntPtr workerW = IntPtr.Zero;
-            IntPtr progman = FindWindow("Progman", null);
-
-            if (progman == IntPtr.Zero) return default;
-
-            if (SendMessageTimeout(progman, 0x052C, IntPtr.Zero, IntPtr.Zero, 2 /* SMTO_ABORTIFHUNG */, 1000, out _) == IntPtr.Zero)
-                System.Diagnostics.Trace.TraceWarning("Explorer did not answer the desktop backdrop request.");
-
+            IntPtr progman = GetShellWindow();
+            if (progman == IntPtr.Zero || GetWindowThreadProcessId(progman, out uint shellProcess) == 0) return default;
             EnumWindows((hwnd, lParam) =>
             {
+                if (GetWindowThreadProcessId(hwnd, out uint owner) == 0 || owner != shellProcess) return true;
                 IntPtr shellViewWin = FindWindowEx(hwnd, IntPtr.Zero, "SHELLDLL_DefView", null);
                 if (shellViewWin != IntPtr.Zero)
                 {
-                    workerW = FindWindowEx(IntPtr.Zero, hwnd, "WorkerW", null);
+                    var candidate = FindWindowEx(IntPtr.Zero, hwnd, "WorkerW", null);
+                    if (candidate != 0 && GetWindowThreadProcessId(candidate, out uint pid) != 0 && pid == shellProcess &&
+                        IsWindowVisible(candidate) && FindWindowEx(candidate, 0, "SHELLDLL_DefView", null) == 0)
+                        workerW = candidate;
+                    return false;
                 }
                 return true;
             }, IntPtr.Zero);
@@ -106,12 +149,9 @@ namespace WindowScatter
         }
 
         [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr FindWindow(string lpClassName, string? lpWindowName);
-
-        [DllImport("user32.dll", SetLastError = true)]
         private static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string? lpszWindow);
 
-        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
-        private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetShellWindow();
     }
 }

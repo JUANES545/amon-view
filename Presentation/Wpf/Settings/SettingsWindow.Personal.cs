@@ -22,7 +22,7 @@ internal sealed partial class SettingsWindow
             Source = new Uri("/MissionView;component/Presentation/Wpf/Settings/PersonalEditors.xaml", UriKind.Relative)
         };
         foreach (var box in new[] { hotCorners, overviewMinimized, minimized, reduceAnimations,
-            desktopStrip, liveDesktopCardPreviews, assignedDesktopWallpapers, startup })
+            desktopStrip, liveDesktopCardPreviews, otherDesktopPreviews, assignedDesktopWallpapers, interactiveDesktopIcons, startup })
             box.Template = (ControlTemplate)templates["PersonalCheck"];
         searchBox.Template = delay.Template = (ControlTemplate)templates["PersonalText"];
         dimming.Template = (ControlTemplate)templates["PersonalDimming"];
@@ -77,7 +77,9 @@ internal sealed partial class SettingsWindow
         Check(reduceAnimations, p => p.ReduceAnimations, (p, v) => p.ReduceAnimations = v);
         Check(desktopStrip, p => p.EnableVirtualDesktopStrip, (p, v) => p.EnableVirtualDesktopStrip = v);
         Check(liveDesktopCardPreviews, p => p.ShowLiveDesktopCardPreviews, (p, v) => p.ShowLiveDesktopCardPreviews = v);
+        Check(otherDesktopPreviews, p => p.ShowOtherDesktopPreviews, (p, v) => p.ShowOtherDesktopPreviews = v);
         Check(assignedDesktopWallpapers, p => p.ShowAssignedDesktopWallpapers, (p, v) => p.ShowAssignedDesktopWallpapers = v);
+        Check(interactiveDesktopIcons, p => p.InteractiveDesktopIcons, (p, v) => p.InteractiveDesktopIcons = v);
 #if AMON_PRODUCTION
         Check(startup, p => p.RunOnStartup, (p, v) => p.RunOnStartup = v);
 #else

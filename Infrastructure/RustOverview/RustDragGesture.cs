@@ -18,6 +18,11 @@ internal sealed class RustDragGesture
     private static extern int amon_overview_press(ref Gesture state, Identity identity, int x, int y, int dx, int dy);
     [DllImport(RustOverviewLibrary.Name, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern int amon_overview_drag(ref Gesture state, int x, int y);
+#if AMON_PRODUCTION
+    [DllImport(RustOverviewLibrary.Name, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern int amon_overview_carry(ref Gesture state);
+    internal bool Carry() => amon_overview_carry(ref state) != 0;
+#endif
     [DllImport(RustOverviewLibrary.Name, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern Gesture amon_overview_release(ref Gesture state);
 

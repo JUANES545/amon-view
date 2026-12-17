@@ -9,6 +9,52 @@ using static WindowScatter.Win32Interop;
 public class MainWindowDragTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void HoverCannotRetargetTheSelectionDuringCaptureOrMenuTeardown(bool menu) => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        app.AddThumb(10, 0, 0, 100, 100);
+        app.AddThumb(20, 200, 0, 100, 100);
+        app.Pick(10);
+        app.HoverDuringTeardown(20, menu);
+        Assert.Equal(new IntPtr(10), app.Selected);
+        app.HoverDuringTeardown(20, null);
+        Assert.Equal(new IntPtr(20), app.Selected);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReplacingTheGridKeepsTheHeldIdentityAndEscapeLeavesNoGhostOrClick(bool cancelWhileEmpty)
+        => RunSta(() =>
+        {
+            using var app = new MainWindow(width: 1000, height: 800);
+            var original = app.AddNativeThumb(100, 300, 200, 100);
+            app.ShowFixture();
+            app.SelectFixtureDrag(original);
+            app.BeginFixtureDrag(original, .25, .5);
+            var before = app.DrawFixtureDrag(200, 300);
+            app.Rebuild(false);
+            Assert.Empty(app.Thumbs);
+            Assert.Equal(original.WindowHandle, app.Selected);
+            Assert.Equal(before, app.DrawFixtureDrag(200, 300));
+            var restored = new WindowInfo
+            {
+                Handle = original.WindowHandle, Identity = original.Identity,
+                OriginalRect = new() { Right = 900, Bottom = 600 }
+            };
+            if (!cancelWhileEmpty) app.Rebuild(false, restored);
+            Assert.True(app.Press(System.Windows.Input.Key.Escape));
+            if (cancelWhileEmpty) app.Rebuild(false, restored);
+            Assert.Equal(original.Identity, Assert.Single(app.Thumbs).Identity);
+            Assert.Equal(0, app.DragSurfaceCount);
+            Assert.False(app.DragPressed);
+            Assert.Equal(0, app.ActivationRequests);
+            Assert.Equal(IntPtr.Zero, app.Clicked);
+        });
+
+    [Theory]
     [InlineData(1)]
     [InlineData(2)]
     public void CurrentScopeHasNoInvisibleDragDestinationAndNeverMovesTheNativeSource(int pointer) => RunSta(() =>
@@ -135,7 +181,16 @@ namespace WindowScatter
 {
     public partial class MainWindow
     {
+        internal void HoverDuringTeardown(int handle, bool? menu)
+        {
+            dragSource = menu == false ? this : null;
+            menuMovePending = menu == true;
+            lastHoverPosition = new() { X = int.MinValue, Y = int.MinValue };
+            OnWindowHovered(new(handle));
+        }
+
         internal int DragSurfaceCount => views.Count(v => v.dragPreview != null);
+        internal void SelectFixtureDrag(WindowThumb thumb) => SelectWindow(thumb.WindowHandle);
         internal bool DragPressed => drag.IsPressed;
         internal void BeginFixtureDrag(WindowThumb thumb, double grabX, double grabY)
         {

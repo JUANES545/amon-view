@@ -14,6 +14,31 @@ using Xunit;
 
 public class MainWindowNavigationTests
 {
+    [Fact]
+    public void DesktopIconEscapeCancelsDragThenSelectionBeforeClosingAndEnterCannotLeakToWindows() => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        app.AddThumb(10, 0, 0, 100, 100);
+        app.Pick(10);
+        var gesture = app.BeginFixtureIconDrag();
+        Assert.True(gesture.Dragging);
+        Assert.True(app.FixtureKey(Key.Escape, true));
+        Assert.False(gesture.IsPressed);
+        Assert.NotNull(gesture.Selected);
+        Assert.True(app.FixtureKey(Key.Return, true));
+        Assert.Null(gesture.Selected);
+        Assert.True(app.FixtureKey(Key.Return, true));
+        Assert.True(app.FixtureKey(Key.Return, false));
+        Assert.Equal(0, app.ActivationRequests);
+        app.BeginFixtureIconDrag();
+        Assert.True(app.FixtureKey(Key.Escape, true));
+        Assert.True(app.FixtureKey(Key.Escape, true));
+        Assert.Null(gesture.Selected);
+        Assert.True(app.SessionOpen);
+        Assert.True(app.FixtureKey(Key.Escape, true));
+        Assert.False(app.SessionOpen);
+    });
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -1061,6 +1086,27 @@ namespace WindowScatter
         }
         private double PlannedDesktopBand() => WindowLayoutCalculator.ToolbarHeight;
         private bool RouteAliasKey(KeyEventArgs e, bool down) => false;
+        private OverviewThumbnailCanvas ScatterCanvas => canvas;
+        private readonly DesktopIconLayer DesktopIcons = new();
+        private DesktopCaptureManager desktopCaptureManager => throw new NotSupportedException();
+        private readonly OverviewDesktopButton DesktopButton = new();
+        private readonly HashSet<ContextMenu> openMoveMenus = new();
+        private bool desktopChromeReady => false;
+        private bool desktopCardsLocked => false;
+        private CancellationTokenSource? desktopHandoff => null;
+        private VirtualDesktopStrip? editingRail => null;
+        private sealed class FixtureServices { public OverviewDesktopState Desktops => throw new NotSupportedException(); }
+        private readonly FixtureServices services = new();
+        private IntPtr hostHandle => throw new NotSupportedException();
+        private bool EnsureTopology() => throw new NotSupportedException();
+        private void CancelSessionImmediately(bool reactivatePrevious) => throw new NotSupportedException();
+        internal DesktopIconGesture BeginFixtureIconDrag()
+        {
+            iconBackdrop = settings.InteractiveDesktopIcons = true;
+            iconGesture.Begin("fixture", default, 0, new(4, 4));
+            iconGesture.Move(new(10, 0));
+            return iconGesture;
+        }
         private void HideDesktopChrome()
         {
             if (virtualDesktopStrip != null) virtualDesktopStrip.Visibility = Visibility.Collapsed;

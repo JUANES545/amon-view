@@ -90,7 +90,7 @@ conservative packaging policy pending support validation. The Windows targeting
 pack alone does not establish the application's technical minimum OS version.
 No Windows edition check is imposed. Compatibility on older builds or ARM64 has
 not been established; physical hardware acceptance is separate.
-The installer runs per-user without elevation, offers a folder selector, and
+The standard installer runs per-user without elevation, offers a folder selector, and
 defaults to LocalAppData\Programs\MissionView. Users must select a writable path.
 The comma-separated CloseApplicationsFilter covers WindowScatter.exe and
 MissionView.exe. InstallDelete names the four obsolete WindowScatter binaries
@@ -104,6 +104,73 @@ the executable without deleting the legacy file. Existing per-user settings win.
 Invalid/read/migration failures stop startup with an error instead of silently
 loading defaults. Writes use a same-directory temporary file and atomic replace
 or move. Isolated migration tests do not replace installer upgrade acceptance.
+
+Optional protected candidate (not a public release asset)
+---------------------------------------------------------
+Use the same clean production publish and a fresh output directory. Protected
+Setup also requires MSVC x86/x64 build tools and a Windows SDK. Inno Setup 6
+loads the x86 check from the installer, not the destination. The application
+and its bundled runtime are x64.
+
+  .\scripts\release\Build-Package.ps1 -ProtectedInstall `
+    -PublishDirectory "$PWD\artifacts\app-1.2.14" `
+    -OutputDirectory "$PWD\artifacts\protected-1.2.14"
+
+The protected Setup has its own machine AppId, the fixed x64 Program Files
+folder "Amon View Protected" and a common Start shortcut "Amon View (Protected)".
+Setup accepts a fresh destination with no registration, or the verified
+protected 1.2.2 baseline below. Quit all instances and run Setup directly.
+Inno keeps the same AppId and appends to its uninstall log. It never starts
+the app, runs the old uninstaller or replaces an existing Start shortcut.
+The normal per-user installer and its upgrade path are unchanged. The ZIP
+is the same payload, not a portable way to enable elevation. The protected
+manifest has installScope=protected-machine and preflightSha256. The guard
+appears only in the compiler inventory, not in the installed payload or ZIP.
+Public asset validation rejects the protected manifest.
+
+Run .\scripts\release\Build-ProtectedGuard.ps1 -TestFixtures without elevation.
+With -CheckInstalled it also calls the DLL on the local protected installation
+in read-only mode and expects the reference 1.2.2 upgrade. It never runs Setup.
+Setup checks the HKLM64 identity, protected owners and ACLs, fixed drive,
+canonical paths, links, streams, process list and exclusive file reads before
+copying. It rejects mismatched registration, other versions, unrecognized
+content and changes to either Inno record. The reference is deliberately
+narrow: a different generated uninstall log, even for 1.2.2, can fail.
+
+Baseline: protected 1.2.2, 418ca20d1f2cb066446e525eaec38ab796ffd2d3,
+Inno 6.7.3. The original ZIP SHA-256 is
+992a70768cf99667132f8538aa5db17f02c540db830b51ea5255fa9935cd4d4d.
+The 497 payload entries match the original compiler inventory. Hash the
+ordinal-sorted lines "relative\path|UPPERCASE_SHA256\n" as UTF-16LE without
+a BOM. The build checks the same paths without the pipe or digest. The
+reference installation has 24 subdirectories. ProtectedUpgrade.cpp pins
+unins000.exe and unins000.dat separately. Never derive new trusted payload
+hashes from an unverified destination or ship a catch-all overwrite path.
+
+Both editions start asInvoker without UIAccess. Only a registered protected
+installation can request a one-session restart from General. Both processes
+check the machine path, ownership and access rules before handoff. An unsigned
+build has no publisher guarantee. For migration, turn off Start with Windows
+in the regular copy before quitting. Only re-enable it in the protected copy
+in standard mode. Do not change UAC or folder permissions. See README for steps.
+
+Manual Run as administrator accepts only the protected shortcut (--settings)
+or the protected EXE without arguments. It requires an unused instance and
+reservation. Both launch paths require a split token, enabled UAC, known policy
+and the same user and session as the desktop shell. Windows may omit its own
+prompt. The protected process always requires a separate mouse or keyboard
+decision before loading the engine. Cancel is the default. A fresh profile
+uses in-memory defaults; only standard mode imports or writes preferences.
+For a Settings restart, the child verifies the initiating installation, user, session and
+process over a one-use channel. It waits for the old UI thread to release the
+instance mutex before creating its own tray or hotkeys. The elevated process
+does not host a Settings activation pipe. Open Settings from its tray.
+
+Native acceptance still needs a disposable Windows session: check UAC refusal,
+wrong-account refusal, successful handoff, concurrent Start launches, one tray
+and shortcut owner, read-only profile, switching to an elevated window and
+returning to standard mode. Compiling and inspecting the packages does not
+exercise Windows consent or foreground behavior.
 
 No signing certificate is configured. Release approval does not mean the binaries
 are signed or trusted by SmartScreen. Apply any future signing

@@ -43,6 +43,9 @@ namespace WindowScatter
 
         // Set WINDOWSCATTER_FRAMELOG=1 to dump per-frame timing CSVs to %TEMP%\WindowScatter.
         private static readonly bool FRAME_LOG_ENABLED =
+#if AMON_PRODUCTION
+            !AdministratorSession.Elevated &&
+#endif
             Environment.GetEnvironmentVariable("WINDOWSCATTER_FRAMELOG") == "1";
         private List<double>? frameTimes;
         private long lastTickTimestamp;

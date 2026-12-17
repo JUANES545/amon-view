@@ -35,8 +35,13 @@ public partial class MainWindow
                 System.Diagnostics.Trace.TraceWarning("Windows did not foreground Amon View Settings.");
             return;
         }
+#if AMON_PRODUCTION
+        settingsWindow = new SettingsWindow(settings, ApplyPreferences, CreateUpdateControls(),
+            () => overviewHotkeys?.AppExpose != null, access: AdministratorSession.Access, restart: AdministratorSession.RestartAsync);
+#else
         settingsWindow = new SettingsWindow(settings, ApplyPreferences, CreateUpdateControls(),
             () => overviewHotkeys?.AppExpose != null);
+#endif
         settingsWindow.RecordingChanged += RefreshShortcutOwnership;
         var handle = new WindowInteropHelper(settingsWindow).EnsureHandle();
         settingsHandle = handle;
@@ -54,6 +59,9 @@ public partial class MainWindow
 
     private bool ApplyPreferences(AppSettings candidate)
     {
+#if AMON_PRODUCTION
+        if (AdministratorSession.Elevated) return false;
+#endif
         var previous = settings.Copy();
         bool hotkeyChanged = candidate.Hotkey != previous.Hotkey || candidate.AppExposeHotkey != previous.AppExposeHotkey;
         bool startupChanged = candidate.RunOnStartup != settings.RunOnStartup;
@@ -139,8 +147,16 @@ public partial class MainWindow
             if (scatterInteraction.IsOpen && settings.EnableVirtualDesktopStrip && fileDrag is null && appExposeRequest is null)
                 _ = RefreshVirtualDesktopStripAsync(scatterInteraction.Generation);
         }
-        if (applied && settings.ShowLiveDesktopCardPreviews != previous.ShowLiveDesktopCardPreviews)
+        if (applied && (desktopsChanged || settings.ShowLiveDesktopCardPreviews != previous.ShowLiveDesktopCardPreviews ||
+            settings.ShowOtherDesktopPreviews != previous.ShowOtherDesktopPreviews ||
+            settings.ShowAssignedDesktopWallpapers != previous.ShowAssignedDesktopWallpapers))
+        {
             InvalidateDesktopCards();
+            foreach (var view in views)
+                view.virtualDesktopStrip?.DescribePreviewOptions(settings.ShowLiveDesktopCardPreviews, settings.ShowOtherDesktopPreviews);
+        }
+        if (applied && settings.InteractiveDesktopIcons != previous.InteractiveDesktopIcons)
+            InvalidateDesktopIcons();
         if (applied && (desktopsChanged || settings.ShowAssignedDesktopWallpapers != previous.ShowAssignedDesktopWallpapers))
             InvalidateDesktopWallpapers();
         if (applied && settings.InstallUpdatesAutomatically != previous.InstallUpdatesAutomatically)

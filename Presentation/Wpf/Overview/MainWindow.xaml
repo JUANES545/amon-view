@@ -54,6 +54,9 @@
                     </Style.Triggers>
                 </Style>
             </Canvas.Style>
+            <local:DesktopIconLayer x:Name="DesktopIcons" IsHitTestVisible="False" ClipToBounds="True"
+                    Width="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=ActualWidth}"
+                    Height="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=ActualHeight}"/>
             <local:OverviewThumbnailCanvas x:Name="ScatterCanvas"
                     Background="Transparent"
                     MouseLeftButtonDown="ScatterCanvas_MouseLeftButtonDown"
