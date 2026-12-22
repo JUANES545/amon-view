@@ -72,6 +72,11 @@ jobs:
         run: |
           .\scripts\release\Publish-App.ps1 -Version $env:APP_VERSION -SourceSha $env:GITHUB_SHA `
             -OutputDirectory "$env:RUNNER_TEMP\missionview-validation"
+      - name: Verify the installer and ZIP before promotion
+        shell: pwsh
+        run: |
+          .\scripts\release\Build-Package.ps1 -PublishDirectory "$env:RUNNER_TEMP\missionview-validation" `
+            -OutputDirectory "$env:RUNNER_TEMP\missionview-validation-assets"
 
   release:
     name: Release main

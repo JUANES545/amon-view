@@ -50,39 +50,56 @@ Source: "{#GuardPath}"; Flags: dontcopy noencryption
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb,settings.json,desktop-labels.sqlite*,*diagnostic*.json"
 
 [Icons]
-Name: "{commonprograms}\Amon View"; Filename: "{app}\MissionView.exe"; Parameters: "--settings"; WorkingDir: "{app}"
+Name: "{commonprograms}\Amon View"; Filename: "{app}\MissionView.exe"; Parameters: "--settings"; WorkingDir: "{app}"; Check: NeedsShortcut
 
 [Code]
 var
-  Upgrading: Boolean;
+  UpgradeLegacy: Boolean;
 
 function CheckProtectedInstall(Directory: String): Integer;
   external 'CheckProtectedInstall@files:ProtectedUpgrade.dll stdcall setuponly';
 
+function NeedsShortcut: Boolean;
+begin
+  Result := not FileExists(ExpandConstant('{commonprograms}\Amon View.lnk'));
+end;
+
 function CheckDestination: String;
 var
-  Target: String;
+  Target, Version, Shortcut: String;
   Status: Integer;
 begin
   Target := ExpandConstant('{commonpf64}\Amon View Protected');
+  Shortcut := ExpandConstant('{commonprograms}\Amon View.lnk');
   if ExpandConstant('{app}') <> Target then
     Status := 2
   else
     Status := CheckProtectedInstall(Target);
   Log(Format('Amon View installation preflight: %d', [Status]));
-  Upgrading := Status = 1;
+  Version := '';
+  if Status = 1 then begin
+    if not RegQueryStringValue(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{EBCE0479-6557-4200-B7A9-896378FE24C5}_is1', 'DisplayVersion', Version) then
+      Status := 3;
+  end;
+  UpgradeLegacy := (Status = 1) and (Version <> '1.2.18');
   case Status of
     0, 1: begin
       { The old registration can only block setup. Never read a user path or uninstall command. }
       if RegKeyExists(HKCU64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{E983258E-4F39-4514-96FD-BCC8D270BAAF}_is1') then
         Result := 'An older per-user copy of Amon View is installed. Close Setup. In Windows Settings > Apps > Installed apps, uninstall only the per-user copy. Keep the Program Files installation and run Setup again.'
-      else if FileExists(ExpandConstant('{commonprograms}\Amon View.lnk')) then
-        Result := 'A shared Amon View shortcut already exists. Setup will not overwrite it.'
-      else
+      else if DirExists(Shortcut) then
+        Result := 'The shared Amon View shortcut path is occupied.'
+      else if FileExists(Shortcut) then begin
+        Result := 'Setup could not verify the shared Amon View shortcut. It will not overwrite it.';
+        if (Status = 1) and (Version = '1.2.18') then begin
+          if CompareText(GetSHA256OfFile(Shortcut), 'A0FADEB74FF4F82A26070F682D4125F29B6457BBE57C3B3B171DE33A3EEBF7A9') = 0 then
+            Result := '';
+        end;
+      end else
         Result := '';
     end;
     2: Result := 'Amon View requires its fixed local Program Files directory.';
-    3: Result := 'Setup requires a clean installation or a verified machine installation of Amon View 1.2.2, 1.2.14 or 1.2.17. Leave unregistered folders in place.';
+    3: Result := 'Setup requires a clean installation or a verified machine installation of Amon View 1.2.2, 1.2.14, 1.2.17 or 1.2.18. Leave unregistered folders in place.';
     4: Result := 'Setup found an unsafe path, link or permission. Do not change permissions to continue.';
     5: Result := 'The files or uninstall records do not match the registered version. Setup left them in place.';
     6: Result := 'Quit Amon View from the tray in all Windows sessions and close any programs using its files. Then try again.';
@@ -106,7 +123,7 @@ begin
       SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
       Abort;
     end;
-  end else if (CurStep = ssPostInstall) and Upgrading then begin
+  end else if (CurStep = ssPostInstall) and UpgradeLegacy then begin
     LegacyShortcut := ExpandConstant('{commonprograms}\Amon View (Protected).lnk');
     if not FileExists(ExpandConstant('{commonprograms}\Amon View.lnk')) then
       RaiseException('Setup could not create the shared Amon View shortcut. The previous shortcut was kept.');

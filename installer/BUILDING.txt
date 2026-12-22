@@ -4,9 +4,11 @@ Amon View delivery
 Status
 ------
 These scripts prepare local packages; they do not establish product acceptance.
-The 1.2.18 candidate is not approved for publication. See release-readiness.json.
-Publication requires the final committed source SHA, passing CI, native acceptance
-and separate approval. The core targets .NET 10 LTS and stores settings per user.
+The release owner approved 1.2.19 on 2026-12-22 after installing 1.2.18 and
+opening an administrator session. Earlier native checks covered desktop icon
+visibility and hit testing, not opening or moving real items. The 1.2.18 to
+1.2.19 upgrade has not been run on hardware. Approval does not certify those
+untested cases. Publication still requires passing CI on the final main SHA.
 
 GitFlow and version
 -------------------
@@ -51,11 +53,11 @@ process. These scripts do not download or install Inno Setup.
 Use the version printed by the planner. Use fresh output directories:
 
   $sha = git rev-parse HEAD
-  .\scripts\release\Publish-App.ps1 -Version 1.2.18 -SourceSha $sha `
-    -OutputDirectory "$PWD\artifacts\app-1.2.18"
+  .\scripts\release\Publish-App.ps1 -Version 1.2.19 -SourceSha $sha `
+    -OutputDirectory "$PWD\artifacts\app-1.2.19"
   .\scripts\release\Build-Package.ps1 `
-    -PublishDirectory "$PWD\artifacts\app-1.2.18" `
-    -OutputDirectory "$PWD\artifacts\release-1.2.18"
+    -PublishDirectory "$PWD\artifacts\app-1.2.19" `
+    -OutputDirectory "$PWD\artifacts\release-1.2.19"
 
 Build-Package finds ISCC.exe on PATH or in Program Files (x86)\Inno Setup 6.
 Use -CompilerPath for another approved installation. Missing ISCC is a hard
@@ -140,6 +142,13 @@ Inno 6.7.3. The original ZIP SHA-256 is
 44bfeafc8b009397b528713c5b206a25876b1dfca7549058839d723fc3b9298f.
 All 497 payload files matched. The guard pins the reference uninstall records
 from the in-place upgrade, not arbitrary installations with the same version.
+
+Baseline: machine 1.2.18, 9149c0751cd04cbf0773af9dddc1086ba7f63313,
+Inno 6.7.3. The original ZIP SHA-256 is
+f8272a442674fa072af07dc39ec5754c51102a2cefc1852866aee862c7fe91a6.
+All 497 payload files matched. This baseline uses the unified display name.
+Setup preserves its verified shared shortcut (MissionView.exe --settings),
+creates a missing shortcut, and refuses to overwrite an unfamiliar one.
 
 Amon View starts asInvoker without UIAccess. Only a registered machine
 installation can request a one-session restart from General. Both processes

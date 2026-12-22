@@ -49,7 +49,7 @@ if (-not $CompilerPath) {
 }
 if (-not (Test-Path -LiteralPath $CompilerPath -PathType Leaf)) { throw 'ISCC.exe was not found' }
 New-Item -ItemType Directory -Path $output | Out-Null
-if ([version]$version -le [version]'1.2.17') { throw 'The machine upgrade must be newer than 1.2.17.' }
+if ([version]$version -le [version]'1.2.18') { throw 'The machine upgrade must be newer than 1.2.18.' }
 # Replace the entire pinned payload, leaving no obsolete binaries.
 $names = [Collections.Generic.List[string]]::new()
 foreach ($file in Get-ChildItem -LiteralPath $app -Recurse -File -Force) {

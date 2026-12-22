@@ -152,7 +152,10 @@ async function publish({ github, context, core }, plan, directory) {
     release = (await github.rest.repos.createRelease({
       ...repo, tag_name: plan.tag, target_commitish: plan.sha,
       name: `Amon View ${plan.version}`, draft: true, prerelease: false,
-      body: `Windows x64 installer and self-contained ZIP. No .NET installation required.\n\n` +
+      body: `Amon View opens in standard mode. For a single administrator session, use Settings → General → Restart as administrator.\n\n` +
+        `Quit Amon View from the tray before running MissionView-${plan.version}-Setup.exe. Keep the Program Files installation. ` +
+        `If you have an older per-user copy, remove only that copy in Windows Settings → Apps → Installed apps. ` +
+        `Your saved profile stays in place. The ZIP cannot enable administrator access.\n\n` +
         `Requires Windows 11 24H2 (build 26100) or later. Unsigned binaries may trigger SmartScreen.\n\n` +
         `Verify downloads with SHA256SUMS.txt.\n\nSource: ${plan.sha}`
     })).data;

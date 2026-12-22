@@ -20,9 +20,12 @@ int wmain(int argc, wchar_t* argv[])
     const wstring dir = L"C:\\Program Files\\Amon View Protected";
     auto command = L"\"" + dir + L"\\unins000.exe\"";
     Installation previous{L"1.2.2", dir, dir + L"\\", dir + L"\\MissionView.exe", command, command + L" /SILENT"};
-    for (auto version : {L"1.2.2", L"1.2.14", L"1.2.17"}) {
+    for (auto version : {L"1.2.2", L"1.2.14", L"1.2.17", L"1.2.18"}) {
         previous.version = version;
         assert(previous.matches(dir));
+        assert(matchesName(version, L"Amon View version " + previous.version) == (previous.version == L"1.2.18"));
+        assert(matchesName(version, L"Amon View (Protected) version " + previous.version) == (previous.version != L"1.2.18"));
+        assert(!matchesName(version, L"Amon View version 1.2.19"));
         for (auto field : {&Installation::path, &Installation::location, &Installation::icon,
                            &Installation::uninstall, &Installation::quiet}) {
             auto changed = previous;
@@ -30,7 +33,7 @@ int wmain(int argc, wchar_t* argv[])
             assert(!changed.matches(dir));
         }
     }
-    for (auto version : {L"1.2.15", L"1.2.16", L"1.2.18", L"1.2.17.0"}) {
+    for (auto version : {L"1.2.15", L"1.2.16", L"1.2.19", L"1.2.17.0"}) {
         previous.version = version;
         assert(!previous.matches(dir));
     }

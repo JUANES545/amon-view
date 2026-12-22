@@ -32,7 +32,10 @@ constexpr Baseline Baselines[] = {
         L"983BE67AD529E42D1670BFA258429B6BE4F86033BF78B24B644F836286238E0F"},
     {L"1.2.17", L"942E624B066B0E4C8E9FC5C3B950606D2BBEF387880A81EF8A03287E8A88C147",
         L"065972D009F604251897ED37BED0DCED11E1A9EDE27FD1C76C4C46D85AF3DA85",
-        L"AB792C577D4DA2A6103E2E6F86A3EE2240934A516FE6B55E74D7F6A6886B2BD4"}
+        L"AB792C577D4DA2A6103E2E6F86A3EE2240934A516FE6B55E74D7F6A6886B2BD4"},
+    {L"1.2.18", L"74D67C9F3CF076520667F571939BCEE5A453B6A0BCB1AB5C92DF06B35DEBF568",
+        L"DDF4983AC3E483127FD3D5F8AE50F4B4148E1CEFB0EF2347981D887F03DED44C",
+        L"2881A8E21BF00C250F51CE23CF05775BC34D09B42EBDFC0D1D45E15314EA63BF"}
 };
 
 const Baseline* baseline(const wstring& version)
@@ -111,6 +114,12 @@ wstring value(HKEY key, const wchar_t* name)
     return text;
 }
 
+bool matchesName(const wstring& version, const wstring& name)
+{
+    const auto prefix = version == L"1.2.18" ? L"Amon View version " : L"Amon View (Protected) version ";
+    return baseline(version) && name == prefix + version;
+}
+
 struct Installation {
     wstring version, path, location, icon, uninstall, quiet;
     bool matches(const wstring& dir) const
@@ -135,7 +144,7 @@ const Baseline* registered(const wstring& dir)
         RegQueryValueExW(raw, L"SymbolicLinkValue", nullptr, nullptr, nullptr, nullptr) != ERROR_FILE_NOT_FOUND ||
         value(raw, L"Inno Setup: Setup Version") != L"6.7.3") throw Registration;
     const auto version = value(raw, L"DisplayVersion");
-    if (value(raw, L"DisplayName") != L"Amon View (Protected) version " + version ||
+    if (!matchesName(version, value(raw, L"DisplayName")) ||
         !Installation{version, value(raw, L"Inno Setup: App Path"),
             value(raw, L"InstallLocation"), value(raw, L"DisplayIcon"), value(raw, L"UninstallString"),
             value(raw, L"QuietUninstallString")}.matches(dir)) throw Registration;

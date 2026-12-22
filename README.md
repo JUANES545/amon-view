@@ -12,14 +12,14 @@ The desktop selector lets you name desktops locally, switch to a neighbor and cr
 
 Press `F13` to open Overview on a new profile. Click a window to switch to it, or press `Escape` to return. Updating keeps your saved shortcut. To switch to F13 without resetting your preferences, choose **Settings → Shortcuts → Use F13**.
 
-### Upgrading to Amon View 1.2.18 (local candidate)
+### Upgrading to Amon View 1.2.19
 
-Use **`MissionView-1.2.18-Setup.exe`** for both standard and administrator sessions. This unsigned candidate installs for all users. Check its SHA-256 against `SHA256SUMS.txt` before running Setup.
+Use **`MissionView-1.2.19-Setup.exe`** for both standard and administrator sessions. This unsigned installer sets up Amon View for all users. Check its SHA-256 against `SHA256SUMS.txt` before running Setup.
 
 1. Right-click the tray icon and choose **Quit** in all Windows sessions. Closing Settings isn't enough.
-2. If you have both **Amon View 1.2.15** and **Amon View (Protected) 1.2.17**, open **Windows Settings → Apps → Installed apps** and uninstall **only the per-user 1.2.15**. This removes its files and Start shortcut, not `%LOCALAPPDATA%\MissionView\settings.json`. Keep the machine installation. If you keep the older per-user registration, Setup stops to avoid duplicate Start entries. Each Windows user manages their own old copy.
-3. Run Setup. It accepts a clean destination or a verified machine installation of 1.2.17, 1.2.14 or 1.2.2. It keeps the existing Program Files directory and replaces the old shared shortcut with **Amon View**. If verification fails, don't delete files or change permissions.
-4. Open **Amon View** from Start. Check **Updates & About → v1.2.18**. If you previously enabled **Start with Windows**, choose **General → Restore sign-in startup** if offered. Confirm to replace the exact old default sign-in command or restore a missing entry. Windows will open Amon View in standard mode. Other commands stay untouched.
+2. **Keep the Program Files installation**, including 1.2.18. If you have an older per-user installation (including 1.2.0 or 1.2.15), remove only that copy in **Windows Settings → Apps → Installed apps**. This removes its files and Start shortcut, not `%LOCALAPPDATA%\MissionView\settings.json`. Setup stops if the old per-user registration remains. Each Windows user manages their own old copy.
+3. Run Setup. It accepts a clean destination or a verified machine installation of 1.2.18, 1.2.17, 1.2.14 or 1.2.2. It preserves the verified 1.2.18 shortcut and replaces older shared shortcuts with **Amon View**. If verification fails, don't delete files or change permissions.
+4. Open **Amon View** from Start. Check **Updates & About → v1.2.19**. If you previously enabled **Start with Windows**, choose **General → Restore sign-in startup** if offered. Confirm to replace the exact old default sign-in command or restore a missing entry. Windows will open Amon View in standard mode. Other commands stay untouched.
 
 ### Run as administrator for one session
 
