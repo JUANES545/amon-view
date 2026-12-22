@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const { planRelease, planFromTagRefs, assertGitFlow, expectedAssets, validateAssets, assertReleaseReady } = require('./release.cjs');
+const { planRelease, planFromTagRefs, assertGitFlow, expectedAssets, validateAssets, assertReleaseReady, releaseApproved } = require('./release.cjs');
 const sha = 'a'.repeat(40);
 const otherSha = 'b'.repeat(40);
 
@@ -85,6 +85,18 @@ test('public releases require explicit approval and an empty blocker list', () =
     { publicReleaseApproved: true, blockers: ['settings migration pending'] }
   ]) assert.throws(() => assertReleaseReady(policy));
   assert.doesNotThrow(() => assertReleaseReady({ publicReleaseApproved: true, blockers: [] }));
+});
+
+test('Delivery distinguishes an unapproved promotion from an invalid release policy', () => {
+  const pending = { nextVersion: null, publicReleaseApproved: false, blockers: ['Pending approval'] };
+  assert.equal(releaseApproved(pending), false);
+  assert.throws(() => assertReleaseReady(pending), /Public release blocked/);
+  assert.equal(releaseApproved({ nextVersion: '2.0.0', publicReleaseApproved: true, blockers: [] }), true);
+  for (const invalid of [
+    { nextVersion: undefined }, { nextVersion: 'bad' }, { nextVersion: ['1.2.3'] },
+    { publicReleaseApproved: undefined }, { publicReleaseApproved: 'false' }, { publicReleaseApproved: true },
+    { blockers: undefined }, { blockers: 'pending' }, { blockers: [null] }, { blockers: [' '] }
+  ]) assert.throws(() => releaseApproved({ ...pending, ...invalid }));
 });
 
 test('the unified installer requires machine scope and a guard digest under the standard name', () => {

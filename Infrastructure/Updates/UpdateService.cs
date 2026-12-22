@@ -10,7 +10,7 @@ namespace WindowScatter;
 
 internal sealed class UpdateService : IUpdateService
 {
-    private const string Repository = "JUANES545/missionview";
+    private const string Repository = "JUANES545/amon-view";
     private const string ApiRoot = "https://api.github.com/repos/" + Repository;
     private const long MaximumInstallerSize = 512L * 1024 * 1024;
     private const int MaximumMetadataSize = 2 * 1024 * 1024;

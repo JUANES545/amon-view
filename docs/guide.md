@@ -6,7 +6,7 @@
 
 ## Install or update
 
-Use Windows 11 x64, version 24H2 (build 26100) or later. Download `MissionView-1.2.19-Setup.exe` and `SHA256SUMS.txt` from the [1.2.19 release](https://github.com/JUANES545/missionview/releases/tag/v1.2.19). The unsigned installer includes the .NET desktop runtime and installs Amon View for all users. Use the same installer for standard and administrator sessions.
+Use Windows 11 x64, version 24H2 (build 26100) or later. Download `MissionView-1.2.19-Setup.exe` and `SHA256SUMS.txt` from the [1.2.19 release](https://github.com/JUANES545/amon-view/releases/tag/v1.2.19). The unsigned installer includes the .NET desktop runtime and installs Amon View for all users. Use the same installer for standard and administrator sessions.
 
 Before running Setup, open PowerShell in your download folder:
 

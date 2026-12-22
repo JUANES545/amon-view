@@ -62,13 +62,14 @@ function planFromGit(sha, verifyAncestry = false) {
       sha: type === 'tag' && subject === `MissionView release ${name}` ? git('rev-parse', `${name}^{commit}`) : null };
   });
   const policy = JSON.parse(fs.readFileSync(path.join(__dirname, '../../installer/release-readiness.json'), 'utf8'));
-  const plan = planFromTagRefs(tags, sha, policy.nextVersion ?? null);
+  const approved = releaseApproved(policy);
+  const plan = planFromTagRefs(tags, sha, policy.nextVersion);
   if (verifyAncestry && !plan.existingTag && plan.previousTag) {
     if (!isAncestor(plan.previousTag, sha)) {
       plan.historyEquivalence = verifyHistoryEquivalence(sha, plan.previousTag);
     }
   }
-  return plan;
+  return { ...plan, publicReleaseApproved: approved };
 }
 
 function expectedAssets(version) {
@@ -82,6 +83,19 @@ function assertReleaseReady(policy) {
       policy.blockers.length !== 0) {
     throw new Error(`Public release blocked: ${JSON.stringify(policy.blockers)}`);
   }
+}
+
+function releaseApproved(policy) {
+  if (policy.nextVersion !== null) {
+    if (typeof policy.nextVersion !== 'string') throw new Error('Expected nextVersion to be a version or null');
+    parseVersion(`v${policy.nextVersion}`);
+  }
+  if (policy.publicReleaseApproved === false && Array.isArray(policy.blockers) &&
+      policy.blockers.every(reason => typeof reason === 'string' && reason.trim())) {
+    return false;
+  }
+  assertReleaseReady(policy);
+  return true;
 }
 
 function validateAssets(directory, plan) {
@@ -122,7 +136,7 @@ function validateAssets(directory, plan) {
 }
 
 module.exports = { parseVersion, planRelease, planFromTagRefs, assertGitFlow, planFromGit, expectedAssets,
-  validateAssets, assertReleaseReady };
+  validateAssets, assertReleaseReady, releaseApproved };
 
 if (require.main === module) {
   if (process.env.GITHUB_EVENT_NAME === 'pull_request') {
@@ -137,6 +151,7 @@ if (require.main === module) {
   const plan = planFromGit(process.env.GITHUB_SHA ?? execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim());
   console.log(JSON.stringify(plan));
   if (process.env.GITHUB_OUTPUT) {
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${plan.version}\ntag=${plan.tag}\n`);
+    fs.appendFileSync(process.env.GITHUB_OUTPUT,
+      `version=${plan.version}\ntag=${plan.tag}\nrelease_approved=${plan.publicReleaseApproved}\n`);
   }
 }

@@ -171,7 +171,7 @@ public sealed class UpdateTests
         var assets = fixture.Release["assets"]!.AsArray();
         switch (failure)
         {
-            case "foreignRepo": fixture.Release["html_url"] = "https://github.com/upstream/missionview/releases/tag/v0.1.0"; break;
+            case "foreignRepo": fixture.Release["html_url"] = "https://github.com/upstream/amon-view/releases/tag/v0.1.0"; break;
             case "missingAsset": assets.RemoveAt(0); break;
             case "duplicateAsset": assets[1] = assets[0]!.DeepClone(); break;
             case "foreignAsset": assets[0]!["browser_download_url"] = "https://evil.example/installer.exe"; break;
@@ -897,7 +897,7 @@ public sealed class UpdateTests
 
     private sealed class Fixture : IDisposable
     {
-        internal const string Api = "https://api.github.com/repos/JUANES545/missionview";
+        internal const string Api = "https://api.github.com/repos/JUANES545/amon-view";
         internal const string ListUrl = Api + "/releases?per_page=20&page=1";
         internal const string Commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         private const string TagSha = "cccccccccccccccccccccccccccccccccccccccc";
@@ -959,7 +959,7 @@ public sealed class UpdateTests
             return new JsonObject
             {
                 ["tag_name"] = "v" + version, ["draft"] = false, ["prerelease"] = false,
-                ["html_url"] = $"https://github.com/JUANES545/missionview/releases/tag/v{version}",
+                ["html_url"] = $"https://github.com/JUANES545/amon-view/releases/tag/v{version}",
                 ["target_commitish"] = "main", ["assets"] = new JsonArray()
             };
         }
@@ -1022,7 +1022,7 @@ public sealed class UpdateTests
             response.Headers.Location = new Uri(target);
             return response;
         };
-        private string AssetUrl(string name) => $"https://github.com/JUANES545/missionview/releases/download/v{Version}/{name}";
+        private string AssetUrl(string name) => $"https://github.com/JUANES545/amon-view/releases/download/v{Version}/{name}";
         private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
         internal async Task<UpdateRelease> CheckAsync() => (await Service.CheckAsync(new(0, 0, 1), default))!;
         internal UpdateController Controller(Action? shutdown = null, Func<string, bool>? start = null,

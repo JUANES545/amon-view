@@ -88,6 +88,6 @@ The discovery batch distinguishes a deliberately hidden, cloaked or excluded win
 
 ## Release approval and verification limits
 
-On 2026-12-12, the release owner authorized publication of 1.2.0 after [Windows Delivery passed for the product tree](https://github.com/JUANES545/missionview/actions/runs/49026449408) at `7b688a80ed0c262f117346d36213fbf01af907b3`.
+On 2026-12-12, the release owner authorized publication of 1.2.0 after [Windows Delivery passed for the product tree](https://github.com/JUANES545/amon-view/actions/runs/49026449408) at `7b688a80ed0c262f117346d36213fbf01af907b3`.
 
 The following checks remain unverified on physical Windows hardware: placement and hit testing across mixed-DPI displays; IME composition and keyboard/access-key delivery; Narrator announcements and high-contrast rendering; DWM preview privacy across lock/unlock and capture-affinity changes; and Explorer switch/create readback. Neither CI nor release approval certifies these outcomes. The Show desktop reveal/withdrawal work (UX-11) remains deferred.
