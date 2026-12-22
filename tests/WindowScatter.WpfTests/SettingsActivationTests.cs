@@ -103,6 +103,48 @@ public class SettingsActivationTests
     }
 
     [Fact]
+    public async Task RestartRefusesTheWrongClientBeforeSendingCommit()
+    {
+        string name = $"MissionView.Fixture.{Guid.NewGuid():N}";
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var parent = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous,
+            TokenImpersonationLevel.Anonymous);
+        using var expected = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+            System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe"))
+        {
+            Arguments = "/d /q /k", RedirectStandardInput = true, RedirectStandardOutput = true,
+            CreateNoWindow = true, UseShellExecute = false
+        })!;
+        try
+        {
+            Assert.Throws<System.IO.IOException>(() => AdministratorSession.VerifyParent(expected.Id));
+            var exchange = AdministratorSession.WaitForReplacementAsync(parent, expected, stop.Token);
+            await client.ConnectAsync(stop.Token);
+            var error = await Assert.ThrowsAsync<System.IO.IOException>(() => exchange);
+            Assert.Contains("verify", error.Message);
+        }
+        finally
+        {
+            expected.StandardInput.Close();
+            await expected.WaitForExitAsync(stop.Token);
+        }
+    }
+
+    [Fact]
+    public async Task RestartWaitCanBeCanceledBeforeAnyConnection()
+    {
+        using var parent = new NamedPipeServerStream($"MissionView.Fixture.{Guid.NewGuid():N}", PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var current = System.Diagnostics.Process.GetCurrentProcess();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var exchange = AdministratorSession.WaitForReplacementAsync(parent, current, stop.Token);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => exchange);
+    }
+
+    [Fact]
     public async Task RestartChannelRequiresTheExactInitiatingProcess()
     {
         var name = $"MissionView.Fixture.{Guid.NewGuid():N}";

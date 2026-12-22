@@ -25,6 +25,7 @@
     <Compile Include="../../Presentation/Wpf/Updates/UpdatePanel.cs" Link="UpdatePanel.cs" />
     <Compile Include="../../Infrastructure/Updates/UpdateService.cs" Link="UpdateService.cs" />
     <Compile Include="../../Infrastructure/Windows/UpdateInstaller.cs" Link="UpdateInstaller.cs" />
+    <Compile Include="..\..\Infrastructure\Windows\StartupRegistration.cs" />
     <Compile Include="../../Infrastructure/Windows/SettingsActivation.cs" Link="SettingsActivation.cs" />
     <Compile Include="..\..\Infrastructure\Windows\AdministratorSession.cs;..\..\Infrastructure\Windows\ProtectedInstallation.cs" />
     <EmbeddedResource Include="../../Presentation/Wpf/Overview/MainWindow.xaml" LogicalName="MainWindow.xaml" />

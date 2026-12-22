@@ -113,13 +113,13 @@ loads the x86 check from the installer, not the destination. The application
 and its bundled runtime are x64.
 
   .\scripts\release\Build-Package.ps1 -ProtectedInstall `
-    -PublishDirectory "$PWD\artifacts\app-1.2.14" `
-    -OutputDirectory "$PWD\artifacts\protected-1.2.14"
+    -PublishDirectory "$PWD\artifacts\app-1.2.17" `
+    -OutputDirectory "$PWD\artifacts\protected-1.2.17"
 
 The protected Setup has its own machine AppId, the fixed x64 Program Files
 folder "Amon View Protected" and a common Start shortcut "Amon View (Protected)".
 Setup accepts a fresh destination with no registration, or the verified
-protected 1.2.2 baseline below. Quit all instances and run Setup directly.
+protected 1.2.2 or 1.2.14 baseline below. Quit all instances and run Setup directly.
 Inno keeps the same AppId and appends to its uninstall log. It never starts
 the app, runs the old uninstaller or replaces an existing Start shortcut.
 The normal per-user installer and its upgrade path are unchanged. The ZIP
@@ -130,7 +130,10 @@ Public asset validation rejects the protected manifest.
 
 Run .\scripts\release\Build-ProtectedGuard.ps1 -TestFixtures without elevation.
 With -CheckInstalled it also calls the DLL on the local protected installation
-in read-only mode and expects the reference 1.2.2 upgrade. It never runs Setup.
+in read-only mode and expects a verified upgrade. Add -ExpectBusy only while
+the regular edition is running and the protected files are idle. The DLL must
+return Busy (6). The fixture then checks the registered baseline and inventory
+separately. It never runs Setup or overrides the installer's idle checks.
 Setup checks the HKLM64 identity, protected owners and ACLs, fixed drive,
 canonical paths, links, streams, process list and exclusive file reads before
 copying. It rejects mismatched registration, other versions, unrecognized
@@ -147,12 +150,21 @@ reference installation has 24 subdirectories. ProtectedUpgrade.cpp pins
 unins000.exe and unins000.dat separately. Never derive new trusted payload
 hashes from an unverified destination or ship a catch-all overwrite path.
 
+Baseline: protected 1.2.14, 7f101ff0be245db2a1ef206d8227296688cd32c8,
+Inno 6.7.3. The original ZIP SHA-256 is
+3ad61442df6c141b3604b6049873cfc752933158e26311e9ebb37b51859229cb.
+Use the same 497-file algorithm, excluding directory entries. All 497 files
+matched the original ZIP. Pin the two reference Inno records separately for
+this version. Do not mix records or payloads between versions.
+
 Both editions start asInvoker without UIAccess. Only a registered protected
 installation can request a one-session restart from General. Both processes
 check the machine path, ownership and access rules before handoff. An unsigned
-build has no publisher guarantee. For migration, turn off Start with Windows
-in the regular copy before quitting. Only re-enable it in the protected copy
-in standard mode. Do not change UAC or folder permissions. See README for steps.
+build has no publisher guarantee. Protected does not reconcile HKCU Run at
+launch. General can switch an enabled WindowScatter REG_SZ only after explicit
+confirmation. Recheck the default per-user Inno path, location, display icon
+and quoted executable without arguments before writing the verified Program
+Files command. Never run the old command. See README for the reverse procedure.
 
 Manual Run as administrator accepts only the protected shortcut (--settings)
 or the protected EXE without arguments. It requires an unused instance and
@@ -162,7 +174,11 @@ prompt. The protected process always requires a separate mouse or keyboard
 decision before loading the engine. Cancel is the default. A fresh profile
 uses in-memory defaults; only standard mode imports or writes preferences.
 For a Settings restart, the child verifies the initiating installation, user, session and
-process over a one-use channel. It waits for the old UI thread to release the
+process over a one-use channel. The standard server uses CurrentUserOnly.
+The anonymous client checks the pipe owner against the user SID, not the
+elevated token's default owner. It also checks the parent's limited token and
+image path before consent and again at handoff, holding the process handle
+through the server PID check. It waits for the old UI thread to release the
 instance mutex before creating its own tray or hotkeys. The elevated process
 does not host a Settings activation pipe. Open Settings from its tray.
 

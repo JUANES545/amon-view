@@ -87,9 +87,9 @@ begin
   case Status of
     0, 1: Result := '';
     2: Result := 'Amon View (Protected) requires its fixed local Program Files directory.';
-    3: Result := 'Setup could not verify the registered protected 1.2.2 installation. Check the installed version. Setup cannot replace other versions or unregistered folders.';
+    3: Result := 'Setup requires a clean installation or a verified Amon View (Protected) 1.2.2 or 1.2.14 installation. Leave unregistered folders in place.';
     4: Result := 'Setup found an unsafe path, link or permission. Do not change permissions to continue.';
-    5: Result := 'The protected files or uninstall records differ from the verified 1.2.2 package. Setup left them in place.';
+    5: Result := 'The protected files or uninstall records do not match the registered version. Setup left them in place.';
     6: Result := 'Quit Amon View from the tray in all Windows sessions and close any programs using its files. Then try again.';
   else
     Result := 'Setup could not verify the protected installation. No files were replaced.';

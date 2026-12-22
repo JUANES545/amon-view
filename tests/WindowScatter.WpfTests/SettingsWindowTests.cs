@@ -13,6 +13,73 @@ using Xunit;
 public sealed class SettingsWindowTests
 {
     [Fact]
+    public void SignInTransferRequiresTheExactRegisteredUserCommand()
+    {
+        const string local = @"C:\Users\Test\AppData\Local";
+        const string folder = local + @"\Programs\MissionView";
+        const string exe = folder + @"\MissionView.exe";
+        const string command = "\"" + exe + "\"";
+        Assert.True(StartupRegistration.MatchesUserStartup(local, folder, folder + "\\", exe, command));
+        foreach (string other in new[] { exe, command + " --settings", command + " ", "\"%LOCALAPPDATA%\\Programs\\MissionView\\MissionView.exe\"",
+            "\"C:\\Program Files\\Amon View Protected\\MissionView.exe\"", "\"C:\\Temp\\MissionView.exe\"" })
+            Assert.False(StartupRegistration.MatchesUserStartup(local, folder, folder + "\\", exe, other));
+        Assert.False(StartupRegistration.MatchesUserStartup(local, folder, folder + "\\", exe + ".old", command));
+        Assert.False(StartupRegistration.MatchesUserStartup(local, folder + ".old", folder + "\\", exe, command));
+        Assert.False(StartupRegistration.MatchesUserStartup(local, folder, null, exe, command));
+        Assert.False(StartupRegistration.MatchesUserStartup(local, folder, folder + "\\", exe, null));
+        Assert.False(StartupRegistration.MatchesUserStartup(local, @"C:\Temp", @"C:\Temp\", @"C:\Temp\MissionView.exe", "\"C:\\Temp\\MissionView.exe\""));
+    }
+
+    [Theory]
+    [InlineData((int)SessionAccess.ConfirmInApp, true, true)]
+    [InlineData((int)SessionAccess.CanRestart, false, false)]
+    [InlineData((int)SessionAccess.UserInstall, true, false)]
+    [InlineData((int)SessionAccess.Administrator, true, false)]
+    public void SignInTransferIsExplicitAndNeverWritesTheProfile(int access, bool enabled, bool offered) => RunSta(() =>
+    {
+        var source = new AppSettings { RunOnStartup = enabled };
+        int changes = 0;
+        bool confirmed = false;
+        var window = new SettingsWindow(source, _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: (SessionAccess)access, transferStartup: () => changes++, confirmTransfer: () => confirmed);
+        try
+        {
+            var actions = Descendants(window).OfType<Button>().Where(b => Equals(b.Content, "Use Protected at sign-in")).ToList();
+            Assert.Equal(offered ? 1 : 0, actions.Count);
+            Assert.Equal(0, changes);
+            if (!offered) return;
+            var action = actions.Single();
+            Assert.False(Check(window, "Start with Windows").IsEnabled);
+            action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Equal(0, changes);
+            confirmed = true;
+            action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Equal(1, changes);
+            Assert.False(action.IsEnabled);
+            Assert.True(Check(window, "Start with Windows").IsEnabled);
+            Assert.True(source.RunOnStartup);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void ChangedSignInEntryDoesNotReportSuccessOrSavePreferences() => RunSta(() =>
+    {
+        var source = new AppSettings { RunOnStartup = true };
+        var window = new SettingsWindow(source, _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: SessionAccess.CanRestart, confirmTransfer: () => true,
+            transferStartup: () => throw new System.IO.IOException("The sign-in entry changed."));
+        try
+        {
+            Button(window, "Use Protected at sign-in").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Contains(Descendants(window).OfType<TextBlock>(), text => text.Text.Contains("The sign-in entry changed."));
+            Assert.False(Check(window, "Start with Windows").IsEnabled);
+            Assert.True(source.RunOnStartup);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public void AdministratorConfirmationDefaultsToCancelAndIgnoresProgrammaticClicks() => RunSta(() =>
     {
         var dialog = new AdministratorConsent { ShowActivated = false, ShowInTaskbar = false,

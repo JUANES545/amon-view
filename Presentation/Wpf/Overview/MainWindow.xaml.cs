@@ -219,7 +219,7 @@ namespace WindowScatter
             if (IsCoordinator)
             {
 #if !RUST_HYBRID_UI || AMON_PRODUCTION
-                try { if (!IsAdministratorSession) StartupRegistration.Apply(settings.RunOnStartup); }
+                try { if (!IsAdministratorSession) StartupRegistration.Apply(settings.RunOnStartup, onLaunch: true); }
                 catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException
                     or System.Security.SecurityException or InvalidOperationException)
                 {

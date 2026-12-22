@@ -53,7 +53,7 @@ New-Item -ItemType Directory -Path $output | Out-Null
 $variant = if ($ProtectedInstall) { '-Protected' } else { '' }
 $defines = @()
 if ($ProtectedInstall) {
-    if ([version]$version -le [version]'1.2.2') { throw 'The protected upgrade must be newer than 1.2.2.' }
+    if ([version]$version -le [version]'1.2.14') { throw 'The protected upgrade must be newer than 1.2.14.' }
     # The in-place upgrade must replace the entire pinned payload, leaving no obsolete binaries.
     $names = [Collections.Generic.List[string]]::new()
     foreach ($file in Get-ChildItem -LiteralPath $app -Recurse -File -Force) {

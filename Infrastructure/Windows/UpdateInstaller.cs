@@ -8,6 +8,8 @@ namespace WindowScatter;
 
 internal static class UpdateInstaller
 {
+    internal const string UserRegistration = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{E983258E-4F39-4514-96FD-BCC8D270BAAF}_is1";
+
     internal static bool IsSupported() => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100) &&
         RuntimeInformation.OSArchitecture == Architecture.X64 && Environment.Is64BitProcess;
 
@@ -21,8 +23,7 @@ internal static class UpdateInstaller
             if (ProtectedInstallation.IsRegistered()) return true;
 #endif
             using var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
-            using var registration = user.OpenSubKey(
-                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{E983258E-4F39-4514-96FD-BCC8D270BAAF}_is1");
+            using var registration = user.OpenSubKey(UserRegistration);
             return registration?.GetValue("DisplayIcon", null, RegistryValueOptions.DoNotExpandEnvironmentNames) is string icon
                 && MatchesRegisteredExecutable(executable, icon);
         }
