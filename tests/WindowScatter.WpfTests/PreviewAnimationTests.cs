@@ -8,6 +8,30 @@ using Xunit;
 public class PreviewAnimationTests
 {
     [Fact]
+    public void HiddenKeepAliveSleepsUntilTheUiPublishesVisibleTargetsAndStopsWhileParked() => RunSta(() =>
+    {
+        var thumb = Thumb();
+        thumb.ClickBorder = new Border { Visibility = Visibility.Hidden };
+        using var flushed = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var manager = new WindowAnimationManager([thumb], () => { flushed.Set(); release.Wait(2000); return 0; });
+        try
+        {
+            manager.StartKeepAlive();
+            Assert.False(flushed.Wait(60));
+            thumb.ClickBorder.Visibility = Visibility.Visible;
+            manager.RefreshKeepAliveTargets();
+            Assert.True(flushed.Wait(TimeSpan.FromSeconds(2)));
+            thumb.ClickBorder.Visibility = Visibility.Hidden;
+            manager.RefreshKeepAliveTargets();
+            flushed.Reset();
+            release.Set();
+            Assert.False(flushed.Wait(60));
+        }
+        finally { release.Set(); manager.StopKeepAlive(); }
+    });
+
+    [Fact]
     public void BackdropOpeningNeverWaitsAndInvalidatedResultsDoNotGetApplied()
     {
         using var release = new ManualResetEventSlim();

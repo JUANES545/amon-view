@@ -90,12 +90,6 @@ namespace WindowScatter
 
         private bool timerPeriodActive;
 
-        // Working-set floor while the overlay is open (see ApplyWorkingSetFloor).
-        private UIntPtr origWsMin;
-        private UIntPtr origWsMax;
-        private ulong wsFloorMinBytes;
-        private bool wsFloorApplied;
-
         private AppSettings settings;
 
         // Effective DPI scale (dpi/96) of the monitor the overlay is currently on.
@@ -648,7 +642,6 @@ namespace WindowScatter
             trayIcon = null;
             trayImage?.Dispose();
             trayImage = null;
-            RestoreWorkingSet();
             hwndSource?.RemoveHook(WndProc);
             if (timerPeriodActive)
             {
@@ -922,7 +915,6 @@ namespace WindowScatter
                     activeView!.FocusOverviewInput();
                 TraceShortcut(GetForegroundWindow() == activeView!.chromeHandle ? "focus-acquired" : "focus-not-acquired");
                 desktopToggle.ForgetRestore();
-                ApplyWorkingSetFloor();
                 var settled = new OverviewReturnGroup(views.Count,
                     () => !isClosing && scatterInteraction.IsOpen && generation == scatterInteraction.Generation,
                     () => Dispatcher.BeginInvoke(new Action(() =>
@@ -973,6 +965,7 @@ namespace WindowScatter
                     view.minimizedStrip.Visibility = Visibility.Visible;
                 }
                 if (scatterInteraction.IsOwnWindow(GetForegroundWindow())) ShowSettledSearchInput();
+                QueueOverviewMetadata();
                 StartWindowObservation();
                 if (desktopsEligible)
                 {
@@ -1273,78 +1266,6 @@ namespace WindowScatter
 
         #region Cleanup
 
-        #region Working Set Floor
-
-        // Between the scatter and return animations the overlay sits fully idle:
-        // no CPU, no page faults. Windows' working-set manager therefore ages our
-        // pages out and trims us (the "cliff" in the memory graph), and the first
-        // input afterwards faults thousands of pages back at once — a stall right
-        // at the start of the return animation, worse with more windows (more DWM
-        // thumbnail surfaces mapped). Pin a floor under the working set while the
-        // overlay is open and release it once hidden.
-        private void ApplyWorkingSetFloor()
-        {
-            try
-            {
-                var proc = System.Diagnostics.Process.GetCurrentProcess();
-                if (!wsFloorApplied)
-                {
-                    GetProcessWorkingSetSize(proc.Handle, out origWsMin, out origWsMax);
-                    wsFloorApplied = true;
-                }
-                proc.Refresh();
-                RaiseFloor(proc);
-            }
-            catch { }
-        }
-
-        // Runs on the 1s keepalive once the scatter animation has settled, so the
-        // floor tracks the true DWM thumbnail working-set peak.
-        private void RaiseWorkingSetFloorIfNeeded()
-        {
-            if (!wsFloorApplied || animationManager == null || animationManager.IsAnimating)
-                return;
-            try
-            {
-                var proc = System.Diagnostics.Process.GetCurrentProcess();
-                proc.Refresh();
-                RaiseFloor(proc);
-            }
-            catch { }
-        }
-
-        private void RaiseFloor(System.Diagnostics.Process proc)
-        {
-            const ulong MARGIN = 128UL * 1024 * 1024;
-            const ulong HYST = 32UL * 1024 * 1024;
-            const ulong CAP = 1024UL * 1024 * 1024;
-
-            ulong desired = (ulong)proc.WorkingSet64 + MARGIN;
-            if (desired > CAP) desired = CAP;
-            if (desired <= wsFloorMinBytes + HYST) return;
-
-            ulong max = origWsMax.ToUInt64();
-            if (max < desired + MARGIN) max = desired + MARGIN;
-
-            if (SetProcessWorkingSetSizeEx(proc.Handle, (UIntPtr)desired, (UIntPtr)max, QUOTA_LIMITS_HARDWS_MIN_ENABLE))
-                wsFloorMinBytes = desired;
-        }
-
-        private void RestoreWorkingSet()
-        {
-            if (!wsFloorApplied) return;
-            wsFloorApplied = false;
-            wsFloorMinBytes = 0;
-            try
-            {
-                var proc = System.Diagnostics.Process.GetCurrentProcess();
-                SetProcessWorkingSetSizeEx(proc.Handle, origWsMin, origWsMax, 0);
-            }
-            catch { }
-        }
-
-        #endregion
-
         private void FullCleanup()
         {
             ResetFileDrag();
@@ -1365,7 +1286,6 @@ namespace WindowScatter
             previewExpanded = false;
             previewKey.Release();
             scatterInteraction.ClearDismissRequest();
-            RestoreWorkingSet();
             if (timerPeriodActive)
             {
                 timeEndPeriod(1);

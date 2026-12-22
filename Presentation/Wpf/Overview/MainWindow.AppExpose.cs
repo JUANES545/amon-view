@@ -213,13 +213,22 @@ namespace WindowScatter
             }
         }
 
-        private Dictionary<IntPtr, List<WindowInfo>> EnumerateOverviewWindows(
-            IReadOnlyDictionary<WindowActivationTarget, string?>? knownApplicationNames = null)
+        private Dictionary<IntPtr, List<WindowInfo>> EnumerateOverviewWindows()
         {
             appExposeRequest?.BeginEnumeration();
-            return windowEnumerator.EnumerateByMonitor(monitors, appExposeRequest, showMinimizedWindows,
-                views.Select(v => v.monitor).ToArray(), showMinimizedInOverview: showMinimizedWindows,
-                knownApplicationNames: knownApplicationNames);
+            var windows = windowEnumerator.EnumerateByMonitor(monitors, appExposeRequest, showMinimizedWindows,
+                views.Select(v => v.monitor).ToArray(), showMinimizedInOverview: showMinimizedWindows);
+            if (isScatterActive) return windows;
+
+            // The executable name survives title changes, but never crosses an opening.
+            var previous = views.SelectMany(v => v.overviewSources).ToDictionary(w => w.Identity);
+            foreach (var window in windows.Values.SelectMany(group => group))
+            {
+                if (!previous.TryGetValue(window.Identity, out var old)) continue;
+                window.ApplicationName = old.ApplicationName;
+                window.ApplicationNameResolved = old.ApplicationNameResolved;
+            }
+            return windows;
         }
 
         [DllImport("user32.dll", SetLastError = true)]

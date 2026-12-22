@@ -38,7 +38,8 @@ namespace WindowScatter
         // Active DWM keep-alive: keeps DWM composing and GPU clocks warm while the
         // overlay sits idle, matching the effect of background video playback.
         private Thread? keepAliveThread;
-        private volatile bool keepAliveRunning;
+        private readonly object keepAliveGate = new();
+        private volatile WindowThumb[] keepAliveTargets = [];
         private int keepAliveGen;
 
         // Set WINDOWSCATTER_FRAMELOG=1 to dump per-frame timing CSVs to %TEMP%\WindowScatter.
@@ -207,40 +208,65 @@ namespace WindowScatter
         {
             StopKeepAlive();
             if (windowThumbs.Count == 0) return;
-            var thumbs = windowThumbs.ToArray();
             int gen = ++keepAliveGen;
-            keepAliveRunning = true;
-            var thread = new Thread(() => KeepAliveLoop(gen, thumbs))
+            var thread = new Thread(() => KeepAliveLoop(gen))
             {
                 IsBackground = true,
                 Name = "WindowScatterDwmKeepAlive",
                 Priority = ThreadPriority.Normal
             };
             keepAliveThread = thread;
+            RefreshKeepAliveTargets();
             thread.Start();
+        }
+
+        internal void RefreshKeepAliveTargets()
+        {
+            if (keepAliveThread == null) return;
+            // IsFiltered reads WPF visibility. Publish the snapshot from the dispatcher only.
+            var visible = windowThumbs.Where(t => !t.IsFiltered).ToArray();
+            lock (keepAliveGate)
+            {
+                keepAliveTargets = visible;
+                Monitor.PulseAll(keepAliveGate);
+            }
         }
 
         public void StopKeepAlive()
         {
-            keepAliveGen++;
-            keepAliveRunning = false;
             var thread = keepAliveThread;
+            if (thread == null) return;
             keepAliveThread = null;
-            if (thread != null && Thread.CurrentThread != thread && thread.IsAlive && !thread.Join(100))
+            lock (keepAliveGate)
+            {
+                keepAliveGen++;
+                keepAliveTargets = [];
+                Monitor.PulseAll(keepAliveGate);
+            }
+            if (Thread.CurrentThread != thread && thread.IsAlive && !thread.Join(100))
                 System.Diagnostics.Trace.TraceWarning("DWM presentation did not release its keep-alive worker within 100ms; generation cancelled.");
         }
 
-        private void KeepAliveLoop(int gen, WindowThumb[] thumbs)
+        private void KeepAliveLoop(int gen)
         {
             bool toggle = false;
-            while (keepAliveRunning && gen == Volatile.Read(ref keepAliveGen))
+            while (gen == Volatile.Read(ref keepAliveGen))
             {
+                var thumbs = keepAliveTargets;
+                if (thumbs.Length == 0)
+                {
+                    lock (keepAliveGate)
+                        while (gen == keepAliveGen && keepAliveTargets.Length == 0)
+                            Monitor.Wait(keepAliveGate);
+                    continue;
+                }
                 toggle = !toggle;
                 byte opacity = toggle ? (byte)254 : (byte)255;
 
                 for (int i = 0; i < thumbs.Length; i++)
                 {
                     if (gen != Volatile.Read(ref keepAliveGen)) return;
+                    if (thumbs != keepAliveTargets) break;
                     var thumb = thumbs[i];
                     if (thumb.ThumbnailHandle != IntPtr.Zero)
                     {
@@ -250,7 +276,7 @@ namespace WindowScatter
 
                 // Keeps DWM composing at native vsync with near-zero CPU usage.
                 if (gen != Volatile.Read(ref keepAliveGen)) return;
-                PaceCompositor();
+                if (thumbs == keepAliveTargets) PaceCompositor();
             }
         }
 

@@ -35,6 +35,7 @@ namespace WindowScatter
         private readonly Func<bool> effectsEnabled;
         private readonly Func<string>? selectionBorderColor;
         private readonly List<MinimizedWindowButton> buttons = [];
+        internal Func<IntPtr, ImageSource?> ReadIcon { get; }
 
         public MinimizedWindowStrip(IReadOnlyList<WindowInfo> windows, double width, double displayHeight, double scale,
             Action<IntPtr> clicked, Action<IntPtr> hovered, Func<IntPtr, ImageSource?>? readIcon = null,
@@ -42,6 +43,7 @@ namespace WindowScatter
         {
             if (!double.IsFinite(scale) || scale <= 0) throw new ArgumentOutOfRangeException(nameof(scale));
             select = selected ?? (handle => SetSelected(handle));
+            ReadIcon = readIcon ?? ReadWindowIcon;
             this.effectsEnabled = effectsEnabled ?? (() => true);
             this.selectionBorderColor = selectionBorderColor;
             this.scale = scale;
@@ -94,14 +96,11 @@ namespace WindowScatter
                     Text = window.Title, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 14,
                     FontFamily = new("Segoe UI"), LineHeight = 20, VerticalAlignment = VerticalAlignment.Center
                 };
-                var source = (readIcon ?? ReadWindowIcon)(window.Handle);
 #if !RUST_HYBRID_UI
                 var content = new DockPanel();
-                FrameworkElement icon = source != null
-                    ? new Image { Source = source, Width = 24, Height = 24 }
-                    : new System.Windows.Shapes.Path { Width = 24, Height = 24, Stretch = Stretch.Uniform,
+                var icon = new System.Windows.Shapes.Path { Width = 24, Height = 24, Stretch = Stretch.Uniform,
                         StrokeThickness = 1.5, Data = System.Windows.Media.Geometry.Parse("M2,3 L22,3 22,21 2,21 Z M2,8 L22,8") };
-                if (icon is System.Windows.Shapes.Path glyph) glyph.SetBinding(System.Windows.Shapes.Shape.StrokeProperty,
+                icon.SetBinding(System.Windows.Shapes.Shape.StrokeProperty,
                     new Binding(nameof(Control.Foreground)) { RelativeSource = new(RelativeSourceMode.FindAncestor, typeof(Button), 1) });
                 icon.Margin = new Thickness(0, 0, 10, 0);
                 icon.IsHitTestVisible = false;
@@ -111,14 +110,13 @@ namespace WindowScatter
                 var button = new MinimizedWindowButton(this, window.Handle)
                 {
 #if RUST_HYBRID_UI
-                    Content = title, ApplicationIcon = source, Template = null, ClipToBounds = true,
+                    Content = title, Template = null, ClipToBounds = true,
 #else
                     Content = content, Template = template, Style = itemStyle,
 #endif
                     IsTabStop = false,
                     Focusable = true,
-                    ToolTip = $"{window.Title}\nMinimized. Press Enter to restore. Preview and moving are unavailable." +
-                        (source == null ? "\nApplication icon unavailable." : "")
+                    ToolTip = $"{window.Title}\nMinimized. Press Enter to restore. Preview and moving are unavailable."
                 };
                 var tooltip = new ToolTip { Content = button.ToolTip, PlacementTarget = button };
                 button.ToolTip = tooltip;
@@ -411,8 +409,31 @@ namespace WindowScatter
         internal bool IsFiltered => Parent is Border { Visibility: Visibility.Hidden } or
             Grid { Parent: Border { Visibility: Visibility.Hidden } };
 
+        internal bool IconResolved { get; private set; }
+
+        internal void SetApplicationIcon(ImageSource? icon)
+        {
+            IconResolved = true;
+            if (icon == null)
+            {
+                if (ToolTip is ToolTip tip) tip.Content += "\nApplication icon unavailable.";
+                return;
+            }
 #if RUST_HYBRID_UI
-        internal ImageSource? ApplicationIcon { get; init; }
+            ApplicationIcon = icon;
+            InvalidateVisual();
+#else
+            var content = (DockPanel)Content;
+            var image = new Image { Source = icon, Width = 24, Height = 24, Margin = new Thickness(0, 0, 10, 0),
+                IsHitTestVisible = false };
+            DockPanel.SetDock(image, Dock.Left);
+            content.Children.RemoveAt(0);
+            content.Children.Insert(0, image);
+#endif
+        }
+
+#if RUST_HYBRID_UI
+        internal ImageSource? ApplicationIcon { get; private set; }
 
         protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
         {

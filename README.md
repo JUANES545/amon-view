@@ -88,9 +88,9 @@ https://github.com/user-attachments/assets/4e6aa265-d1ed-409e-86bf-59e7bbbac960
 
 ## Working with windows
 
-- **Search:** Type a title or app name after the overview settles. Some apps only expose a title. Matches keep their positions. Clear the search to use the held preview.
+- **Search:** Type a title or app name after the overview settles. Titles are ready first. As app names arrive, matching windows appear without retyping. Some apps only expose a title. Hidden previews pause their refresh until they match again. Clear the search to use the held preview.
 - **Live layout:** Eligible windows appear and disappear without taking focus. Updates respect the current filters and wait for drags or transitions to finish. Previews keep their positions when they fit; a lone maximized preview recenters. Layout positions stay in memory without saving window titles or screenshots.
-- **App Exposé:** Point at an app and open App Exposé to see its windows. Its bottom shelf lists minimized windows by title and icon, without live previews. Select one to restore it.
+- **App Exposé:** Point at an app and open App Exposé to see its windows. The bottom shelf shows minimized windows by title, without live previews. Icons load in the background. Select a window to restore it.
 - **Move or close:** With **All displays** enabled, drag a preview to another display and release, or press `Escape` to cancel. To close a window, middle-click its preview, use its **X**, or choose **Close window** from its menu.
 
 Closing sends a normal request once per window per overview session. The app decides whether to close; Amon View does not dismiss save prompts or force quit. A recognized owned prompt can take you out of the overview. If an app keeps its prompt inside the window, press `Escape` to check the last window you asked to close.

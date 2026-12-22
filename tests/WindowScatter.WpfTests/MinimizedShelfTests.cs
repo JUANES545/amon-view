@@ -15,6 +15,24 @@ using Xunit;
 
 public class MinimizedShelfTests
 {
+    [Fact]
+    public void ShelfBuildsWithoutRequestingIconsAndKeepsTheSameButtonWhenAnIconArrives() => RunSta(() =>
+    {
+        var strip = new MinimizedWindowStrip([Info(1)], 600, 600, 1, _ => { }, _ => { },
+            _ => throw new InvalidOperationException("Icon requested during construction."));
+        var thumb = Assert.Single(strip.Thumbs);
+        var button = thumb.MinimizedButton!;
+        var name = AutomationProperties.GetName(button);
+        strip.SetSelected(thumb.WindowHandle);
+        var icon = new DrawingImage();
+        icon.Freeze();
+        button.SetApplicationIcon(icon);
+        Assert.Same(button, thumb.ClickBorder.Child);
+        Assert.True(button.IsSelected);
+        Assert.Equal(name, AutomationProperties.GetName(button));
+        Assert.Same(icon, Assert.IsType<Image>(((DockPanel)button.Content).Children[0]).Source);
+    });
+
     [Theory]
     [InlineData(46)]
     [InlineData(64)]
