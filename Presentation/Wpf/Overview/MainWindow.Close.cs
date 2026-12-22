@@ -168,8 +168,7 @@ public partial class MainWindow
             }
 #endif
             var previousDiagnostics = (appExposeRequest?.UnidentifiedWindows, appExposeRequest?.WindowsOverLimit);
-            var names = views.SelectMany(v => v.overviewSources).ToDictionary(w => w.Identity, w => w.ApplicationName);
-            var windows = EnumerateOverviewWindows(names);
+            var windows = EnumerateOverviewWindows();
             if (!windowEnumerator.LastScanComplete)
                 foreach (var view in views.Where(v => v.verifiedCard && v.overviewSources.Count == 0)) view.ClearDesktopCard();
             var changedViews = views.Where(v => Math.Abs(v.PlannedDesktopBand() - v.attemptedDesktopBand) > 1 ||
@@ -194,6 +193,7 @@ public partial class MainWindow
                 else activeView = ViewFor(retained);
                 if (IsSearching) RefreshSearchResults(retained, keyboardSelection: false);
                 else SelectWindow(retained != IntPtr.Zero ? retained : AllThumbs().FirstOrDefault()?.WindowHandle ?? IntPtr.Zero);
+                QueueOverviewMetadata();
                 RestorePendingCloseStatus();
             }
             if (previousDiagnostics != (appExposeRequest?.UnidentifiedWindows, appExposeRequest?.WindowsOverLimit) &&

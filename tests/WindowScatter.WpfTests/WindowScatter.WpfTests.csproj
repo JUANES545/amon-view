@@ -25,6 +25,7 @@
     <Compile Include="../../Presentation/Wpf/Updates/UpdatePanel.cs" Link="UpdatePanel.cs" />
     <Compile Include="../../Infrastructure/Updates/UpdateService.cs" Link="UpdateService.cs" />
     <Compile Include="../../Infrastructure/Windows/UpdateInstaller.cs" Link="UpdateInstaller.cs" />
+    <Compile Include="..\..\Infrastructure\Windows\StartupRegistration.cs" />
     <Compile Include="../../Infrastructure/Windows/SettingsActivation.cs" Link="SettingsActivation.cs" />
     <Compile Include="..\..\Infrastructure\Windows\AdministratorSession.cs;..\..\Infrastructure\Windows\ProtectedInstallation.cs" />
     <EmbeddedResource Include="../../Presentation/Wpf/Overview/MainWindow.xaml" LogicalName="MainWindow.xaml" />
@@ -63,6 +64,7 @@
     <Compile Include="../../Presentation/Wpf/Overview/MainWindow.Navigation.cs" Link="MainWindow.Navigation.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/MainWindow.Search.cs" Link="MainWindow.Search.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/MainWindow.Minimized.cs" Link="MainWindow.Minimized.cs" />
+    <Compile Include="../../Presentation/Wpf/Overview/MainWindow.Metadata.cs" Link="MainWindow.Metadata.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/MainWindow.DisplayOptions.cs" Link="MainWindow.DisplayOptions.cs" />
     <Compile Include="../../Presentation/Wpf/Rendering/WindowSwitcher.cs" Link="WindowSwitcher.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/MainWindow.Drag.cs" Link="MainWindow.Drag.cs" />

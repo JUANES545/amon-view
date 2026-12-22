@@ -15,7 +15,7 @@ internal enum SessionLaunch { Standard, Manual, Restart }
 internal static class AdministratorSession
 {
     private const string Switch = "--administrator-session";
-    private const string AlreadyRunning = "Amon View is already running. Use Settings > General in Amon View (Protected), or quit the running copy from the tray before starting as administrator.";
+    internal const string AlreadyRunning = "Only one copy of Amon View can run at a time. Right-click its tray icon and choose Quit, then open Amon View from Start. In Settings > General, choose Restart as administrator.";
     private const byte Ready = 1, Commit = 2, Accepted = 3;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
     private static string Marker(string endpoint) => endpoint + ".Administrator";
@@ -35,7 +35,7 @@ internal static class AdministratorSession
             throw new InvalidOperationException("Administrator sessions require a split-token Windows administrator with UAC enabled.");
         if (args.Length == 0 || SettingsActivation.IsRequested(args)) return SessionLaunch.Manual;
         if (TryParse(args, out _, out _)) return SessionLaunch.Restart;
-        throw new InvalidOperationException("Start Amon View (Protected) from Start without extra arguments.");
+        throw new InvalidOperationException("Open Amon View from Start without extra arguments.");
     }
 
     internal static SessionLaunch Initialize(string[] args)
@@ -49,8 +49,12 @@ internal static class AdministratorSession
             ProtectedInstallation.VerifiedExecutable();
             if (ReadConsentPolicy(type) != SessionAccess.Administrator || !SameInteractiveUser(identity))
                 throw new InvalidOperationException("Use the signed-in Windows administrator account in its own desktop session with UAC enabled.");
-            if (launch == SessionLaunch.Restart && !IsReserved(SettingsActivation.EndpointName()))
-                throw new InvalidOperationException("This restart request is no longer active. Try again from Settings > General.");
+            if (launch == SessionLaunch.Restart)
+            {
+                if (!IsReserved(SettingsActivation.EndpointName()) || !TryParse(args, out int parentId, out _))
+                    throw new InvalidOperationException("This restart request is no longer active. Try again from Settings > General.");
+                using var parent = VerifyParent(parentId);
+            }
             Access = SessionAccess.Administrator;
             return launch;
         }
@@ -60,7 +64,7 @@ internal static class AdministratorSession
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            Trace.TraceWarning($"Protected setup registration unavailable: 0x{error.HResult:X8}.");
+            Trace.TraceWarning($"Machine registration unavailable: 0x{error.HResult:X8}.");
             Access = SessionAccess.UserInstall;
         }
         return launch;
@@ -73,13 +77,40 @@ internal static class AdministratorSession
         if (!Environment.UserInteractive || shell == 0 || GetWindowThreadProcessId(shell, out uint pid) == 0)
             return false;
         using var process = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        return SameStandardAccount(process, identity) &&
+            GetShellWindow() == shell && GetWindowThreadProcessId(shell, out uint current) != 0 && current == pid;
+    }
+
+    private static bool SameStandardAccount(SafeProcessHandle process, WindowsIdentity identity)
+    {
         if (process.IsInvalid || !OpenProcessToken(process, 8, out var token)) return false;
         using (token)
-        using (var desktop = new WindowsIdentity(token.DangerousGetHandle()))
+        using (var owner = new WindowsIdentity(token.DangerousGetHandle()))
         {
             int session = TokenValue(identity.AccessToken, 12); // TokenSessionId
-            return MatchesDesktop(identity.User, session, desktop.User, TokenValue(token, 12), TokenValue(token, 18)) &&
-                GetShellWindow() == shell && GetWindowThreadProcessId(shell, out uint current) != 0 && current == pid;
+            return MatchesDesktop(identity.User, session, owner.User, TokenValue(token, 12), TokenValue(token, 18)) &&
+                TokenValue(token, 20) == 0;
+        }
+    }
+
+    internal static SafeProcessHandle VerifyParent(int parentId)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var parent = OpenProcess(0x1000, false, (uint)parentId);
+        try
+        {
+            var path = new System.Text.StringBuilder(32768);
+            int length = path.Capacity;
+            if (!SameStandardAccount(parent, identity) ||
+                !QueryFullProcessImageNameW(parent, 0, path, ref length) ||
+                !string.Equals(path.ToString(), Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The restart must come from the same installation, account and desktop session.");
+            return parent;
+        }
+        catch
+        {
+            parent.Dispose();
+            throw;
         }
     }
 
@@ -164,6 +195,11 @@ internal static class AdministratorSession
         using var pipe = new NamedPipeServerStream(Channel(endpoint, ticket), PipeDirection.InOut, 1,
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         using var child = await Task.Run(() => RequestConsent(owner, ticket, stop), stop);
+        await WaitForReplacementAsync(pipe, child, stop);
+    }
+
+    internal static async Task WaitForReplacementAsync(NamedPipeServerStream pipe, Process child, CancellationToken stop)
+    {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
         // Allow time for the user's decision, but stop waiting immediately on refusal.
         deadline.CancelAfter(TimeSpan.FromMinutes(2));
@@ -214,6 +250,8 @@ internal static class AdministratorSession
         try
         {
             instance = Mutex.OpenExisting(endpoint, new NamedWaitHandleOptions());
+            // Keep the verified process object alive through the pipe PID check.
+            using var parent = VerifyParent(parentId);
             ConfirmAsync(Channel(endpoint, ticket), parentId).GetAwaiter().GetResult();
             // Mutex ownership stays on the WPF thread. The old instance releases
             // this exact object only after removing its tray, shortcuts and pipe.
@@ -264,6 +302,8 @@ internal static class AdministratorSession
     private static extern uint GetWindowThreadProcessId(nint window, out uint pid);
     [DllImport("kernel32.dll")]
     private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, uint flags, System.Text.StringBuilder path, ref int length);
     [DllImport("advapi32.dll")]
     private static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
     [DllImport("kernel32.dll", SetLastError = true)]

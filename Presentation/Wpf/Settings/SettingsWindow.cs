@@ -66,7 +66,8 @@ internal sealed partial class SettingsWindow : Window
 
     internal SettingsWindow(AppSettings source, Func<AppSettings, bool> apply, UIElement updates, Func<bool> isAppExposeAvailable,
         Func<bool>? confirmReset = null, Action<Uri>? openProjectLink = null,
-        SessionAccess? access = null, Func<nint, CancellationToken, Task>? restart = null)
+        SessionAccess? access = null, Func<nint, CancellationToken, Task>? restart = null,
+        Action? transferStartup = null, Func<bool>? confirmTransfer = null)
     {
         this.source = source;
         this.apply = apply;
@@ -176,6 +177,8 @@ internal sealed partial class SettingsWindow : Window
         startup.ToolTip = "The personal preview leaves the installed app's startup registration unchanged.";
 #endif
         AddPreference(general, "startup", "Startup", startup, "Open Amon View when you sign in to Windows.", "start with Windows login");
+        if (source.RunOnStartup && access is not (null or SessionAccess.Administrator or SessionAccess.UserInstall) && transferStartup != null)
+            AddStartupTransfer(general, transferStartup, confirmTransfer);
         foreach (var color in new[] { "White", "Blue", "Mint" })
             selectionBorder.Items.Add(new ComboBoxItem { Content = color, Tag = color });
         RestoreSelectionBorder(source);
@@ -383,27 +386,55 @@ internal sealed partial class SettingsWindow : Window
         categories.SelectedIndex = 3;
     }
 
+    private void AddStartupTransfer(Panel general, Action transfer, Func<bool>? confirm)
+    {
+        startup.IsEnabled = false;
+        var button = new Button { Content = "Restore sign-in startup" };
+        AddPreference(general, "restore-startup", "Missing or outdated sign-in entry", button,
+            "Start this installation of Amon View in standard mode when you sign in.", "startup Windows");
+        AutomationProperties.SetName(button, "Restore sign-in startup");
+        confirm ??= () => MessageBox.Show(this,
+            "Set Amon View in Program Files to start when you sign in? It will run without administrator access.",
+            "Restore sign-in startup", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        button.Click += (_, _) =>
+        {
+            if (!button.IsEnabled || !confirm()) return;
+            try
+            {
+                transfer();
+                button.IsEnabled = false;
+                startup.IsEnabled = true;
+                feedback.Tag = null;
+                feedback.Text = "Amon View will start in standard mode when you sign in.";
+            }
+            catch (Exception error) when (AdministratorSession.IsFailure(error))
+            {
+                feedback.Tag = "Error";
+                feedback.Text = $"Could not restore sign-in startup. {error.Message}";
+            }
+        };
+    }
+
     private void AddSessionAccess(Panel general, SessionAccess access, Func<nint, CancellationToken, Task>? restart)
     {
         if (access == SessionAccess.UserInstall)
         {
             string version = typeof(SettingsWindow).Assembly.GetName().Version!.ToString(3);
-            var steps = new Button { Content = "Protected setup steps" };
+            var steps = new Button { Content = "Installation steps" };
             AddPreference(general, "administrator-session", "Run as administrator", steps,
-                $"Requires Amon View (Protected) {version} in Program Files. This copy cannot elevate.", "restart elevated UAC");
-            AutomationProperties.SetName(steps, "Protected setup steps for Run as administrator");
+                "Requires Amon View in Program Files. This copy cannot elevate.", "restart elevated UAC");
+            AutomationProperties.SetName(steps, "Installation steps for Run as administrator");
             steps.Click += (_, _) =>
             {
                 feedback.Tag = null;
-                feedback.Text = "Turn off Start with Windows here if enabled, then quit from the tray. " +
-                    $"Run MissionView-{version}-Protected-Setup.exe. Setup can update a verified protected 1.2.2 in place. " +
-                    "Open Amon View (Protected) from Start and choose General > Restart as administrator.";
+                feedback.Text = $"Choose Quit from the tray. Run MissionView-{version}-Setup.exe to install Amon View in Program Files. " +
+                    "Open Amon View from Start, then choose General > Restart as administrator.";
             };
             return;
         }
         string text = access switch
         {
-            SessionAccess.Administrator => "Administrator session. Settings are read-only. Desktop icons, file drags, desktop cards, external links and updates are off. Quit from the tray and open Amon View (Protected) from Start to return to standard mode.",
+            SessionAccess.Administrator => "Administrator session. Settings are read-only. Desktop icons, file drags, desktop cards, external links and updates are off. Quit from the tray and open Amon View from Start to return to standard mode.",
             SessionAccess.StandardAccount => "Sign in with a Windows administrator account that uses UAC. Amon View cannot switch accounts.",
             SessionAccess.ConfirmInApp => "Windows may skip its prompt. Amon View will ask you to confirm this session. Settings will be read-only.",
             SessionAccess.CanRestart => "Approve the Windows prompt and confirm this session in Amon View. Settings will be read-only.",
@@ -428,7 +459,7 @@ internal sealed partial class SettingsWindow : Window
             if (!button.IsEnabled) return;
             button.IsEnabled = false;
             feedback.Tag = null;
-            feedback.Text = "Checking the protected installation. Confirm in Amon View to restart, or cancel to stay in standard mode.";
+            feedback.Text = "Checking the installation. Confirm in Amon View to restart, or cancel to stay in standard mode.";
             try
             {
                 await restart(new WindowInteropHelper(this).Handle, stop.Token);

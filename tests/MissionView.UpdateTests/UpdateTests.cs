@@ -61,6 +61,24 @@ public sealed class UpdateTests
     }
 
     [Fact]
+    public async Task UnifiedReleaseRequiresMachineScopeAndPreflightDigest()
+    {
+        using var fixture = new Fixture("1.2.18");
+        await Assert.ThrowsAsync<UpdateException>(() => fixture.Service.CheckAsync(new(1, 2, 17), default));
+        fixture.Manifest["installScope"] = "protected-machine";
+        fixture.Manifest["preflightSha256"] = new string('A', 64);
+        fixture.RebuildMetadata();
+        await Assert.ThrowsAsync<UpdateException>(() => fixture.Service.CheckAsync(new(1, 2, 17), default));
+        fixture.Manifest["installScope"] = "machine";
+        fixture.RebuildMetadata();
+        var release = await fixture.Service.CheckAsync(new(1, 2, 17), default);
+        Assert.Equal("MissionView-1.2.18-Setup.exe", release!.Installer.Name);
+        fixture.Manifest["preflightSha256"] = "invalid";
+        fixture.RebuildMetadata();
+        await Assert.ThrowsAsync<UpdateException>(() => fixture.Service.CheckAsync(new(1, 2, 17), default));
+    }
+
+    [Fact]
     public async Task ResolvesActualAnnotatedCommitInsteadOfMutableTargetCommitish()
     {
         using var fixture = new Fixture();

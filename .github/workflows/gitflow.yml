@@ -1,7 +1,7 @@
 name: GitFlow
 
 on:
-  pull_request_target:
+  pull_request:
     branches: [develop, main]
     types: [opened, reopened, synchronize, edited, ready_for_review]
 
@@ -13,12 +13,11 @@ concurrency:
 
 jobs:
   route:
-    name: Check PR route
+    name: gitflow/${{ github.base_ref }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: read
-      statuses: write
     steps:
       - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
@@ -42,14 +41,7 @@ jobs:
               ? pr.head.ref === 'develop' && pr.head.repo?.id === pr.base.repo.id
               : Boolean(pr.head.repo) && /^feature\/[a-z0-9][a-z0-9-]*$/.test(pr.head.ref);
 
-            // The job check belongs to the default branch; require this head status instead.
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: pr.head.sha,
-              context: `gitflow/${pr.base.ref}`,
-              state: allowed ? 'success' : 'failure',
-              description: allowed ? 'GitFlow route accepted.' : expected,
-              target_url: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${context.runId}`,
-            });
+            assert.equal(pr.head.sha, context.payload.pull_request.head.sha);
+            assert.equal(pr.base.ref, context.payload.pull_request.base.ref);
             core.info(`Checked PR #${number} at ${pr.head.sha} targeting ${pr.base.ref}.`);
             if (!allowed) core.setFailed(expected);

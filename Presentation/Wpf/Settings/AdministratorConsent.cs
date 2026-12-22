@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 
 namespace WindowScatter;
 
@@ -12,7 +13,7 @@ internal sealed class AdministratorConsent : Window
 
     internal AdministratorConsent()
     {
-        Title = "Amon View (Protected)";
+        Title = "Amon View";
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.Height;
@@ -33,25 +34,49 @@ internal sealed class AdministratorConsent : Window
         Loaded += (_, _) => cancel.Focus();
         cancel.Click += (_, _) => Close();
 
-        // A routed Click, UI Automation Invoke or synthetic input is not consent.
+        // Inspect the original HWND message, before WPF routes or forwards input.
+        // Never reuse a source classification for a later Click or automation event.
         bool pressed = false;
-        allow.PreviewMouseLeftButtonDown += (_, _) => pressed = IsActive && HardwareInput(Device.Mouse);
-        allow.PreviewMouseLeftButtonUp += (_, e) =>
+        nint handle = 0;
+        SourceInitialized += (_, _) =>
         {
-            bool clicked = pressed && IsActive && allow.IsPressed && HardwareInput(Device.Mouse);
-            pressed = false;
-            if (!clicked) return;
-            e.Handled = true;
-            Accept();
+            handle = new WindowInteropHelper(this).Handle;
+            HwndSource.FromHwnd(handle).AddHook(MouseMessage);
+            ComponentDispatcher.ThreadFilterMessage += KeyMessage;
         };
+        Closed += (_, _) => ComponentDispatcher.ThreadFilterMessage -= KeyMessage;
+        Deactivated += (_, _) => pressed = false;
         allow.LostMouseCapture += (_, _) => pressed = false;
-        allow.PreviewKeyDown += (_, e) =>
+
+        nint MouseMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
         {
-            if (e.Key is not (Key.Space or Key.Enter) || e.IsRepeat || !allow.IsKeyboardFocused ||
-                !IsActive || Keyboard.Modifiers != ModifierKeys.None || !HardwareInput(Device.Keyboard)) return;
-            e.Handled = true;
+            const int down = 0x0201, up = 0x0202;
+            if (message is not (down or up)) return 0;
+            bool start = pressed;
+            pressed = false;
+            if (handled || !IsActive || !HardwareInput(Device.Mouse)) return 0;
+            var pixels = new Point((short)lParam, (short)(lParam >> 16));
+            var point = HwndSource.FromHwnd(hwnd).CompositionTarget.TransformFromDevice.Transform(pixels);
+            if (InputHitTest(point) is not DependencyObject hit || (hit != allow && !allow.IsAncestorOf(hit))) return 0;
+            if (message == down) pressed = true;
+            else if (start && allow.IsMouseCaptured && allow.IsPressed)
+            {
+                handled = true;
+                Accept();
+            }
+            return 0;
+        }
+
+        void KeyMessage(ref MSG message, ref bool handled)
+        {
+            const int keyDown = 0x0100, space = 0x20, enter = 0x0D;
+            if (handled || message.hwnd != handle || message.message != keyDown ||
+                (int)message.wParam is not (space or enter) || (message.lParam & (1 << 30)) != 0 ||
+                !allow.IsKeyboardFocused || !IsActive || Keyboard.Modifiers != ModifierKeys.None ||
+                !HardwareInput(Device.Keyboard)) return;
+            handled = true;
             Accept();
-        };
+        }
         var hint = new TextBlock { TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetLiveSetting(hint, AutomationLiveSetting.Assertive);
         panel.Children.Add(hint);

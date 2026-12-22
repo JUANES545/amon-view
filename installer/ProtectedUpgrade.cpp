@@ -21,10 +21,29 @@ constexpr auto CurrentVersion = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion";
 constexpr auto UninstallKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{EBCE0479-6557-4200-B7A9-896378FE24C5}_is1";
 constexpr auto Folder = L"\\Amon View Protected";
 
-// 1.2.2, revision 418ca20d1f2cb066446e525eaec38ab796ffd2d3. See BUILDING.txt.
-constexpr auto PayloadHash = L"8864EB9583931A921CC4887CD6EF50060CA4D8F9A2B08F046920110AEB80E7B6";
-constexpr auto UninstallerHash = L"328FFDDA26F7776D1F32BA925B9C5B3D83F864DEAB3216973EA6DBBED1C7DE1B";
-constexpr auto LogHash = L"D155822095BC76EEA68FD4271BA2793603BD70A2765CCD51694E53E4E5BECA6E";
+// Each registration must match its own complete inventory and Inno records. See BUILDING.txt.
+struct Baseline { const wchar_t *version, *payload, *uninstaller, *log; };
+constexpr Baseline Baselines[] = {
+    {L"1.2.2", L"8864EB9583931A921CC4887CD6EF50060CA4D8F9A2B08F046920110AEB80E7B6",
+        L"328FFDDA26F7776D1F32BA925B9C5B3D83F864DEAB3216973EA6DBBED1C7DE1B",
+        L"D155822095BC76EEA68FD4271BA2793603BD70A2765CCD51694E53E4E5BECA6E"},
+    {L"1.2.14", L"F6F2CE7B919B68C66B3D4A42BC2033AB4BE23D75D1A72B2069F7EC5013FB8CB2",
+        L"09194BE74CA4440648B44EB463F38EF966F79DA616C7B1C2C8B1F3DA30565202",
+        L"983BE67AD529E42D1670BFA258429B6BE4F86033BF78B24B644F836286238E0F"},
+    {L"1.2.17", L"942E624B066B0E4C8E9FC5C3B950606D2BBEF387880A81EF8A03287E8A88C147",
+        L"065972D009F604251897ED37BED0DCED11E1A9EDE27FD1C76C4C46D85AF3DA85",
+        L"AB792C577D4DA2A6103E2E6F86A3EE2240934A516FE6B55E74D7F6A6886B2BD4"},
+    {L"1.2.18", L"74D67C9F3CF076520667F571939BCEE5A453B6A0BCB1AB5C92DF06B35DEBF568",
+        L"DDF4983AC3E483127FD3D5F8AE50F4B4148E1CEFB0EF2347981D887F03DED44C",
+        L"2881A8E21BF00C250F51CE23CF05775BC34D09B42EBDFC0D1D45E15314EA63BF"}
+};
+
+const Baseline* baseline(const wstring& version)
+{
+    for (const auto& entry : Baselines)
+        if (version == entry.version) return &entry;
+    return nullptr;
+}
 
 using Handle = std::unique_ptr<void, decltype(&CloseHandle)>;
 using Search = std::unique_ptr<void, decltype(&FindClose)>;
@@ -95,21 +114,27 @@ wstring value(HKEY key, const wchar_t* name)
     return text;
 }
 
+bool matchesName(const wstring& version, const wstring& name)
+{
+    const auto prefix = version == L"1.2.18" ? L"Amon View version " : L"Amon View (Protected) version ";
+    return baseline(version) && name == prefix + version;
+}
+
 struct Installation {
     wstring version, path, location, icon, uninstall, quiet;
     bool matches(const wstring& dir) const
     {
         const auto command = L"\"" + dir + L"\\unins000.exe\"";
-        return version == L"1.2.2" && path == dir && location == dir + L"\\" &&
+        return baseline(version) && path == dir && location == dir + L"\\" &&
             icon == dir + L"\\MissionView.exe" && uninstall == command && quiet == command + L" /SILENT";
     }
 };
 
-bool registered(const wstring& dir)
+const Baseline* registered(const wstring& dir)
 {
     HKEY raw = nullptr;
     auto error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, UninstallKey, REG_OPTION_OPEN_LINK, KEY_READ | KEY_WOW64_64KEY, &raw);
-    if (error == ERROR_FILE_NOT_FOUND) return false;
+    if (error == ERROR_FILE_NOT_FOUND) return nullptr;
     if (error != ERROR_SUCCESS) throw Registration;
     std::unique_ptr<HKEY__, decltype(&RegCloseKey)> key(raw, RegCloseKey);
     checkAcl(raw, SE_REGISTRY_KEY);
@@ -117,12 +142,13 @@ bool registered(const wstring& dir)
     if (RegQueryInfoKeyW(raw, nullptr, nullptr, nullptr, &children, nullptr, nullptr, nullptr, nullptr,
         nullptr, nullptr, nullptr) != ERROR_SUCCESS || children ||
         RegQueryValueExW(raw, L"SymbolicLinkValue", nullptr, nullptr, nullptr, nullptr) != ERROR_FILE_NOT_FOUND ||
-        value(raw, L"Inno Setup: Setup Version") != L"6.7.3" ||
-        value(raw, L"DisplayName") != L"Amon View (Protected) version 1.2.2" ||
-        !Installation{value(raw, L"DisplayVersion"), value(raw, L"Inno Setup: App Path"),
+        value(raw, L"Inno Setup: Setup Version") != L"6.7.3") throw Registration;
+    const auto version = value(raw, L"DisplayVersion");
+    if (!matchesName(version, value(raw, L"DisplayName")) ||
+        !Installation{version, value(raw, L"Inno Setup: App Path"),
             value(raw, L"InstallLocation"), value(raw, L"DisplayIcon"), value(raw, L"UninstallString"),
             value(raw, L"QuietUninstallString")}.matches(dir)) throw Registration;
-    return true;
+    return baseline(version);
 }
 
 wstring hash(const void* data, DWORD bytes)
@@ -218,13 +244,13 @@ struct Inventory {
         if (GetLastError() != ERROR_NO_MORE_FILES) throw Unverified;
     }
 
-    bool matches()
+    bool matches(const Baseline& expected)
     {
-        if (directories != 24 || files.size() != 497 || uninstaller != UninstallerHash || log != LogHash) return false;
+        if (directories != 24 || files.size() != 497 || uninstaller != expected.uninstaller || log != expected.log) return false;
         std::sort(files.begin(), files.end());
         wstring listing;
         for (const auto& line : files) listing += line;
-        return hash(listing.data(), static_cast<DWORD>(listing.size() * sizeof(wchar_t))) == PayloadHash;
+        return hash(listing.data(), static_cast<DWORD>(listing.size() * sizeof(wchar_t))) == expected.payload;
     }
 };
 
@@ -262,13 +288,13 @@ Result check(const wstring& dir)
         dir != root + Folder || GetDriveTypeW(root.substr(0, 3).c_str()) != DRIVE_FIXED) return WrongPath;
     auto parent = openEntry(root, true);
     checkIdle();
-    const bool installed = registered(dir);
+    const auto installed = registered(dir);
     const auto attributes = GetFileAttributesW(dir.c_str());
-    const auto action = destination(installed, attributes, GetLastError());
+    const auto action = destination(installed != nullptr, attributes, GetLastError());
     if (action != Upgrade) return action;
     Inventory inventory;
     inventory.scan(dir, L"");
-    if (!inventory.matches()) return Contents;
+    if (!inventory.matches(*installed)) return Contents;
     checkIdle();
     return Upgrade;
 }

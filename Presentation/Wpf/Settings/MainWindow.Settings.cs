@@ -36,8 +36,12 @@ public partial class MainWindow
             return;
         }
 #if AMON_PRODUCTION
+        Action? transfer = null;
+        try { transfer = StartupRegistration.OfferTransfer(settings); }
+        catch (Exception error) when (AdministratorSession.IsFailure(error)) { ReportSettingsError(error); }
         settingsWindow = new SettingsWindow(settings, ApplyPreferences, CreateUpdateControls(),
-            () => overviewHotkeys?.AppExpose != null, access: AdministratorSession.Access, restart: AdministratorSession.RestartAsync);
+            () => overviewHotkeys?.AppExpose != null, access: AdministratorSession.Access, restart: AdministratorSession.RestartAsync,
+            transferStartup: transfer);
 #else
         settingsWindow = new SettingsWindow(settings, ApplyPreferences, CreateUpdateControls(),
             () => overviewHotkeys?.AppExpose != null);
@@ -99,8 +103,8 @@ public partial class MainWindow
 #if !RUST_PERSONAL_PREVIEW
             if (startupChanged)
             {
-                startupAttempted = true;
                 StartupRegistration.Apply(settings.RunOnStartup);
+                startupAttempted = true;
             }
 #endif
             if (cornersChanged)

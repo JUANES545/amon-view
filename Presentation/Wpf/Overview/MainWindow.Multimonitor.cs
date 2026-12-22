@@ -404,6 +404,7 @@ namespace WindowScatter
                 var zOrder = WindowStacking.Capture();
                 var windows = EnumerateOverviewWindows();
                 foreach (var view in views) view.RebuildThumbnails(zOrder, windows[view.monitor.Handle], settled: true);
+                QueueOverviewMetadata();
                 session.Select(default);
                 if (IsSearching) RefreshSearchResults(target.Handle);
                 else SelectWindow(AllThumbs().Any(t => t.WindowHandle == target.Handle) ? target.Handle :

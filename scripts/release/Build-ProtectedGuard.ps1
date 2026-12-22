@@ -1,7 +1,8 @@
 [CmdletBinding()]
-param([switch]$TestFixtures, [switch]$CheckInstalled)
+param([switch]$TestFixtures, [switch]$CheckInstalled, [switch]$ExpectBusy)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($ExpectBusy -and !$CheckInstalled) { throw '-ExpectBusy requires -CheckInstalled.' }
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vc = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -18,6 +19,7 @@ try {
         $arguments = @(if ($CheckInstalled) {
             (Join-Path $build.FullName 'ProtectedUpgrade.dll')
             (Join-Path $env:ProgramW6432 'Amon View Protected')
+            if ($ExpectBusy) { '--expect-busy' }
         })
         & .\ProtectedUpgradeTests.exe @arguments
         if ($LASTEXITCODE) { throw 'Protected Setup preflight check failed.' }

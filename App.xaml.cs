@@ -69,7 +69,11 @@ namespace WindowScatter
             {
                 Trace.TraceError($"Could not start or activate Amon View: {SettingsActivation.Diagnostic(error)}");
                 if (openSettings)
-                    MessageBox.Show("Amon View could not open Settings. Use the tray icon, or quit the running copy before opening a different installation.",
+                    MessageBox.Show(
+#if AMON_PRODUCTION
+                        AdministratorSession.Access != SessionAccess.UserInstall ? AdministratorSession.AlreadyRunning :
+#endif
+                        "Amon View could not open Settings. Use the tray icon, or quit the running copy before opening a different installation.",
                         "Amon View", MessageBoxButton.OK, MessageBoxImage.Error);
                 Shutdown(1);
                 return;
@@ -148,7 +152,15 @@ namespace WindowScatter
                 acquired = TryAcquire(mutex);
                 if (!acquired)
                 {
-                    if (!openSettings) return false;
+                    if (!openSettings)
+                    {
+#if AMON_PRODUCTION
+                        if (AdministratorSession.Access != SessionAccess.UserInstall)
+                            MessageBox.Show(AdministratorSession.AlreadyRunning, "Amon View",
+                                MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
+                        return false;
+                    }
                     try
                     {
                         SettingsActivation.RequestAsync(endpoint).GetAwaiter().GetResult();
@@ -192,7 +204,7 @@ namespace WindowScatter
         private bool TryLoadEngine()
         {
             try { RustOverviewLibrary.EnsureLoaded(); return true; }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or DllNotFoundException or BadImageFormatException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
             {
                 Trace.TraceError($"Could not load the Rust overview engine: {SettingsActivation.Diagnostic(ex)}");
                 MessageBox.Show($"Could not load the Rust overview engine.\n\n{ex.Message}",

@@ -411,20 +411,6 @@ namespace WindowScatter
 
         #endregion
 
-        #region Working Set
-
-        [DllImport("kernel32.dll")]
-        internal static extern bool GetProcessWorkingSetSize(IntPtr hProcess,
-            out UIntPtr lpMinimumWorkingSetSize, out UIntPtr lpMaximumWorkingSetSize);
-
-        [DllImport("kernel32.dll")]
-        internal static extern bool SetProcessWorkingSetSizeEx(IntPtr hProcess,
-            UIntPtr dwMinimumWorkingSetSize, UIntPtr dwMaximumWorkingSetSize, uint Flags);
-
-        internal const uint QUOTA_LIMITS_HARDWS_MIN_ENABLE = 0x00000002;
-
-        #endregion
-
         #region Multimedia Timer
 
         [DllImport("winmm.dll")]

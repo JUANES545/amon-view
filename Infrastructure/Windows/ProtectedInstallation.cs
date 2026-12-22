@@ -38,7 +38,7 @@ internal static class ProtectedInstallation
 
     internal static string VerifiedExecutable()
     {
-        if (!IsRegistered()) throw new InvalidOperationException("Only the matching Amon View (Protected) installation in Program Files can run as administrator. Open it from Start.");
+        if (!IsRegistered()) throw new InvalidOperationException("Only the registered Amon View installation in Program Files can run as administrator. Open it from Start.");
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         if (directory.Parent == null || new DriveInfo(directory.Root.FullName).DriveType != DriveType.Fixed)
             throw new InvalidOperationException("A local Program Files installation is required.");
@@ -58,12 +58,12 @@ internal static class ProtectedInstallation
     private static void Verify(FileSystemInfo entry)
     {
         if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidOperationException("The protected installation contains a redirected path.");
+            throw new InvalidOperationException("The Amon View installation contains a redirected path.");
         const AccessControlSections sections = AccessControlSections.Owner | AccessControlSections.Access;
         FileSystemSecurity security = entry is DirectoryInfo folder ? folder.GetAccessControl(sections) :
             ((FileInfo)entry).GetAccessControl(sections);
         if (!IsProtected(new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0)))
-            throw new InvalidOperationException("Amon View could not verify the installation permissions. Reinstall the protected edition.");
+            throw new InvalidOperationException("Amon View could not verify the installation permissions. Do not change folder permissions.");
     }
 
     internal static bool IsProtected(RawSecurityDescriptor acl)

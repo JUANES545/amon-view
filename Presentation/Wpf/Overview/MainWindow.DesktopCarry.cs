@@ -368,6 +368,7 @@ public partial class MainWindow
             }
         }
         gridWithdrawn = false;
+        QueueOverviewMetadata();
     }
 
     private async Task DropCarryAsync(CarryGesture gesture)

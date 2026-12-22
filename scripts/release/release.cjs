@@ -84,10 +84,9 @@ function assertReleaseReady(policy) {
   }
 }
 
-function validateAssets(directory, plan, protectedCandidate = false) {
+function validateAssets(directory, plan) {
   assertHistoricalSource(plan);
   const expected = expectedAssets(plan.version);
-  if (protectedCandidate === true) expected[1] = `MissionView-${plan.version}-Protected-Setup.exe`;
   expected.sort();
   const actual = fs.readdirSync(directory).sort();
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -99,9 +98,12 @@ function validateAssets(directory, plan, protectedCandidate = false) {
     }
   }
   const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'release-manifest.json')));
+  const [major, minor, patch] = parseVersion(`v${plan.version}`);
+  const machine = major > 1 || (major === 1 && (minor > 2 || (minor === 2 && patch >= 18)));
   if (manifest.version !== plan.version || manifest.sourceSha !== plan.sha ||
       manifest.runtime !== 'win-x64' || manifest.selfContained !== true ||
-      manifest.installScope !== (protectedCandidate === true ? 'protected-machine' : undefined)) {
+      manifest.installScope !== (machine ? 'machine' : undefined) ||
+      (machine && (typeof manifest.preflightSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(manifest.preflightSha256)))) {
     throw new Error('Release manifest does not match this build');
   }
   const lines = fs.readFileSync(path.join(directory, 'SHA256SUMS.txt'), 'utf8').trim().split(/\r?\n/);

@@ -4,11 +4,11 @@ Amon View delivery
 Status
 ------
 These scripts prepare local packages; they do not establish product acceptance.
-The coordinator approved initial native and installer acceptance for the first
-release and recorded publicReleaseApproved=true with no blockers in
-release-readiness.json. The approved core targets .NET 10 LTS and stores settings
-per user, with legacy migration. Publication still requires the final committed
-source SHA and passing CI. Approval does not certify unexercised configurations.
+The release owner approved 1.2.19 on 2026-12-22 after installing 1.2.18 and
+opening an administrator session. Earlier native checks covered desktop icon
+visibility and hit testing, not opening or moving real items. The 1.2.18 to
+1.2.19 upgrade has not been run on hardware. Approval does not certify those
+untested cases. Publication still requires passing CI on the final main SHA.
 
 GitFlow and version
 -------------------
@@ -38,8 +38,12 @@ use X.Y.Z. No project/framework file changes are needed for version injection.
 
 Local developer commands (PowerShell, repository root)
 ------------------------------------------------------
-Prerequisites: Windows x64, .NET SDK 10.0.404, Node.js 22, and Inno Setup 6.3+
-for compiling Setup.exe. Both test suites now target .NET 10; CI no longer
+Prerequisites: Windows x64, .NET SDK 10.0.404, Node.js 22, Rust with rust-docs,
+MSVC x86/x64 build tools, a Windows SDK and Inno Setup 6 (reference: 6.7.3).
+global.json selects the exact SDK installed by Delivery. Changing SDKs can
+change the bundled runtime and versioned notice paths. Review the full
+upgrade inventory before changing this pin.
+Both test suites now target .NET 10; CI no longer
 provisions SDK 8. The app package includes the .NET runtime; end users
 do not need a developer SDK. Provision developer/build tools through an approved
 process. These scripts do not download or install Inno Setup.
@@ -52,18 +56,17 @@ process. These scripts do not download or install Inno Setup.
 Use the version printed by the planner. Use fresh output directories:
 
   $sha = git rev-parse HEAD
-  .\scripts\release\Publish-App.ps1 -Version 0.1.0 -SourceSha $sha `
-    -OutputDirectory "$PWD\artifacts\app-0.1.0"
+  .\scripts\release\Publish-App.ps1 -Version 1.2.19 -SourceSha $sha `
+    -OutputDirectory "$PWD\artifacts\app-1.2.19"
   .\scripts\release\Build-Package.ps1 `
-    -PublishDirectory "$PWD\artifacts\app-0.1.0" `
-    -OutputDirectory "$PWD\artifacts\release-0.1.0"
+    -PublishDirectory "$PWD\artifacts\app-1.2.19" `
+    -OutputDirectory "$PWD\artifacts\release-1.2.19"
 
 Build-Package finds ISCC.exe on PATH or in Program Files (x86)\Inno Setup 6.
 Use -CompilerPath for another approved installation. Missing ISCC is a hard
 failure, not a ZIP-only release. Neither command starts the application, installs
 the package, adds login tasks/services, or tests native window interactions.
-Local uncommitted builds use HEAD only as a base reference, not exact source
-identity. Public builds run from the checked-out workflow SHA.
+Both scripts require a clean checkout. Public builds use the workflow SHA.
 
 Artifacts and installation
 --------------------------
@@ -90,47 +93,30 @@ conservative packaging policy pending support validation. The Windows targeting
 pack alone does not establish the application's technical minimum OS version.
 No Windows edition check is imposed. Compatibility on older builds or ARM64 has
 not been established; physical hardware acceptance is separate.
-The standard installer runs per-user without elevation, offers a folder selector, and
-defaults to LocalAppData\Programs\MissionView. Users must select a writable path.
-The comma-separated CloseApplicationsFilter covers WindowScatter.exe and
-MissionView.exe. InstallDelete names the four obsolete WindowScatter binaries
-explicitly and removes the old MissionView shortcut in the selected Start menu
-folder. Upgrades default to the previous Start menu folder; new installs default
-to Amon View. Setup does not delete settings or restart the app automatically.
-It preserves the AppId/install directory on upgrades and never bundles or deletes
-settings. The app uses LocalAppData\MissionView\settings.json regardless of its
-installation folder. When that file is absent, it migrates settings.json beside
-the executable without deleting the legacy file. Existing per-user settings win.
-Invalid/read/migration failures stop startup with an error instead of silently
-loading defaults. Writes use a same-directory temporary file and atomic replace
-or move. Isolated migration tests do not replace installer upgrade acceptance.
 
-Optional protected candidate (not a public release asset)
----------------------------------------------------------
-Use the same clean production publish and a fresh output directory. Protected
-Setup also requires MSVC x86/x64 build tools and a Windows SDK. Inno Setup 6
-loads the x86 check from the installer, not the destination. The application
-and its bundled runtime are x64.
+Machine installation and upgrade
+--------------------------------
+Starting with 1.2.18, Build-Package produces one Amon View installer. The
+manifest requires installScope=machine and a SHA-256 preflightSha256. Inno
+loads the bundled x86 guard, never a file from the destination. The guard
+appears only in the compiler inventory, not in the installed x64 payload or
+ZIP. The ZIP cannot enable administrator access.
 
-  .\scripts\release\Build-Package.ps1 -ProtectedInstall `
-    -PublishDirectory "$PWD\artifacts\app-1.2.14" `
-    -OutputDirectory "$PWD\artifacts\protected-1.2.14"
-
-The protected Setup has its own machine AppId, the fixed x64 Program Files
-folder "Amon View Protected" and a common Start shortcut "Amon View (Protected)".
-Setup accepts a fresh destination with no registration, or the verified
-protected 1.2.2 baseline below. Quit all instances and run Setup directly.
-Inno keeps the same AppId and appends to its uninstall log. It never starts
-the app, runs the old uninstaller or replaces an existing Start shortcut.
-The normal per-user installer and its upgrade path are unchanged. The ZIP
-is the same payload, not a portable way to enable elevation. The protected
-manifest has installScope=protected-machine and preflightSha256. The guard
-appears only in the compiler inventory, not in the installed payload or ZIP.
-Public asset validation rejects the protected manifest.
+Quit all instances first. Remove an old per-user copy through Windows Settings,
+not from elevated Setup. Its HKCU uninstall key can block Setup, never supply a
+path or command. Check each user's old Start shortcut and pins separately.
+Setup retains the machine AppId, the fixed "Amon View Protected" directory in
+Program Files and the append-only uninstall log. On a verified upgrade, it
+removes only the old common shortcut after creating the new shared Amon View
+shortcut. It never starts the app, runs the previous uninstaller, or changes
+the user's Run entry or LocalAppData\MissionView\settings.json.
 
 Run .\scripts\release\Build-ProtectedGuard.ps1 -TestFixtures without elevation.
 With -CheckInstalled it also calls the DLL on the local protected installation
-in read-only mode and expects the reference 1.2.2 upgrade. It never runs Setup.
+in read-only mode and expects a verified upgrade. Add -ExpectBusy only while
+the regular edition is running and the protected files are idle. The DLL must
+return Busy (6). The fixture then checks the registered baseline and inventory
+separately. It never runs Setup or overrides the installer's idle checks.
 Setup checks the HKLM64 identity, protected owners and ACLs, fixed drive,
 canonical paths, links, streams, process list and exclusive file reads before
 copying. It rejects mismatched registration, other versions, unrecognized
@@ -147,22 +133,49 @@ reference installation has 24 subdirectories. ProtectedUpgrade.cpp pins
 unins000.exe and unins000.dat separately. Never derive new trusted payload
 hashes from an unverified destination or ship a catch-all overwrite path.
 
-Both editions start asInvoker without UIAccess. Only a registered protected
+Baseline: protected 1.2.14, 7f101ff0be245db2a1ef206d8227296688cd32c8,
+Inno 6.7.3. The original ZIP SHA-256 is
+3ad61442df6c141b3604b6049873cfc752933158e26311e9ebb37b51859229cb.
+Use the same 497-file algorithm, excluding directory entries. All 497 files
+matched the original ZIP. Pin the two reference Inno records separately for
+this version. Do not mix records or payloads between versions.
+
+Baseline: machine 1.2.17, 38d38817ad6d8014bead4fd1a54e21f0cebf9bb8,
+Inno 6.7.3. The original ZIP SHA-256 is
+44bfeafc8b009397b528713c5b206a25876b1dfca7549058839d723fc3b9298f.
+All 497 payload files matched. The guard pins the reference uninstall records
+from the in-place upgrade, not arbitrary installations with the same version.
+
+Baseline: machine 1.2.18, 9149c0751cd04cbf0773af9dddc1086ba7f63313,
+Inno 6.7.3. The original ZIP SHA-256 is
+f8272a442674fa072af07dc39ec5754c51102a2cefc1852866aee862c7fe91a6.
+All 497 payload files matched. This baseline uses the unified display name.
+Setup preserves its verified shared shortcut (MissionView.exe --settings),
+creates a missing shortcut, and refuses to overwrite an unfamiliar one.
+
+Amon View starts asInvoker without UIAccess. Only a registered machine
 installation can request a one-session restart from General. Both processes
 check the machine path, ownership and access rules before handoff. An unsigned
-build has no publisher guarantee. For migration, turn off Start with Windows
-in the regular copy before quitting. Only re-enable it in the protected copy
-in standard mode. Do not change UAC or folder permissions. See README for steps.
+build has no publisher guarantee. Launch does not reconcile HKCU Run.
+When RunOnStartup is set, General offers explicit repair for a missing entry
+or the exact quoted default per-user REG_SZ command without arguments. The
+old executable and registration must either both be absent or both match.
+Recheck on confirmation and write only the verified Program Files command.
+Never run the old command or persist administrator mode.
 
-Manual Run as administrator accepts only the protected shortcut (--settings)
-or the protected EXE without arguments. It requires an unused instance and
+Manual Run as administrator accepts only the machine shortcut (--settings)
+or its EXE without arguments. It requires an unused instance and
 reservation. Both launch paths require a split token, enabled UAC, known policy
 and the same user and session as the desktop shell. Windows may omit its own
 prompt. The protected process always requires a separate mouse or keyboard
 decision before loading the engine. Cancel is the default. A fresh profile
 uses in-memory defaults; only standard mode imports or writes preferences.
 For a Settings restart, the child verifies the initiating installation, user, session and
-process over a one-use channel. It waits for the old UI thread to release the
+process over a one-use channel. The standard server uses CurrentUserOnly.
+The anonymous client checks the pipe owner against the user SID, not the
+elevated token's default owner. It also checks the parent's limited token and
+image path before consent and again at handoff, holding the process handle
+through the server PID check. It waits for the old UI thread to release the
 instance mutex before creating its own tray or hotkeys. The elevated process
 does not host a Settings activation pipe. Open Settings from its tray.
 
