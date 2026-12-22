@@ -330,8 +330,8 @@ public sealed class UpdatePanelTests
 
     private sealed class OfflineUpdates : IDisposable
     {
-        private const string Api = "https://api.github.com/repos/JUANES545/missionview";
-        private const string Downloads = "https://github.com/JUANES545/missionview/releases/download/v0.2.0/";
+        private const string Api = "https://api.github.com/repos/JUANES545/amon-view";
+        private const string Downloads = "https://github.com/JUANES545/amon-view/releases/download/v0.2.0/";
         private const string Setup = "MissionView-0.2.0-Setup.exe";
         private readonly Dictionary<string, byte[]> responses = new();
         private readonly UpdateService service;
@@ -366,7 +366,7 @@ public sealed class UpdatePanelTests
                 new
                 {
                     draft = false, prerelease = false, tag_name = "v0.2.0",
-                    html_url = "https://github.com/JUANES545/missionview/releases/tag/v0.2.0",
+                    html_url = "https://github.com/JUANES545/amon-view/releases/tag/v0.2.0",
                     assets = assets.Select(asset => new
                     {
                         name = asset.Key, browser_download_url = Downloads + asset.Key, size = asset.Value.Length,

@@ -46,7 +46,7 @@ function loadCandidate(history, { readiness = true } = {}) {
         ...fs,
         readFileSync(file, ...args) {
           if (String(file).replaceAll('\\', '/').endsWith('installer/release-readiness.json')) {
-            return JSON.stringify({ publicReleaseApproved: readiness, blockers: readiness ? [] : ['fixture not approved'] });
+            return JSON.stringify({ nextVersion: null, publicReleaseApproved: readiness, blockers: readiness ? [] : ['fixture not approved'] });
           }
           return fs.readFileSync(file, ...args);
         }
