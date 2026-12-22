@@ -8,22 +8,26 @@ A Mission Control-style overview for Windows. See your open windows across displ
 
 Requires **Windows 11 x64, version 24H2 (build 26100) or later**. Download `MissionView-<version>-Setup.exe` from [published releases](https://github.com/JUANES545/missionview/releases), run it, then open **Amon View** from Start. Setup includes the .NET desktop runtime.
 
-**Version 1.2.0** uses the Rust engine with the existing WPF host and preserves your installation and saved shortcut. The desktop selector lets you name desktops locally, switch to a neighbor and create a desktop with `+`. See the [release approval and remaining Windows checks](docs/desktop-selector-v4.md#release-approval-and-verification-limits).
+The desktop selector lets you name desktops locally, switch to a neighbor and create a desktop with `+`. See the [release approval and remaining Windows checks](docs/desktop-selector-v4.md#release-approval-and-verification-limits).
 
 Press `F13` to open Overview on a new profile. Click a window to switch to it, or press `Escape` to return. Updating keeps your saved shortcut. To switch to F13 without resetting your preferences, choose **Settings → Shortcuts → Use F13**.
 
-### Optional administrator session (local candidate)
+### Upgrading to Amon View 1.2.18 (local candidate)
 
-Use **`MissionView-1.2.17-Protected-Setup.exe`** for both standard and administrator sessions. It installs for all users and includes the x64 desktop runtime. You can leave the regular edition installed. You don't need to update it. The candidate is unsigned. Check its SHA-256 against the matching `SHA256SUMS.txt` before running Setup.
+Use **`MissionView-1.2.18-Setup.exe`** for both standard and administrator sessions. This unsigned candidate installs for all users. Check its SHA-256 against `SHA256SUMS.txt` before running Setup.
 
-1. Right-click the Amon View tray icon and choose **Quit** in all Windows sessions. Closing Settings isn't enough. Leave **Start with Windows** as it is. Both editions share one instance and `%LOCALAPPDATA%\MissionView\settings.json`.
-2. Run the protected installer directly. Leave Protected 1.2.14 or 1.2.2 in place. Setup accepts a clean installation or an exact match for a verified installation, including permissions, files and uninstall records. If a file is busy, close the app using it and retry. For any other mismatch, stop. Don't delete files or change permissions.
-3. Open **Amon View (Protected)** from Start in standard mode. Check **Updates & About → v1.2.17**. If the regular edition already starts when you sign in, choose **General → Use Protected at sign-in** and confirm. This option only appears for the exact registered default per-user command. It starts Protected in **standard mode** and leaves the shared profile alone. To switch back, turn off **Start with Windows** in Protected, quit it, then turn the setting on in the regular edition.
-4. Choose **Settings → General → Restart as administrator…**. For a manual launch, first quit any running copy. Right-click **Amon View (Protected)** in Start or `%ProgramFiles%\Amon View Protected\MissionView.exe` and choose **Run as administrator**. Don't add arguments to the EXE.
-5. Approve Windows consent if prompted. Even if Windows skips that prompt, Amon View asks separately. **Cancel** is the default. Click **Run as administrator for this session**, or Tab to it and press Space or Enter. Canceling a restart leaves the standard copy running. Canceling a manual launch closes it.
-6. Use the tray icon for Settings while elevated. Choose **Quit**, then reopen **Amon View (Protected)** from Start to return to standard mode.
+1. Right-click the tray icon and choose **Quit** in all Windows sessions. Closing Settings isn't enough.
+2. If you have both **Amon View 1.2.15** and **Amon View (Protected) 1.2.17**, open **Windows Settings → Apps → Installed apps** and uninstall **only the per-user 1.2.15**. This removes its files and Start shortcut, not `%LOCALAPPDATA%\MissionView\settings.json`. Keep the machine installation. If you keep the older per-user registration, Setup stops to avoid duplicate Start entries. Each Windows user manages their own old copy.
+3. Run Setup. It accepts a clean destination or a verified machine installation of 1.2.17, 1.2.14 or 1.2.2. It keeps the existing Program Files directory and replaces the old shared shortcut with **Amon View**. If verification fails, don't delete files or change permissions.
+4. Open **Amon View** from Start. Check **Updates & About → v1.2.18**. If you previously enabled **Start with Windows**, choose **General → Restore sign-in startup** if offered. Confirm to replace the exact old default sign-in command or restore a missing entry. Windows will open Amon View in standard mode. Other commands stay untouched.
 
-Use the same signed-in administrator account and desktop session, with UAC enabled and a standard desktop token. Amon View rejects other credentials, unverified installations and unknown consent policies. It never changes UAC or remembers approval. The per-user installation and extracted ZIP cannot elevate. If the regular copy is running, choose **Quit** from its tray icon before reopening **Amon View (Protected)** from Start.
+### Run as administrator for one session
+
+Choose **Settings → General → Restart as administrator…**. For a manual launch, first quit the app from the tray, then right-click **Amon View** in Start and choose **Run as administrator**. The installed EXE also accepts a manual administrator launch without arguments.
+
+Approve Windows consent if prompted. Even if Windows skips that prompt, Amon View asks separately. **Cancel** is the default. Click **Run as administrator for this session**, or Tab to it and press Space or Enter. Canceling a restart leaves the standard copy running. Canceling a manual launch closes it. Choose **Quit** and reopen **Amon View** from Start to return to standard mode.
+
+Use the same signed-in administrator account and desktop session, with UAC enabled and a standard desktop token. Amon View rejects other credentials, unverified installations and unknown consent policies. It never changes UAC or remembers approval. The old per-user installation and extracted ZIP cannot elevate.
 
 The elevated session uses your saved window shortcuts, including `F13` on a fresh profile. Settings are read-only. Interactive desktop icons, Explorer file drags, the virtual desktop strip and its local labels, wallpaper file loading, external links and updates are unavailable until you return to standard mode. Administrator rights do not guarantee foreground focus or access to protected windows, exclusive full-screen apps, the lock screen or the secure desktop.
 
@@ -203,7 +207,7 @@ Click the **Amon View** icon in the Windows notification area or open **Amon Vie
 
 After you choose **Show desktop** in Overview, press the primary shortcut once to restore your windows, then again to open Overview. If you already returned to an application or used Windows' own `Win+D`, the next press opens Overview. **Open overview** in the tray opens Overview directly; **Show / restore desktop** asks Windows to toggle the desktop.
 
-Windows sign-in and the installer restart keep Amon View in the background. If an old pin launches it in the background, unpin it and pin the updated Start shortcut. For a portable copy, launch `MissionView.exe --settings` to open Settings.
+Windows sign-in starts Amon View in the background. Setup does not launch the app. If an old pin points to a removed copy, unpin it and pin the updated Start shortcut. For a portable copy, launch `MissionView.exe --settings` to open Settings.
 
 In Settings you can customize startup, shortcuts, hot corners, thumbnail size, dimming, the selection border, and display scope. Press `Enter` to apply a new hot-corner delay. **Show minimized windows in Overview** is on by default and independent of the App Exposé shelf.
 

@@ -156,7 +156,7 @@ namespace WindowScatter
                     {
 #if AMON_PRODUCTION
                         if (AdministratorSession.Access != SessionAccess.UserInstall)
-                            MessageBox.Show(AdministratorSession.AlreadyRunning, "Amon View (Protected)",
+                            MessageBox.Show(AdministratorSession.AlreadyRunning, "Amon View",
                                 MessageBoxButton.OK, MessageBoxImage.Information);
 #endif
                         return false;

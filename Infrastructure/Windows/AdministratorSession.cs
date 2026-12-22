@@ -15,7 +15,7 @@ internal enum SessionLaunch { Standard, Manual, Restart }
 internal static class AdministratorSession
 {
     private const string Switch = "--administrator-session";
-    internal const string AlreadyRunning = "Only one copy of Amon View can run at a time. Right-click its tray icon and choose Quit, then open Amon View (Protected) from Start. In Settings > General, choose Restart as administrator.";
+    internal const string AlreadyRunning = "Only one copy of Amon View can run at a time. Right-click its tray icon and choose Quit, then open Amon View from Start. In Settings > General, choose Restart as administrator.";
     private const byte Ready = 1, Commit = 2, Accepted = 3;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
     private static string Marker(string endpoint) => endpoint + ".Administrator";
@@ -35,7 +35,7 @@ internal static class AdministratorSession
             throw new InvalidOperationException("Administrator sessions require a split-token Windows administrator with UAC enabled.");
         if (args.Length == 0 || SettingsActivation.IsRequested(args)) return SessionLaunch.Manual;
         if (TryParse(args, out _, out _)) return SessionLaunch.Restart;
-        throw new InvalidOperationException("Start Amon View (Protected) from Start without extra arguments.");
+        throw new InvalidOperationException("Open Amon View from Start without extra arguments.");
     }
 
     internal static SessionLaunch Initialize(string[] args)
@@ -64,7 +64,7 @@ internal static class AdministratorSession
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            Trace.TraceWarning($"Protected setup registration unavailable: 0x{error.HResult:X8}.");
+            Trace.TraceWarning($"Machine registration unavailable: 0x{error.HResult:X8}.");
             Access = SessionAccess.UserInstall;
         }
         return launch;
@@ -104,7 +104,7 @@ internal static class AdministratorSession
             if (!SameStandardAccount(parent, identity) ||
                 !QueryFullProcessImageNameW(parent, 0, path, ref length) ||
                 !string.Equals(path.ToString(), Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
-                throw new IOException("The restart must come from the same protected installation, account and desktop session.");
+                throw new IOException("The restart must come from the same installation, account and desktop session.");
             return parent;
         }
         catch

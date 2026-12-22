@@ -303,6 +303,9 @@ void Inspect(string directory, bool rust)
         ("AdministratorSession.VerifyParent", "AdministratorSession.SameStandardAccount"),
         ("AdministratorSession.VerifyParent", "AdministratorSession.QueryFullProcessImageNameW"),
         ("MainWindow.OpenSettings", "StartupRegistration.OfferTransfer"),
+        ("UpdateInstaller.IsInstalled", "ProtectedInstallation.IsRegistered"),
+        ("StartupRegistration.Apply", "ProtectedInstallation.VerifiedExecutable"),
+        ("StartupRegistration.OfferTransfer", "StartupRegistration.ReadRepair"),
         ("JsonSettingsStore.ForCurrentUser", "AdministratorSession.get_Elevated"),
         ("StartupRegistration.Apply", "UpdateInstaller.IsInstalled")];
     string[] activationWorkers = hybrid ? methods.Values.Where(m => m.Contains(".<RequestAsync>b__") ||

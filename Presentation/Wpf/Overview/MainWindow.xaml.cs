@@ -215,11 +215,10 @@ namespace WindowScatter
             settings = services.Settings;
             ConfigureDesktopIconInput();
 
-            // Covers the plain .exe release too: registry follows settings (#15).
             if (IsCoordinator)
             {
-#if !RUST_HYBRID_UI || AMON_PRODUCTION
-                try { if (!IsAdministratorSession) StartupRegistration.Apply(settings.RunOnStartup, onLaunch: true); }
+#if !RUST_HYBRID_UI
+                try { StartupRegistration.Apply(settings.RunOnStartup); }
                 catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException
                     or System.Security.SecurityException or InvalidOperationException)
                 {

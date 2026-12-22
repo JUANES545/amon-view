@@ -19,13 +19,13 @@ internal static class UpdateInstaller
         try
         {
 #if AMON_PRODUCTION
-            if (AdministratorSession.Elevated) return false;
-            if (ProtectedInstallation.IsRegistered()) return true;
-#endif
+            return !AdministratorSession.Elevated && ProtectedInstallation.IsRegistered();
+#else
             using var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
             using var registration = user.OpenSubKey(UserRegistration);
             return registration?.GetValue("DisplayIcon", null, RegistryValueOptions.DoNotExpandEnvironmentNames) is string icon
                 && MatchesRegisteredExecutable(executable, icon);
+#endif
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         {

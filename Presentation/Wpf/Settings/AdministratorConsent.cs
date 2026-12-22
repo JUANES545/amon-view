@@ -13,7 +13,7 @@ internal sealed class AdministratorConsent : Window
 
     internal AdministratorConsent()
     {
-        Title = "Amon View (Protected)";
+        Title = "Amon View";
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.Height;

@@ -31,6 +31,9 @@ jobs:
       - name: Check release logic
         shell: pwsh
         run: node --test .\scripts\release\*.test.cjs
+      - name: Check machine upgrade guard fixtures
+        shell: pwsh
+        run: .\scripts\release\Build-ProtectedGuard.ps1 -TestFixtures
       - name: Select Windows x64 Rust for the production engine
         shell: pwsh
         run: |

@@ -20,18 +20,19 @@ int wmain(int argc, wchar_t* argv[])
     const wstring dir = L"C:\\Program Files\\Amon View Protected";
     auto command = L"\"" + dir + L"\\unins000.exe\"";
     Installation previous{L"1.2.2", dir, dir + L"\\", dir + L"\\MissionView.exe", command, command + L" /SILENT"};
-    assert(previous.matches(dir));
-    auto recent = previous;
-    recent.version = L"1.2.14";
-    assert(recent.matches(dir));
-    for (auto field : {&Installation::version, &Installation::path, &Installation::location, &Installation::icon,
-                       &Installation::uninstall, &Installation::quiet}) {
-        auto changed = previous;
-        changed.*field = field == &Installation::version ? L"1.2.15" : L"C:\\other\\app.exe";
-        assert(!changed.matches(dir));
-        changed = recent;
-        changed.*field = field == &Installation::version ? L"1.2.16" : L"C:\\other\\app.exe";
-        assert(!changed.matches(dir));
+    for (auto version : {L"1.2.2", L"1.2.14", L"1.2.17"}) {
+        previous.version = version;
+        assert(previous.matches(dir));
+        for (auto field : {&Installation::path, &Installation::location, &Installation::icon,
+                           &Installation::uninstall, &Installation::quiet}) {
+            auto changed = previous;
+            changed.*field = L"C:\\other\\app.exe";
+            assert(!changed.matches(dir));
+        }
+    }
+    for (auto version : {L"1.2.15", L"1.2.16", L"1.2.18", L"1.2.17.0"}) {
+        previous.version = version;
+        assert(!previous.matches(dir));
     }
     assert(accepts(L"O:BAD:(A;;FA;;;BA)(A;;FRFX;;;BU)"));
     assert(!accepts(L"O:BUD:(A;;FR;;;BU)"));

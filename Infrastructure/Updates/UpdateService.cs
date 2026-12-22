@@ -130,6 +130,10 @@ internal sealed class UpdateService : IUpdateService
         Require(Text(metadata, "runtime") == "win-x64" && Boolean(metadata, "selfContained") &&
             Text(metadata, "targetFramework") == "net10.0-windows10.0.26100.0",
             "The release runtime or target framework is unsupported; review this release manually.");
+        if (version.CompareTo(new(1, 2, 18)) >= 0)
+            Require(Text(metadata, "installScope") == "machine" &&
+                Regex.IsMatch(Text(metadata, "preflightSha256"), @"\A[0-9a-fA-F]{64}\z"),
+                "The release does not identify a verified machine installer.");
         return new UpdateRelease(version, sourceSha, byName[setup]);
     }
 
