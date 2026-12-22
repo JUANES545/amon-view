@@ -46,7 +46,7 @@ The move waits for a busy preview reader for the same 250 ms budget as the metad
 
 Overview reports a failed check in its live status line without opening a dialog. A higher integrity level and an unreadable integrity level produce different messages. Neither permits a move. If a request may have reached Windows, check Task View before trying again.
 
-For local diagnostics, use the optional `MISSIONVIEW_SHORTCUT_TRACE=1` event stream described in the README. The `move-` stages distinguish an unavailable list, missing focus, a rejected source, a lost capture, card preflight, hop and drop outcomes. They contain no window titles, desktop IDs, pointer positions or key values.
+For local diagnostics, use the optional `MISSIONVIEW_SHORTCUT_TRACE=1` event stream described in [Shortcut diagnostics](guide.md#shortcut-diagnostics). The `move-` stages distinguish an unavailable list, missing focus, a rejected source, a lost capture, card preflight, hop and drop outcomes. They contain no window titles, desktop IDs, pointer positions or key values.
 
 `ShowLiveDesktopCardPreviews` remains current-only. `ShowOtherDesktopPreviews` defaults to false and requires separate consent. The background inventory runs after opening and uses stacking order and frame bounds. Only `DWM_CLOAKED_SHELL` alone, a matching non-current GUID and unrestricted display affinity qualify for inactive cards. DWM uses a separate click-through surface per visible card. `WS_EX_NOREDIRECTIONBITMAP` does not rule out DirectComposition content. The card requests native thumbnails and skips failed registrations without substituting icons. A missing or incomplete inventory cannot certify an empty desktop. No window images or titles persist.
 
