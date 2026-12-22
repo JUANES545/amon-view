@@ -29,8 +29,7 @@ namespace WindowScatter
 
         public Dictionary<IntPtr, List<WindowInfo>> EnumerateByMonitor(IReadOnlyList<MonitorHelper.MonitorBounds> monitors,
             AppExposeRequest? request = null, bool showMinimizedWindows = true,
-            IReadOnlyList<MonitorHelper.MonitorBounds>? visibleMonitors = null, bool showMinimizedInOverview = false,
-            IReadOnlyDictionary<WindowActivationTarget, string?>? knownApplicationNames = null)
+            IReadOnlyList<MonitorHelper.MonitorBounds>? visibleMonitors = null, bool showMinimizedInOverview = false)
         {
             visibleMonitors ??= monitors;
             LastScanComplete = true;
@@ -112,21 +111,6 @@ namespace WindowScatter
 #endif
 
             var grouped = GroupByMonitor(windows, visibleMonitors, request, showMinimizedWindows, showMinimizedInOverview);
-            var applicationNames = new Dictionary<uint, string?>();
-            foreach (var window in grouped.Values.SelectMany(group => group))
-            {
-                uint process = window.Identity.ProcessId;
-                if (GetWindowThreadProcessId(window.Handle, out uint liveProcess) != window.Identity.ThreadId ||
-                    liveProcess != process) continue;
-                if (knownApplicationNames != null && knownApplicationNames.TryGetValue(window.Identity, out var knownName))
-                {
-                    window.ApplicationName = knownName;
-                    continue;
-                }
-                if (!applicationNames.TryGetValue(process, out string? name))
-                    applicationNames[process] = name = ApplicationIdentityReader.ReadApplicationName(process);
-                window.ApplicationName = name;
-            }
 
 #if ENUMERATION_DIAGNOSTICS
             diagnostics.Write(System.IO.Path.Combine(AppContext.BaseDirectory, WindowEnumerationDiagnostics.FileName),
@@ -143,14 +127,18 @@ namespace WindowScatter
                 if (current == null) LastScanComplete = false;
                 if (current != true) return null;
             }
+            var title = EligibleTitle(h, out bool failed);
+            if (failed) LastScanComplete = false;
+            return title;
+        }
+
+        internal static string? EligibleTitle(IntPtr h, out bool failed)
+        {
             int len = GetWindowTextLength(h);
-            if (len == 0)
-            {
-                if (Marshal.GetLastWin32Error() != 0) LastScanComplete = false;
-                return null;
-            }
+            failed = len == 0 && Marshal.GetLastWin32Error() != 0;
+            if (len == 0) return null;
             var sb = new StringBuilder(len + 1);
-            if (GetWindowText(h, sb, sb.Capacity) == 0 && Marshal.GetLastWin32Error() != 0) LastScanComplete = false;
+            failed = GetWindowText(h, sb, sb.Capacity) == 0 && Marshal.GetLastWin32Error() != 0;
             string title = sb.ToString();
             return string.IsNullOrWhiteSpace(title) || IsExcludedWindow(title) ? null : title;
         }

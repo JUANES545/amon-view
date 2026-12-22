@@ -3,6 +3,60 @@ using Xunit;
 
 public class DragPreviewGeometryTests
 {
+    [Fact]
+    public void CardHoverReversesFromTheCurrentFrameAndSettlesWithoutRepeatedMoves()
+    {
+        var scale = new DragPreviewScale();
+        Assert.Equal(1, scale.At(1000, .15, true));
+        var partial = scale.At(1040, .15, true);
+        Assert.InRange(partial, .16, .99);
+        Assert.Equal(partial, scale.At(1040, 1, true));
+        Assert.True(scale.At(1080, 1, true) > partial);
+        Assert.Equal(1, scale.At(1200, 1, true));
+        Assert.False(scale.Running);
+        scale.At(1300, .2, true);
+        for (int t = 1301; t < 1450; t++) scale.At(t, .2, true);
+        Assert.False(scale.Running);
+        Assert.Equal(.2, scale.At(1450, .2, true));
+        Assert.Equal(1, scale.At(1450, 1, false));
+        Assert.False(scale.Running);
+    }
+
+    [Fact]
+    public void NativePixelsLeaveTheCloseButtonAndAdjacentExclusionUncovered()
+    {
+        var area = Rect(0, 0, 160, 80);
+        var button = Rect(-2, -3, 30, 31);
+        var outline = Rect(60, 30, 50, 40);
+        var pieces = DesktopCardGeometry.Except(area, button).SelectMany(p => DesktopCardGeometry.Except(p, outline)).ToArray();
+        var source = Rect(240, 100, 1600, 800);
+        Assert.Equal(160 * 80 - 28 * 28 - 50 * 40, pieces.Sum(p => (p.Right - p.Left) * (p.Bottom - p.Top)));
+        foreach (var part in pieces)
+        {
+            Assert.Equal(new[] { part }, DesktopCardGeometry.Except(part, button));
+            Assert.Equal(new[] { part }, DesktopCardGeometry.Except(part, outline));
+            var mapped = DesktopCardGeometry.Map(part, area, source);
+            Assert.Equal(240 + part.Left * 10, mapped.Left);
+            Assert.Equal(100 + part.Bottom * 10, mapped.Bottom);
+        }
+        Assert.Empty(DesktopCardGeometry.Except(area, area));
+    }
+
+    [Fact]
+    public void SpanningDesktopCardKeepsComplementarySourceCropsEvenUnderACloseButton()
+    {
+        var source = Rect(0, 0, 1200, 800);
+        var upperFrame = Rect(100, 750, 600, 400);
+        var lowerFrame = Rect(100, -250, 600, 400);
+        var upper = DesktopCardGeometry.Map(DesktopCardGeometry.Clip(upperFrame, 1600, 1000), upperFrame, source);
+        var lower = DesktopCardGeometry.Map(DesktopCardGeometry.Clip(lowerFrame, 1600, 1000), lowerFrame, source);
+        Assert.Equal(Rect(0, 0, 1200, 500), upper);
+        Assert.Equal(Rect(0, 500, 1200, 300), lower);
+        var target = Rect(10, 0, 60, 15);
+        var visible = Assert.Single(DesktopCardGeometry.Except(target, Rect(0, 0, 30, 30)));
+        Assert.Equal(Rect(400, 500, 800, 300), DesktopCardGeometry.Map(visible, target, lower));
+    }
+
     [Theory]
     [InlineData(950, 150, 50)]
     [InlineData(999, 101, 99)]

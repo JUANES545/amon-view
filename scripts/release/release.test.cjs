@@ -87,6 +87,35 @@ test('public releases require explicit approval and an empty blocker list', () =
   assert.doesNotThrow(() => assertReleaseReady({ publicReleaseApproved: true, blockers: [] }));
 });
 
+test('the unified installer requires machine scope and a guard digest under the standard name', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'missionview-machine-test-'));
+  const plan = { version: '1.2.18', sha };
+  const names = expectedAssets(plan.version);
+  function writeManifest(fields) {
+    fs.writeFileSync(path.join(directory, names[2]), JSON.stringify({
+      version: plan.version, sourceSha: sha, runtime: 'win-x64', selfContained: true, ...fields
+    }));
+    fs.writeFileSync(path.join(directory, names[3]), names.slice(0, -1).map(name =>
+      `${crypto.createHash('sha256').update(fs.readFileSync(path.join(directory, name))).digest('hex')}  ${name}`
+    ).join('\n') + '\n');
+  }
+  try {
+    fs.writeFileSync(path.join(directory, names[0]), 'zip fixture');
+    fs.writeFileSync(path.join(directory, names[1]), 'machine setup fixture');
+    for (const fields of [{}, { installScope: 'protected-machine', preflightSha256: 'A'.repeat(64) },
+      { installScope: 'machine' }, { installScope: 'machine', preflightSha256: 'invalid' }]) {
+      writeManifest(fields);
+      assert.throws(() => validateAssets(directory, plan), /manifest/);
+    }
+    writeManifest({ installScope: 'machine', preflightSha256: 'A'.repeat(64) });
+    assert.doesNotThrow(() => validateAssets(directory, plan));
+    fs.renameSync(path.join(directory, names[1]), path.join(directory, 'MissionView-1.2.18-Protected-Setup.exe'));
+    assert.throws(() => validateAssets(directory, plan), /expected assets/);
+  } finally {
+    fs.rmSync(directory, { recursive: true });
+  }
+});
+
 test('release assets reject tampering, traversal, extra files and mismatched source', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'missionview-release-test-'));
   const plan = planRelease([{ name: 'v0.1.9', sha: otherSha }], sha, '0.2.0');

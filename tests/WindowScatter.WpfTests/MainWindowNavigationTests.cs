@@ -14,6 +14,31 @@ using Xunit;
 
 public class MainWindowNavigationTests
 {
+    [Fact]
+    public void DesktopIconEscapeCancelsDragThenSelectionBeforeClosingAndEnterCannotLeakToWindows() => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        app.AddThumb(10, 0, 0, 100, 100);
+        app.Pick(10);
+        var gesture = app.BeginFixtureIconDrag();
+        Assert.True(gesture.Dragging);
+        Assert.True(app.FixtureKey(Key.Escape, true));
+        Assert.False(gesture.IsPressed);
+        Assert.NotNull(gesture.Selected);
+        Assert.True(app.FixtureKey(Key.Return, true));
+        Assert.Null(gesture.Selected);
+        Assert.True(app.FixtureKey(Key.Return, true));
+        Assert.True(app.FixtureKey(Key.Return, false));
+        Assert.Equal(0, app.ActivationRequests);
+        app.BeginFixtureIconDrag();
+        Assert.True(app.FixtureKey(Key.Escape, true));
+        Assert.True(app.FixtureKey(Key.Escape, true));
+        Assert.Null(gesture.Selected);
+        Assert.True(app.SessionOpen);
+        Assert.True(app.FixtureKey(Key.Escape, true));
+        Assert.False(app.SessionOpen);
+    });
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -326,6 +351,63 @@ public class MainWindowNavigationTests
             app.Tab(1);
             Assert.Equal(new IntPtr(20), app.Selected);
         });
+
+    [Fact]
+    public void LateApplicationNameUsesCurrentSearchAcrossDisplaysWithoutReplacingSelection() => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        var other = app.AddView(1600, 0, 1600, 1000, 1);
+        var draft = app.MinimizedInfo("Draft");
+        var selected = other.MinimizedInfo("Studio notes");
+        app.Rebuild(true, draft);
+        other.Rebuild(true, selected);
+        app.TypeSearch("missing");
+        int reads = 0, ui = Environment.CurrentManagedThreadId;
+        using var release = new ManualResetEventSlim();
+        var load = app.LoadMetadata(_ =>
+        {
+            Assert.NotEqual(ui, Environment.CurrentManagedThreadId);
+            Interlocked.Increment(ref reads);
+            Assert.True(release.Wait(TimeSpan.FromSeconds(5)));
+            return "Studio";
+        });
+        Pump(() => Volatile.Read(ref reads) > 0);
+        app.TypeSearch("studio");
+        Assert.Equal(selected.Handle, app.Selected);
+        release.Set();
+        Pump(() => load.IsCompleted);
+        load.GetAwaiter().GetResult();
+        Assert.Equal(1, reads);
+        Assert.Equal("2 matching windows", app.SearchFeedback);
+        Assert.Equal(selected.Handle, app.Selected);
+        Assert.Equal("Studio", draft.ApplicationName);
+        Assert.Equal("Draft", app.Strip!.Thumbs.Single().Title);
+    });
+
+    [Fact]
+    public void ReopeningWithTheSameHandleDiscardsAnInFlightName() => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        var item = app.MinimizedInfo("Original");
+        app.Rebuild(true, item);
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var load = app.LoadMetadata(_ =>
+        {
+            started.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(5)));
+            return "Obsolete";
+        });
+        Pump(() => started.IsSet);
+        app.CancelSession();
+        app.RestartSession();
+        app.Rebuild(true, item);
+        release.Set();
+        Pump(() => load.IsCompleted);
+        load.GetAwaiter().GetResult();
+        Assert.Null(item.ApplicationName);
+        Assert.Null(app.Strip!.Thumbs.Single().ApplicationName);
+    });
 
     [Fact]
     public void RebuildWithActiveSearchRegistersOnlyMatchingTargetsAsVisibleAndReselects()
@@ -1061,6 +1143,27 @@ namespace WindowScatter
         }
         private double PlannedDesktopBand() => WindowLayoutCalculator.ToolbarHeight;
         private bool RouteAliasKey(KeyEventArgs e, bool down) => false;
+        private OverviewThumbnailCanvas ScatterCanvas => canvas;
+        private readonly DesktopIconLayer DesktopIcons = new();
+        private DesktopCaptureManager desktopCaptureManager => throw new NotSupportedException();
+        private readonly OverviewDesktopButton DesktopButton = new();
+        private readonly HashSet<ContextMenu> openMoveMenus = new();
+        private bool desktopChromeReady => false;
+        private bool desktopCardsLocked => false;
+        private CancellationTokenSource? desktopHandoff => null;
+        private VirtualDesktopStrip? editingRail => null;
+        private sealed class FixtureServices { public OverviewDesktopState Desktops => throw new NotSupportedException(); }
+        private readonly FixtureServices services = new();
+        private IntPtr hostHandle => throw new NotSupportedException();
+        private bool EnsureTopology() => throw new NotSupportedException();
+        private void CancelSessionImmediately(bool reactivatePrevious) => throw new NotSupportedException();
+        internal DesktopIconGesture BeginFixtureIconDrag()
+        {
+            iconBackdrop = settings.InteractiveDesktopIcons = true;
+            iconGesture.Begin("fixture", default, 0, new(4, 4));
+            iconGesture.Move(new(10, 0));
+            return iconGesture;
+        }
         private void HideDesktopChrome()
         {
             if (virtualDesktopStrip != null) virtualDesktopStrip.Visibility = Visibility.Collapsed;
@@ -1106,7 +1209,8 @@ namespace WindowScatter
         internal IEnumerable<IntPtr> FixtureHandles => sources.Prepend(this).Select(w => new WindowInteropHelper(w).Handle);
         private bool chromeClosed => false;
         private IntPtr chromeHandle => throw new NotSupportedException();
-        private WindowActivation windowActivation => throw new NotSupportedException();
+        private readonly WindowActivation windowActivation = new();
+        internal Task LoadMetadata(Func<uint, string?> readName) => LoadOverviewMetadataAsync(readName);
         private WindowClose windowClose => throw new NotSupportedException();
         internal bool FileDragArmed => fileDrag != null;
         internal bool FileDragRoutesDropEvents => chromeWindow.AllowDrop;

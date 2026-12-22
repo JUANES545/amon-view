@@ -38,8 +38,10 @@ internal sealed partial class SettingsWindow : Window
     private readonly ComboBox selectionBorder = new();
     private readonly ComboBox overviewMonitors = new();
     private readonly CheckBox desktopStrip = new() { Content = "Show virtual desktops in Overview" };
-    private readonly CheckBox liveDesktopCardPreviews = new() { Content = "Show live window previews on the current desktop card" };
-    private readonly CheckBox assignedDesktopWallpapers = new() { Content = "Show assigned wallpapers on desktop cards" };
+    private readonly CheckBox liveDesktopCardPreviews = new() { Content = "Show current desktop windows" };
+    private readonly CheckBox otherDesktopPreviews = new() { Content = "Show windows from other desktops" };
+    private readonly CheckBox assignedDesktopWallpapers = new() { Content = "Show desktop backgrounds" };
+    private readonly CheckBox interactiveDesktopIcons = new() { Content = "Interactive desktop icons" };
     private readonly ComboBox thumbnailSize = new();
     private readonly Slider dimming = new() { Minimum = 0, Maximum = 100, TickFrequency = 5,
         SmallChange = 1, LargeChange = 10, IsMoveToPointEnabled = true };
@@ -63,7 +65,9 @@ internal sealed partial class SettingsWindow : Window
     internal int RecordingGeneration { get; private set; }
 
     internal SettingsWindow(AppSettings source, Func<AppSettings, bool> apply, UIElement updates, Func<bool> isAppExposeAvailable,
-        Func<bool>? confirmReset = null, Action<Uri>? openProjectLink = null)
+        Func<bool>? confirmReset = null, Action<Uri>? openProjectLink = null,
+        SessionAccess? access = null, Func<nint, CancellationToken, Task>? restart = null,
+        Action? transferStartup = null, Func<bool>? confirmTransfer = null)
     {
         this.source = source;
         this.apply = apply;
@@ -142,19 +146,28 @@ internal sealed partial class SettingsWindow : Window
         KeyboardNavigation.SetTabNavigation(categories, KeyboardNavigationMode.Local);
         root.Children.Add(CreateSearchBody());
         var general = AddCategory("General");
+        if (access.HasValue) AddSessionAccess(general, access.Value, restart);
         var shortcuts = AddCategory("Shortcuts");
         var corners = AddCategory("Hot corners");
         var about = AddCategory("Updates & About");
         var experimental = AddCategory("Experimental");
         desktopStrip.IsChecked = source.EnableVirtualDesktopStrip;
         liveDesktopCardPreviews.IsChecked = source.ShowLiveDesktopCardPreviews;
+        otherDesktopPreviews.IsChecked = source.ShowOtherDesktopPreviews;
         assignedDesktopWallpapers.IsChecked = source.ShowAssignedDesktopWallpapers;
+        interactiveDesktopIcons.IsChecked = source.InteractiveDesktopIcons;
         AddPreference(experimental, "virtual-desktop-strip", "Virtual desktops", desktopStrip,
-            "See desktop order and select the desktop immediately to the left or right. This does not move windows.", "virtual desktop switch spaces");
-        AddPreference(experimental, "desktop-card-previews", "Live desktop card previews", liveDesktopCardPreviews,
-            "Requires the virtual desktop strip. Shows eligible windows without capturing the screen or saving images.", "virtual desktop live thumbnail preview");
+            "Select a neighboring desktop to switch. On supported builds, drop a window on another card to move and follow it.", "virtual desktop switch spaces move");
+        AddPreference(experimental, "desktop-card-previews", "Current desktop preview", liveDesktopCardPreviews,
+            "Shows eligible windows on the current card only. Turn on the next option to see other desktops.", "virtual desktop live thumbnail preview");
+#if AMON_PRODUCTION
+        AddPreference(experimental, "other-desktop-previews", "Other desktop previews", otherDesktopPreviews,
+            "Shows live previews on the other cards. This can reveal private content without switching desktops.", "virtual desktop layout inactive preview live thumbnail");
+#endif
         AddPreference(experimental, "desktop-card-wallpapers", "Desktop card wallpapers", assignedDesktopWallpapers,
-            "Requires the virtual desktop strip. Shows assigned local wallpapers, not windows from inactive desktops.", "virtual desktop wallpaper background");
+            "Shows the Windows background on each card when available. Window previews have separate controls.", "virtual desktop wallpaper background");
+        AddPreference(experimental, "interactive-desktop-icons", "Interactive desktop icons", interactiveDesktopIcons,
+            "Open items or drag icons to empty space in Overview. Changes to icon positions also appear on your desktop.", "Explorer shortcut folder");
         startup.IsChecked = source.RunOnStartup;
 #if AMON_PRODUCTION
         startup.IsEnabled = UpdateInstaller.IsInstalled();
@@ -164,6 +177,8 @@ internal sealed partial class SettingsWindow : Window
         startup.ToolTip = "The personal preview leaves the installed app's startup registration unchanged.";
 #endif
         AddPreference(general, "startup", "Startup", startup, "Open Amon View when you sign in to Windows.", "start with Windows login");
+        if (source.RunOnStartup && access is not (null or SessionAccess.Administrator or SessionAccess.UserInstall) && transferStartup != null)
+            AddStartupTransfer(general, transferStartup, confirmTransfer);
         foreach (var color in new[] { "White", "Blue", "Mint" })
             selectionBorder.Items.Add(new ComboBoxItem { Content = color, Tag = color });
         RestoreSelectionBorder(source);
@@ -297,11 +312,19 @@ internal sealed partial class SettingsWindow : Window
         var license = new TextBlock { Text = "MIT license.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 20, 0, 0) };
         about.Children.Add(license);
-        var credits = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
-        AddProjectLink(credits, "original-project", "Original", "miguelo96/WindowScatter", "https://github.com/miguelo96/WindowScatter");
-        AddProjectLink(credits, "upstream-project", "Based on", "RuoChen5251/WindowScatter", "https://github.com/RuoChen5251/WindowScatter");
-        AddProjectLink(credits, "repository", "Repository", "JUANES545/missionview", "https://github.com/JUANES545/missionview");
-        about.Children.Add(credits);
+        if (access == SessionAccess.Administrator)
+        {
+            Title = "Amon View (Administrator)";
+            foreach (var row in preferenceRows) row.IsEnabled = false;
+        }
+        else
+        {
+            var credits = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
+            AddProjectLink(credits, "original-project", "Original", "miguelo96/WindowScatter", "https://github.com/miguelo96/WindowScatter");
+            AddProjectLink(credits, "upstream-project", "Based on", "RuoChen5251/WindowScatter", "https://github.com/RuoChen5251/WindowScatter");
+            AddProjectLink(credits, "repository", "Repository", "JUANES545/missionview", "https://github.com/JUANES545/missionview");
+            about.Children.Add(credits);
+        }
         categories.SelectionChanged += (_, e) =>
         {
             if (!ReferenceEquals(e.Source, categories)) return;
@@ -361,6 +384,100 @@ internal sealed partial class SettingsWindow : Window
     {
         searchBox.Clear();
         categories.SelectedIndex = 3;
+    }
+
+    private void AddStartupTransfer(Panel general, Action transfer, Func<bool>? confirm)
+    {
+        startup.IsEnabled = false;
+        var button = new Button { Content = "Restore sign-in startup" };
+        AddPreference(general, "restore-startup", "Missing or outdated sign-in entry", button,
+            "Start this installation of Amon View in standard mode when you sign in.", "startup Windows");
+        AutomationProperties.SetName(button, "Restore sign-in startup");
+        confirm ??= () => MessageBox.Show(this,
+            "Set Amon View in Program Files to start when you sign in? It will run without administrator access.",
+            "Restore sign-in startup", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        button.Click += (_, _) =>
+        {
+            if (!button.IsEnabled || !confirm()) return;
+            try
+            {
+                transfer();
+                button.IsEnabled = false;
+                startup.IsEnabled = true;
+                feedback.Tag = null;
+                feedback.Text = "Amon View will start in standard mode when you sign in.";
+            }
+            catch (Exception error) when (AdministratorSession.IsFailure(error))
+            {
+                feedback.Tag = "Error";
+                feedback.Text = $"Could not restore sign-in startup. {error.Message}";
+            }
+        };
+    }
+
+    private void AddSessionAccess(Panel general, SessionAccess access, Func<nint, CancellationToken, Task>? restart)
+    {
+        if (access == SessionAccess.UserInstall)
+        {
+            string version = typeof(SettingsWindow).Assembly.GetName().Version!.ToString(3);
+            var steps = new Button { Content = "Installation steps" };
+            AddPreference(general, "administrator-session", "Run as administrator", steps,
+                "Requires Amon View in Program Files. This copy cannot elevate.", "restart elevated UAC");
+            AutomationProperties.SetName(steps, "Installation steps for Run as administrator");
+            steps.Click += (_, _) =>
+            {
+                feedback.Tag = null;
+                feedback.Text = $"Choose Quit from the tray. Run MissionView-{version}-Setup.exe to install Amon View in Program Files. " +
+                    "Open Amon View from Start, then choose General > Restart as administrator.";
+            };
+            return;
+        }
+        string text = access switch
+        {
+            SessionAccess.Administrator => "Administrator session. Settings are read-only. Desktop icons, file drags, desktop cards, external links and updates are off. Quit from the tray and open Amon View from Start to return to standard mode.",
+            SessionAccess.StandardAccount => "Sign in with a Windows administrator account that uses UAC. Amon View cannot switch accounts.",
+            SessionAccess.ConfirmInApp => "Windows may skip its prompt. Amon View will ask you to confirm this session. Settings will be read-only.",
+            SessionAccess.CanRestart => "Approve the Windows prompt and confirm this session in Amon View. Settings will be read-only.",
+            _ => "Amon View could not verify Windows UAC policy. Administrator restart is unavailable."
+        };
+        if (access == SessionAccess.Administrator || !AdministratorSession.CanRequest(access))
+        {
+            var status = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 8, 12, 12) };
+            general.Children.Add(status);
+            RegisterSearchRow(general, status, "Restart as administrator", text);
+            if (access == SessionAccess.Administrator) return;
+        }
+        bool enabled = AdministratorSession.CanRequest(access) && restart != null;
+        var button = new Button { Content = "Restart as administrator…", IsEnabled = enabled };
+        AddPreference(general, "administrator-session", "Run as administrator", button, text, "administrator run elevated UAC");
+        AutomationProperties.SetName(button, "Restart as administrator");
+        if (!enabled || restart == null) return;
+        var stop = new CancellationTokenSource();
+        Closed += (_, _) => { stop.Cancel(); stop.Dispose(); };
+        button.Click += async (_, _) =>
+        {
+            if (!button.IsEnabled) return;
+            button.IsEnabled = false;
+            feedback.Tag = null;
+            feedback.Text = "Checking the installation. Confirm in Amon View to restart, or cancel to stay in standard mode.";
+            try
+            {
+                await restart(new WindowInteropHelper(this).Handle, stop.Token);
+                Application.Current.Shutdown();
+            }
+            catch (Exception error) when (AdministratorSession.IsFailure(error))
+            {
+                if (!IsVisible) return;
+                feedback.Tag = "Error";
+                feedback.Text = error switch
+                {
+                    System.ComponentModel.Win32Exception { NativeErrorCode: 1223 } => "Restart canceled. Amon View is still running in standard mode.",
+                    OperationCanceledException => "The administrator process did not respond. Amon View is still running in standard mode.",
+                    _ => $"Amon View stayed in standard mode. {error.Message}"
+                };
+                button.IsEnabled = true;
+            }
+        };
     }
 
     private void AddProjectLink(Panel parent, string id, string label, string project, string url)
@@ -481,6 +598,12 @@ internal sealed partial class SettingsWindow : Window
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var captionText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         captionText.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        if (control == otherDesktopPreviews)
+        {
+            var notice = new TextBlock { Text = "May reveal private windows.", TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+            notice.SetResourceReference(TextBlock.ForegroundProperty, "SecondaryText");
+            captionText.Children.Add(notice);
+        }
         if (control == dimming)
         {
             var summary = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap,
@@ -990,7 +1113,9 @@ internal sealed partial class SettingsWindow : Window
         Check(overviewMinimized, (p, value) => p.ShowMinimizedWindowsInOverview = value);
         Check(desktopStrip, (p, value) => p.EnableVirtualDesktopStrip = value);
         Check(liveDesktopCardPreviews, (p, value) => p.ShowLiveDesktopCardPreviews = value);
+        Check(otherDesktopPreviews, (p, value) => p.ShowOtherDesktopPreviews = value);
         Check(assignedDesktopWallpapers, (p, value) => p.ShowAssignedDesktopWallpapers = value);
+        Check(interactiveDesktopIcons, (p, value) => p.InteractiveDesktopIcons = value);
         Check(reduceAnimations, (p, value) => p.ReduceAnimations = value);
         Check(startup, (p, value) => p.RunOnStartup = value);
 #endif
@@ -1100,7 +1225,9 @@ internal sealed partial class SettingsWindow : Window
         overviewMinimized.IsChecked = preferences.ShowMinimizedWindowsInOverview;
         desktopStrip.IsChecked = preferences.EnableVirtualDesktopStrip;
         liveDesktopCardPreviews.IsChecked = preferences.ShowLiveDesktopCardPreviews;
+        otherDesktopPreviews.IsChecked = preferences.ShowOtherDesktopPreviews;
         assignedDesktopWallpapers.IsChecked = preferences.ShowAssignedDesktopWallpapers;
+        interactiveDesktopIcons.IsChecked = preferences.InteractiveDesktopIcons;
         reduceAnimations.IsChecked = preferences.ReduceAnimations;
         startup.IsChecked = preferences.RunOnStartup;
     }

@@ -64,6 +64,7 @@ namespace WindowScatter
         private void Window_KeyDown(object sender, KeyEventArgs e)
         {
             if (RouteAliasKey(e, true)) return;
+            if (RouteDesktopIconKey(e, true)) return;
             if (desktopEnter.IsHeld && (e.Key == Key.Return || e.SystemKey == Key.Return)) { e.Handled = true; return; }
             if (e.Key == Key.Space || e.SystemKey == Key.Space)
             {
@@ -150,6 +151,7 @@ namespace WindowScatter
         private void Window_KeyUp(object sender, KeyEventArgs e)
         {
             if (RouteAliasKey(e, false)) return;
+            if (RouteDesktopIconKey(e, false)) return;
             if (desktopEnter.IsHeld && (e.Key == Key.Return || e.SystemKey == Key.Return))
             {
                 if (desktopEnter.Take(e.Key == Key.Return ? FocusedDesktopAction : null) is { } desktop)
@@ -170,8 +172,12 @@ namespace WindowScatter
             return true;
         }
 
+        private bool menuMovePending;
+
         private void OnWindowHovered(IntPtr windowHandle)
         {
+            // Capture release and popup teardown can raise hover before the move becomes Pending.
+            if (coordinator.dragSource != null || coordinator.menuMovePending || views.Any(v => v.openMoveMenus.Count != 0)) return;
             if (scatterInteraction.IsOpen && !AnyAnimating && !isTransitioning && !coordinator.drag.IsPressed &&
                 !coordinator.movingWindow && !coordinator.navigationPending &&
                 (!IsSearching || ViewThumbs.Any(t => t.WindowHandle == windowHandle && !t.IsFiltered)))

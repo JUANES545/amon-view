@@ -22,12 +22,33 @@ internal static class SettingsActivation
         return $"MissionView.E983258E-4F39-4514-96FD-BCC8D270BAAF.Settings.{identity.User!.Value}.{SessionId()}";
     }
 
+    internal static void VerifyServer(SafePipeHandle pipe, int? expected = null)
+    {
+        if (!GetNamedPipeServerProcessId(pipe, out uint pid) || pid == 0 || pid > int.MaxValue ||
+            expected.HasValue && pid != expected.Value) throw new IOException("The Amon View activation channel changed.");
+        try
+        {
+            using var server = Process.GetProcessById((int)pid);
+            if (server.SessionId != SessionId() || Environment.ProcessPath is not { } current ||
+                !string.Equals(server.MainModule?.FileName, current, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Another copy of Amon View is running.");
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or
+            ArgumentException or NotSupportedException)
+        {
+            throw new IOException("Could not identify the Amon View activation server.", error);
+        }
+    }
+
     internal static async Task RequestAsync(string name)
     {
         using var timeout = new CancellationTokenSource(Timeout);
         using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, TokenImpersonationLevel.Identification);
         await pipe.ConnectAsync(timeout.Token).ConfigureAwait(false);
+#if AMON_PRODUCTION
+        VerifyServer(pipe.SafePipeHandle);
+#endif
 
 #if RUST_HYBRID_UI
         await Task.Run(() => RustSettingsActivation.Request(pipe.SafePipeHandle, timeout.Token)).ConfigureAwait(false);
@@ -104,12 +125,12 @@ internal static class SettingsActivation
         => messageOnly ? error.Message : error.ToString();
 #endif
 
+    [DllImport("kernel32.dll")]
+    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint processId);
+
 #if !RUST_HYBRID_UI
     [DllImport("kernel32.dll")]
     private static extern bool GetNamedPipeClientSessionId(SafePipeHandle pipe, out uint sessionId);
-
-    [DllImport("kernel32.dll")]
-    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint processId);
 
     [DllImport("user32.dll")]
     private static extern bool AllowSetForegroundWindow(uint processId);

@@ -7,11 +7,228 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using WindowScatter;
 using Xunit;
+using Microsoft.Win32;
+using Repair = WindowScatter.StartupRegistration.Repair;
 
 // WindowChrome attaches handlers through shared WPF property descriptors.
 [Collection("Settings window")]
 public sealed class SettingsWindowTests
 {
+    [Fact]
+    public void SignInRepairDistinguishesMissingRemovedAndRegisteredCopies()
+    {
+        const string local = @"C:\Users\Test\AppData\Local";
+        const string folder = local + @"\Programs\MissionView";
+        const string exe = folder + @"\MissionView.exe";
+        const string command = "\"" + exe + "\"";
+        Repair Classify(object? value, bool registered = true, bool present = true, RegistryValueKind kind = RegistryValueKind.String,
+            string? path = folder, string? location = folder + "\\", string? icon = exe) =>
+            StartupRegistration.ClassifyRepair(local, value, kind, registered, present, path, location, icon);
+        Assert.Equal(Repair.RegisteredCopy, Classify(command));
+        Assert.Equal(Repair.Missing, StartupRegistration.ClassifyRepair(local, null, null));
+        Assert.Equal(Repair.None, Classify(null, false, false, RegistryValueKind.None));
+        Assert.Equal(Repair.RemovedCopy, Classify(command, false, false, path: null, location: null, icon: null));
+        Assert.Equal(Repair.None, Classify(command, true, false));
+        Assert.Equal(Repair.None, Classify(command, false, true));
+        Assert.Equal(Repair.None, Classify(command, false, false, RegistryValueKind.ExpandString));
+        Assert.Equal(Repair.None, Classify(null, false, false, RegistryValueKind.Unknown));
+        Assert.Equal(Repair.None, Classify(1, false, false, RegistryValueKind.DWord));
+        foreach (string other in new[] { exe, command + " --settings", command + " ", "\"%LOCALAPPDATA%\\Programs\\MissionView\\MissionView.exe\"",
+            "\"C:\\Program Files\\Amon View Protected\\MissionView.exe\"", "\"C:\\Temp\\MissionView.exe\"" })
+        {
+            Assert.Equal(Repair.None, Classify(other));
+            Assert.Equal(Repair.None, Classify(other, false, false));
+        }
+        Assert.Equal(Repair.None, Classify(command, icon: exe + ".old"));
+        Assert.Equal(Repair.None, Classify(command, path: folder + ".old"));
+        Assert.Equal(Repair.None, Classify(command, location: null));
+        Assert.Equal(Repair.None, Classify(null));
+        Assert.Equal(Repair.None, Classify("\"C:\\Temp\\MissionView.exe\"", path: @"C:\Temp",
+            location: @"C:\Temp\", icon: @"C:\Temp\MissionView.exe"));
+    }
+
+    [Theory]
+    [InlineData((int)SessionAccess.ConfirmInApp, true, true)]
+    [InlineData((int)SessionAccess.CanRestart, false, false)]
+    [InlineData((int)SessionAccess.UserInstall, true, false)]
+    [InlineData((int)SessionAccess.Administrator, true, false)]
+    public void SignInTransferIsExplicitAndNeverWritesTheProfile(int access, bool enabled, bool offered) => RunSta(() =>
+    {
+        var source = new AppSettings { RunOnStartup = enabled };
+        int changes = 0;
+        bool confirmed = false;
+        var window = new SettingsWindow(source, _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: (SessionAccess)access, transferStartup: () => changes++, confirmTransfer: () => confirmed);
+        try
+        {
+            var actions = Descendants(window).OfType<Button>().Where(b => Equals(b.Content, "Restore sign-in startup")).ToList();
+            Assert.Equal(offered ? 1 : 0, actions.Count);
+            Assert.Equal(0, changes);
+            if (!offered) return;
+            var action = actions.Single();
+            Assert.False(Check(window, "Start with Windows").IsEnabled);
+            action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Equal(0, changes);
+            confirmed = true;
+            action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Equal(1, changes);
+            Assert.False(action.IsEnabled);
+            Assert.True(Check(window, "Start with Windows").IsEnabled);
+            Assert.True(source.RunOnStartup);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void ChangedSignInEntryDoesNotReportSuccessOrSavePreferences() => RunSta(() =>
+    {
+        var source = new AppSettings { RunOnStartup = true };
+        var window = new SettingsWindow(source, _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: SessionAccess.CanRestart, confirmTransfer: () => true,
+            transferStartup: () => throw new System.IO.IOException("The sign-in entry changed."));
+        try
+        {
+            Button(window, "Restore sign-in startup").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Contains(Descendants(window).OfType<TextBlock>(), text => text.Text.Contains("The sign-in entry changed."));
+            Assert.False(Check(window, "Start with Windows").IsEnabled);
+            Assert.True(source.RunOnStartup);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void AdministratorConfirmationDefaultsToCancelAndIgnoresProgrammaticClicks() => RunSta(() =>
+    {
+        var dialog = new AdministratorConsent { ShowActivated = false, ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -30000 };
+        try
+        {
+            dialog.Show();
+            Assert.Equal("Amon View", dialog.Title);
+            var cancel = Button(dialog, "Cancel");
+            Assert.True(cancel.IsDefault && cancel.IsCancel);
+            var allow = Button(dialog, "Run as administrator for this session");
+            Assert.False(allow.IsDefault);
+            allow.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.True(dialog.IsVisible);
+            Assert.Contains(Descendants(dialog).OfType<TextBlock>(), t => t.Text.Contains("could not verify your input"));
+            cancel.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.False(dialog.IsVisible);
+        }
+        finally { dialog.Close(); }
+    });
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
+    public void AdministratorActionReflectsProtectedPolicy(int policy, bool enabled) => RunSta(() =>
+    {
+        var access = AdministratorSession.Classify(3, 1, policy);
+        var window = new SettingsWindow(new(), _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: access, restart: (_, _) => throw new InvalidOperationException("Unexpected launch"));
+        try
+        {
+            var button = Button(window, "Restart as administrator…");
+            Assert.Equal(Visibility.Visible, button.Visibility);
+            Assert.Equal(enabled, button.IsEnabled);
+            Assert.Equal("Restart as administrator", AutomationProperties.GetName(button));
+            if (policy == 0) Assert.Contains("confirm", AutomationProperties.GetHelpText(button));
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void UserEditionShowsAdministratorSetupWithoutRequestingElevation() => RunSta(() =>
+    {
+        int launches = 0;
+        var window = new SettingsWindow(new(), _ => false, new TextBlock(), () => true,
+            access: SessionAccess.UserInstall, restart: (_, _) => { launches++; return Task.CompletedTask; });
+        try
+        {
+            var action = Button(window, "Installation steps");
+            Assert.True(action.IsEnabled);
+            action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.Equal(0, launches);
+            Assert.Contains(Descendants(window).OfType<TextBlock>(), t => t.Visibility == Visibility.Visible &&
+                t.Text.Contains("-Setup.exe") && t.Text.Contains("Program Files") &&
+                t.Text.Contains("Restart as administrator") && !t.Text.Contains("Protected"));
+        }
+        finally { window.Close(); }
+    });
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void CancelingAdministratorConsentKeepsTheStandardSettingsWindowAndShortcut(int policy) => RunSta(() =>
+    {
+        var source = new AppSettings { Hotkey = "Ctrl+F12", InteractiveDesktopIcons = true };
+        int requests = 0;
+        var window = new SettingsWindow(source, _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: AdministratorSession.Classify(3, 1, policy), restart: (_, _) =>
+            {
+                requests++;
+                throw new System.ComponentModel.Win32Exception(1223);
+            })
+        { ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -30000 };
+        try
+        {
+            window.Show();
+            Assert.Equal(0, requests);
+            var action = Button(window, "Restart as administrator…");
+            action.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.True(window.IsVisible);
+            Assert.True(action.IsEnabled);
+            Assert.Equal(1, requests);
+            Assert.Equal("Ctrl+F12", source.Hotkey);
+            Assert.True(source.InteractiveDesktopIcons);
+            Assert.Contains(Descendants(window).OfType<TextBlock>(), text => text.Text.StartsWith("Restart canceled."));
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void AdministratorSettingsAreReadOnlyAndHaveNoLaunchLinks() => RunSta(() =>
+    {
+        var window = new SettingsWindow(new(), _ => throw new InvalidOperationException("Unexpected save"),
+            new TextBlock(), () => true, access: SessionAccess.Administrator);
+        try
+        {
+            Assert.False(Check(window, "Interactive desktop icons").IsEnabled);
+            Assert.False(Button(window, "Reset settings").IsEnabled);
+            Assert.Empty(Descendants(window).OfType<System.Windows.Documents.Hyperlink>());
+            Assert.DoesNotContain(Descendants(window).OfType<Button>(), b => Equals(b.Content, "Restart as administrator…"));
+            Assert.Contains(Descendants(window).OfType<TextBlock>(), text => text.Text.Contains("Settings are read-only"));
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public void DesktopIconOptInRevertsOnFailedSaveAndPersistsOnRetry() => RunSta(() =>
+    {
+        var source = new AppSettings();
+        int attempts = 0;
+        var window = new SettingsWindow(source, candidate =>
+        {
+            if (++attempts == 1) return false;
+            source.CopyFrom(candidate);
+            return true;
+        }, new TextBlock(), () => true);
+        try
+        {
+            var box = Descendants(window).OfType<CheckBox>().Single(b => Equals(b.Content, "Interactive desktop icons"));
+            Assert.False(box.IsChecked);
+            box.IsChecked = true;
+            Assert.False(box.IsChecked);
+            Assert.False(source.InteractiveDesktopIcons);
+            box.IsChecked = true;
+            Assert.True(source.InteractiveDesktopIcons);
+            Assert.False(source.EnableVirtualDesktopStrip);
+            Assert.Equal(2, attempts);
+        }
+        finally { window.Close(); }
+    });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

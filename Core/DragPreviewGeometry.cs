@@ -2,6 +2,27 @@ namespace WindowScatter;
 
 internal readonly record struct DragPreviewFragment(PhysicalWindowRect Destination, PhysicalWindowRect Source);
 
+internal sealed class DragPreviewScale
+{
+    private double start = 1, target = 1, started;
+    internal bool Running { get; private set; }
+
+    internal double At(double now, double requested, bool animate)
+    {
+        double progress = Math.Clamp((now - started) / 145, 0, 1);
+        double current = progress == 1 ? target : target + (start - target) * Math.Pow(1 - progress, 3);
+        if (requested != target)
+        {
+            start = current;
+            started = now;
+            target = requested;
+        }
+        if (!animate) start = current = target;
+        Running = current != target;
+        return current;
+    }
+}
+
 // One gesture keeps its size and normalized grab point in desktop physical pixels.
 internal sealed class DragPreviewGeometry
 {

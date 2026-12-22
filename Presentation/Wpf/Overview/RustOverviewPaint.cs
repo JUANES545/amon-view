@@ -87,7 +87,7 @@ internal static class RustOverviewPaint
                 case 1:
                 case 2:
                     var pen = new Pen(brush, op.Weight);
-                    if (op.Kind == 2) pen.DashStyle = FocusDashes;
+                    if (op.Kind == 2 && owner is not DesktopCloseButton) pen.DashStyle = FocusDashes;
                     dc.DrawRoundedRectangle(null, pen, new(op.X, op.Y, op.W, op.H), op.Radius, op.Radius);
                     break;
                 case 3:

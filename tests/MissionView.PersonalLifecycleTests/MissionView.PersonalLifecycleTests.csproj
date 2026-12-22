@@ -14,11 +14,13 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="PersonalPreferencesTests.cs" Condition="'$(TestProductionProfile)' == 'true'" />
+    <None Include="..\..\Infrastructure\AmonEngine\AmonView.manifest" Link="AmonView.manifest" CopyToOutputDirectory="PreserveNewest" Condition="'$(TestProductionProfile)' == 'true'" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <Compile Include="..\..\Core\AppSettings.cs;..\..\Core\OverviewShortcutPair.cs;..\..\Core\HotkeyParser.cs" />
     <Compile Include="..\..\Infrastructure\Preferences\JsonSettingsStore.cs;..\..\Infrastructure\Windows\SettingsActivation.cs" />
+    <Compile Include="..\..\Infrastructure\Windows\AdministratorSession.cs;..\..\Infrastructure\Windows\ProtectedInstallation.cs" />
     <Compile Include="..\..\Infrastructure\RustOverview\RustSettingsActivation.cs;..\..\Infrastructure\RustOverview\RustOverviewLibrary.cs" />
     <Compile Include="..\WindowScatter.WpfTests\SettingsActivationTests.cs" />
   </ItemGroup>

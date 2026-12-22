@@ -493,7 +493,7 @@ namespace WindowScatter
             }
         }
 
-        internal void ApplyTitleFilter(string foldedQuery)
+        internal bool ApplyTitleFilter(string foldedQuery)
         {
             bool changed = false;
             foreach (var thumb in windowThumbs)
@@ -511,6 +511,7 @@ namespace WindowScatter
                 changed = true;
             }
             if (changed) System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(scatterCanvas)?.ResetChildrenCache();
+            return changed;
         }
 
         private void ClickBorder_MouseDown(object sender, MouseButtonEventArgs e)

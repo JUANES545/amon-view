@@ -75,7 +75,7 @@ namespace WindowScatter
 
         private void CleanupView()
         {
-            desktopCardSurface.Dispose();
+            ClearDesktopCard();
             overviewSources.Clear();
             InvalidateNavigation();
             RefreshSearchPresentation();
@@ -167,12 +167,21 @@ namespace WindowScatter
                     coordinator.drag.Press(thumb.Identity, cursor.X, cursor.Y,
                         GetSystemMetricsForDpi(68, dpi), GetSystemMetricsForDpi(69, dpi));
                     coordinator.dragSource = this;
+#if AMON_PRODUCTION
+                    coordinator.dragDesktop = coordinator.PressedDesktop();
+#else
+                    coordinator.dragDesktop = services.Desktops.DisplaySnapshot;
+#endif
                     coordinator.dragThumb = thumb;
                     coordinator.dragCapture = border;
                     coordinator.dragGrabX = Math.Clamp((cursor.X - monitor.Left - thumb.CurrentX) / thumb.CurrentWidth, 0, 1);
                     coordinator.dragGrabY = Math.Clamp((cursor.Y - monitor.Top - thumb.CurrentY) / thumb.CurrentHeight, 0, 1);
                     if (!border.CaptureMouse())
                         throw new InvalidOperationException("Windows could not capture the drag.");
+#if AMON_PRODUCTION
+                    coordinator.PrepareCarry(this);
+                    coordinator.TraceShortcut("move-pressed");
+#endif
                 }
                 catch (Exception ex) { coordinator.CancelDrag(); ReportMoveError(ex); }
                 e.Handled = true;
@@ -180,6 +189,9 @@ namespace WindowScatter
             border.MouseMove += (_, e) =>
             {
                 if (!ReferenceEquals(coordinator.dragCapture, border) || !coordinator.drag.IsPressed) return;
+#if AMON_PRODUCTION
+                if (coordinator.Carrying) { e.Handled = true; return; }
+#endif
                 if (e.LeftButton != MouseButtonState.Pressed) { coordinator.CancelDrag(); return; }
                 try
                 {
@@ -198,15 +210,44 @@ namespace WindowScatter
             {
                 if (!ReferenceEquals(coordinator.dragCapture, border) || !coordinator.drag.IsPressed) return;
                 e.Handled = true;
+#if AMON_PRODUCTION
+                if (coordinator.Carrying) return;
+#endif
                 try
                 {
                     var cursor = ReadPointer();
+                    // WPF can coalesce the last mouse move into the release.
+                    if (!coordinator.drag.IsDragging && coordinator.VirtualDesktopAt(cursor).OverStrip &&
+                        coordinator.drag.Move(cursor.X, cursor.Y))
+                        coordinator.StartDragPreview();
                     var desktop = coordinator.drag.IsDragging ? coordinator.VirtualDesktopAt(cursor) : default;
+                    var ticket = coordinator.dragDesktop;
+#if AMON_PRODUCTION
+                    var press = coordinator.carry;
+                    var block = coordinator.dragBlock;
+                    if (desktop.Target.HasValue && press != null && block == DesktopMoveBlock.None) press.CardDrop = true;
+#endif
                     var result = coordinator.FinishDrag(cursor);
                     if (result.Dragged)
                     {
+#if AMON_PRODUCTION
+                        if (desktop.Target.HasValue && (block != DesktopMoveBlock.None || press == null))
+                            coordinator.SetCloseStatus(MoveNotice(block == DesktopMoveBlock.None ? DesktopMoveBlock.Selection : block));
+                        else if (desktop.Target is { } target)
+                            await coordinator.ChangeVirtualDesktopAsync(target, result.Target, ticket, press: press);
+                        else if (desktop.OverStrip)
+                        {
+                            coordinator.TraceShortcut("move-card-no-target");
+                            coordinator.SetCloseStatus(!coordinator.CanChangeDesktop(DesktopCapabilities.Move)
+                                ? "Windows has not verified desktop moves. Wait for the desktop list to refresh."
+                                : !CurrentVirtualDesktop.IsEligibleCardSource(result.Target)
+                                ? "Windows cannot move this window. Check its privacy and permission settings."
+                                : "Move canceled. Drop on another desktop's picture.");
+                        }
+#else
                         if (desktop.Target is { } target)
-                            await coordinator.ChangeVirtualDesktopAsync(target, result.Target);
+                            await coordinator.ChangeVirtualDesktopAsync(target, result.Target, ticket);
+#endif
                         else if (!desktop.OverStrip && !ReferenceEquals(result.Destination, result.Source))
                             await coordinator.MoveWindowAsync(result.Target, result.Source, result.Destination!);
                     }
@@ -226,7 +267,7 @@ namespace WindowScatter
             };
             border.ContextMenuOpening += (_, e) =>
             {
-                if (thumb.IsFiltered || !scatterInteraction.IsOpen || isTransitioning || AnyAnimating ||
+                if (BlocksThumbnailInput || coordinator.drag.IsPressed || thumb.IsFiltered || !scatterInteraction.IsOpen || isTransitioning || AnyAnimating ||
                     isScatterActive || coordinator.movingWindow)
                 { e.Handled = true; return; }
                 coordinator.SelectWindow(thumb.WindowHandle);
@@ -321,7 +362,7 @@ namespace WindowScatter
 
         private async System.Threading.Tasks.Task MoveWindowAsync(WindowActivationTarget target, MainWindow source, MainWindow destination)
         {
-            if (movingWindow || isTransitioning || !scatterInteraction.IsOpen || isScatterActive || AnyAnimating) return;
+            if (movingWindow || services.Desktops.Pending || isTransitioning || !scatterInteraction.IsOpen || isScatterActive || AnyAnimating) return;
             if (!views.Contains(source) || !views.Contains(destination))
             { ReportMoveError(new InvalidOperationException("The move destination is not visible in this overview.")); return; }
             if (ReferenceEquals(source, destination)) return;
@@ -339,6 +380,7 @@ namespace WindowScatter
             try
             {
                 CancelDrag();
+                InvalidateDesktopCards();
                 previewKey.Release();
                 foreach (var view in views) { view.ResetPreview(); view.animationManager.StopAllAnimations(); }
                 var topology = monitors.ToArray();
@@ -362,6 +404,7 @@ namespace WindowScatter
                 var zOrder = WindowStacking.Capture();
                 var windows = EnumerateOverviewWindows();
                 foreach (var view in views) view.RebuildThumbnails(zOrder, windows[view.monitor.Handle], settled: true);
+                QueueOverviewMetadata();
                 session.Select(default);
                 if (IsSearching) RefreshSearchResults(target.Handle);
                 else SelectWindow(AllThumbs().Any(t => t.WindowHandle == target.Handle) ? target.Handle :
@@ -378,9 +421,9 @@ namespace WindowScatter
             if (failure != null) ReportMoveError(failure);
         }
 
-        private void ReportMoveError(Exception error, bool desktopAction = false)
+        private void ReportMoveError(Exception error)
         {
-            if (!IsCoordinator) { coordinator.ReportMoveError(error, desktopAction); return; }
+            if (!IsCoordinator) { coordinator.ReportMoveError(error); return; }
             System.Diagnostics.Trace.TraceError($"Overview action failed: {error}");
             if (reportingMoveError) return;
             bool wasMoving = movingWindow;
@@ -390,8 +433,8 @@ namespace WindowScatter
             try
             {
                 foreach (var view in disabled) view.chromeWindow.IsEnabled = false;
-                MessageBox.Show(this, desktopAction ? error.Message : $"Windows could not confirm the requested move.\n{error.Message}",
-                    desktopAction ? "Amon View: Virtual desktops" : "Amon View", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, $"Windows could not confirm the requested move.\n{error.Message}",
+                    "Amon View", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
             {

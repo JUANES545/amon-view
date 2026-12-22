@@ -49,7 +49,22 @@ if (-not $CompilerPath) {
 }
 if (-not (Test-Path -LiteralPath $CompilerPath -PathType Leaf)) { throw 'ISCC.exe was not found' }
 New-Item -ItemType Directory -Path $output | Out-Null
-& $CompilerPath "/DAppVersion=$version" "/DPublishDir=$app" "/DOutputDir=$output" `
+if ([version]$version -le [version]'1.2.18') { throw 'The machine upgrade must be newer than 1.2.18.' }
+# Replace the entire pinned payload, leaving no obsolete binaries.
+$names = [Collections.Generic.List[string]]::new()
+foreach ($file in Get-ChildItem -LiteralPath $app -Recurse -File -Force) {
+    $names.Add([IO.Path]::GetRelativePath($app, $file.FullName) + "`n")
+}
+$names.Sort([StringComparer]::Ordinal)
+$digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::Unicode.GetBytes(($names -join ''))))
+if ($digest -cne '2ADC3856C05E3C1BCC21F40EA4B8F7642D335905EDA2569B97F32CDD4B89222E') {
+    Write-Output ($names -join '')
+    throw "Payload paths changed ($($names.Count) files, $digest). Review the upgrade inventory before packaging."
+}
+& (Join-Path $PSScriptRoot 'Build-ProtectedGuard.ps1')
+$guard = Join-Path $root 'obj\Production\ProtectedSetup\ProtectedUpgrade.dll'
+$guardHash = (Get-FileHash -LiteralPath $guard).Hash
+& $CompilerPath "/DGuardPath=$guard" "/DAppVersion=$version" "/DPublishDir=$app" "/DOutputDir=$output" `
     (Join-Path $root 'installer\MissionView.iss')
 if ($LASTEXITCODE) { throw "Inno Setup compilation failed ($LASTEXITCODE)" }
 $setup = Join-Path $output "MissionView-$version-Setup.exe"
@@ -66,6 +81,7 @@ if (Test-Path -LiteralPath $inventory) { throw "Refusing to overwrite $inventory
 Move-Item -LiteralPath (Join-Path $output 'InnoFiles.tsv') -Destination $inventory
 $expected = @{}
 foreach ($file in Get-ChildItem -LiteralPath $app -File -Recurse) { $expected[$file.FullName] = $file.Length }
+$expected[$guard] = (Get-Item -LiteralPath $guard).Length
 foreach ($entry in Import-Csv -LiteralPath $inventory -Delimiter "`t") {
     $source = [IO.Path]::GetFullPath($entry.SourceFilename) -replace '^\\\\\?\\',''
     if (!$expected.ContainsKey($source) -or [int64]$entry.OriginalSize -ne $expected[$source] -or
@@ -75,12 +91,15 @@ foreach ($entry in Import-Csv -LiteralPath $inventory -Delimiter "`t") {
 if ($expected.Count) { throw "Inno omitted $($expected.Count) payload files." }
 [IO.Compression.ZipFile]::CreateFromDirectory($app, (Join-Path $output "MissionView-$version-win-x64.zip"),
     [IO.Compression.CompressionLevel]::Optimal, $false)
-Copy-Item -LiteralPath (Join-Path $app 'build-info.json') -Destination (Join-Path $output 'release-manifest.json')
+if ((Get-FileHash -LiteralPath $guard).Hash -ne $guardHash) { throw 'Installation preflight changed during packaging.' }
+$info | Add-Member -NotePropertyName preflightSha256 -NotePropertyValue $guardHash
+$info | Add-Member -NotePropertyName installScope -NotePropertyValue 'machine'
+$info | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'release-manifest.json') -Encoding utf8
 $lines = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
     (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name
 }
 [IO.File]::WriteAllLines((Join-Path $output 'SHA256SUMS.txt'), [string[]]$lines)
-& node -e "const m=JSON.parse(require('node:fs').readFileSync(process.argv[3])); require(process.argv[1]).validateAssets(process.argv[2], {...m, sha:m.sourceSha})" `
-    (Join-Path $PSScriptRoot 'release.cjs') $output (Join-Path $output 'release-manifest.json')
+& node -e "require(process.argv[1]).validateAssets(process.argv[2], {version:process.argv[3], sha:process.argv[4]})" `
+    (Join-Path $PSScriptRoot 'release.cjs') $output $version $info.sourceSha
 if ($LASTEXITCODE) { throw 'Release asset verification failed' }
 Write-Output "Packaged and checksummed release: $output"

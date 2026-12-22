@@ -61,7 +61,8 @@ namespace WindowScatter
             minimizedStrip?.ApplyTitleFilter(foldedQuery);
             LayoutCalculatorForDisplay().KeepRegisteredIdentities(windowThumbs.Select(t => t.Identity));
             windowSwitcher = new WindowSwitcher(thumbnailManager, animationManager, windowThumbs, layouts);
-            if (!retainExisting && coordinator.selectedWindowHandle != IntPtr.Zero && coordinator.ViewFor(coordinator.selectedWindowHandle) == null)
+            if (!retainExisting && !coordinator.drag.IsPressed && coordinator.selectedWindowHandle != IntPtr.Zero &&
+                coordinator.ViewFor(coordinator.selectedWindowHandle) == null)
                 coordinator.SelectWindow(IntPtr.Zero);
             ChromeCanvas.Visibility = Visibility.Visible;
             overviewSources = windows;

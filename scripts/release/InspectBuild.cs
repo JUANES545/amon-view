@@ -34,6 +34,12 @@ void Inspect(string directory, bool rust)
     bool hybrid = rust && (args.Length == 3 || production);
     string engine = production ? "amon_engine.dll" : "amon_navigation.dll";
     var manifest = ReadAppManifest(Path.Combine(directory, "MissionView.exe"));
+    if (production)
+    {
+        var level = manifest.Descendants().Single(e => e.Name.LocalName == "requestedExecutionLevel");
+        if ((string?)level.Attribute("level") != "asInvoker" || (string?)level.Attribute("uiAccess") != "false")
+            throw new InvalidDataException("Normal startup must be asInvoker without UIAccess.");
+    }
     bool commonControlsV6 = manifest.Descendants().Any(n => n.Name.LocalName == "assemblyIdentity" &&
         (string?)n.Attribute("name") == "Microsoft.Windows.Common-Controls" && (string?)n.Attribute("version") == "6.0.0.0" &&
         (string?)n.Attribute("processorArchitecture") == "amd64" && (string?)n.Attribute("publicKeyToken") == "6595b64144ccf1df");
@@ -71,7 +77,9 @@ void Inspect(string directory, bool rust)
         methods.Add(MetadataTokens.GetToken(h), md.GetString(type.Name) + "." + md.GetString(m.Name));
     }
     string cardWorker = methods.Values.Single(n => n.StartsWith("<RefreshDesktopCardsAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
+    string iconWorker = methods.Values.Single(n => n.StartsWith("<ReadDesktopIconsAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string desktopPoll = methods.Values.Single(n => n.StartsWith("<ObserveDesktopAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
+    string cardContent = methods.Values.Single(n => n.StartsWith("<RefreshCardContentAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string desktopAction = methods.Values.Single(n => n.StartsWith("<ChangeVirtualDesktopAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string aliasSave = methods.Values.Single(n => n.StartsWith("<SaveDesktopEditAsync>d__", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
     string shortcutWorker = methods.Values.Single(n => n.StartsWith("<<QueueShortcut>", StringComparison.Ordinal) && n.EndsWith(".MoveNext", StringComparison.Ordinal));
@@ -86,6 +94,25 @@ void Inspect(string directory, bool rust)
         (hybrid ? "MainWindow.RoutePersonalKey" : "MainWindow.Window_KeyUp", "KeyEventArgs.get_SystemKey"),
         ("MainWindow.ReleaseHeldPreview", "HeldPreviewState.Release"),
         ("MainWindow.StartScatter", "MonitorHelper.NearestHandle"), ("MainWindow.StartScatter", "MonitorHelper.SameTopology"),
+        ("MainWindow.StartScatter", "AppSettings.get_InteractiveDesktopIcons"),
+        ("MainWindow.StartScatter", "DesktopCaptureManager.CurrentDesktopSource"),
+        ("MainWindow.PrepareView", "DesktopCaptureManager.TryCaptureDesktop"),
+        (iconWorker, "DesktopCaptureManager.IconSurface"),
+        ("ExplorerDesktopIcons.LoadIcon", "ExplorerDesktopIcons.DisplayName"),
+        ("ExplorerDesktopIcons.Visit", "ExplorerDesktopIcons.ReadNativeBounds"),
+        ("MainWindow.CompleteOverviewOpening", "MainWindow.RefreshDesktopIcons"),
+        ("MainWindow.ScatterCanvas_MouseLeftButtonDown", "MainWindow.BeginDesktopIconPress"),
+        ("MainWindow.DesktopIconMouseUp", "DesktopIconGesture.End"),
+        ("MainWindow.DesktopIconMouseUp", "MainWindow.InvokeDesktopIcon"),
+        (hybrid ? "MainWindow.RoutePersonalKey" : "MainWindow.Window_KeyDown", "MainWindow.RouteDesktopIconKey"),
+        ("MainWindow.RouteDesktopIconKey", "MainWindow.InvokeDesktopIcon"),
+        (iconWorker, "ExplorerDesktopIcons.RunAsync"), (iconWorker, "DesktopIconLayer.Render"),
+        (iconWorker, "MainWindow.CancelSessionImmediately"),
+        ("ExplorerDesktopIcons.Visit", "IShellWindows.FindWindowSW"),
+        ("ExplorerDesktopIcons.Visit", "ExplorerDesktopIcons.Apply"),
+        ("ExplorerDesktopIcons.Apply", "IFolderView2.SelectAndPositionItems"),
+        ("ExplorerDesktopIcons.Apply", "IFolderView2.GetItemPosition"),
+        ("ExplorerDesktopIcons.Apply", "Windows.ShellExecuteExW"),
         ("MainWindow.VirtualDesktopAt", "DesktopRailDrop.At"), ("MainWindow.UpdateDragPreview", "MainWindow.VirtualDesktopAt"),
         ("MainWindow.DesktopButton_Click", "OverviewDesktopButton.get_AvailableGeneration"),
         ("MainWindow.DesktopButton_Click", "MainWindow.ExitOverviewToDesktop"),
@@ -114,7 +141,8 @@ void Inspect(string directory, bool rust)
         ("MainWindow.HookCallback", "DesktopToggle.ObservePassedStroke"),
         (cardWorker, "DesktopCardGeometry.SelectSources"), (cardWorker, "DesktopCardReadback.ConfirmAsync"),
         (desktopPoll, "MainWindow.SuspendDesktopWallpapers"), (desktopPoll, "MainWindow.InvalidateDesktopWallpapers"),
-        (desktopPoll, "MainWindow.RefreshDesktopWallpapersAsync"), ("MainWindow.SuspendDesktopWallpapers", "MainWindow.ClearDesktopWallpaperImages"),
+        (desktopPoll, "MainWindow.RefreshCardContentAsync"), (cardContent, "MainWindow.RefreshDesktopCardsAsync"),
+        (cardContent, "MainWindow.RefreshDesktopWallpapersAsync"), ("MainWindow.SuspendDesktopWallpapers", "MainWindow.ClearDesktopWallpaperImages"),
         ("MainWindow.AnnounceRailFailure", "AutomationPeer.RaiseNotificationEvent"), (desktopPoll, "OverviewDesktopState.SuspendObservation"),
         (desktopAction, "MainWindow.AnnounceRailFailure"), (desktopAction, "OverviewDesktopState.InvalidateRailAction"),
         (desktopAction, "MainWindow.SaveDesktopEditAsync"), (desktopAction, "VirtualDesktopStrip.AnnouncePending"),
@@ -257,6 +285,28 @@ void Inspect(string directory, bool rust)
         ("JsonSettingsStore.Write", "JsonSettingsStore.amon_preferences_write"), ("JsonSettingsStore.Write", "AppSettings.Validate"),
         ("JsonSettingsStore.Parse", "AppSettings.Validate")];
     if (production) expected = [.. expected, ("RustOverviewLibrary.EnsureLoaded", "RustOverviewLibrary.amon_engine_contract"),
+        ("App.OnStartup", "AdministratorSession.Initialize"), ("App.OnStartup", "AdministratorSession.ClaimManual"),
+        ("App.OnStartup", "AdministratorConsent.Confirm"), ("App.OnStartup", "AdministratorSession.TakeOver"),
+        ("AdministratorConsent.Confirm", "Window.ShowDialog"),
+        ("AdministratorConsent..ctor", "Window.add_SourceInitialized"),
+        ("AdministratorConsent.HardwareInput", "AdministratorConsent.GetCurrentInputMessageSource"),
+        ("AdministratorSession.Initialize", "ProtectedInstallation.VerifiedExecutable"),
+        ("AdministratorSession.Initialize", "AdministratorSession.SameInteractiveUser"),
+        ("AdministratorSession.Initialize", "AdministratorSession.ClassifyLaunch"),
+        ("AdministratorSession.Initialize", "AdministratorSession.VerifyParent"),
+        ("AdministratorSession.RequestConsent", "AdministratorSession.SameInteractiveUser"),
+        ("SettingsWindow..ctor", "SettingsWindow.AddSessionAccess"), ("MainWindow.OpenSettings", "AdministratorSession.RestartAsync"),
+        ("AdministratorSession.RequestConsent", "ProtectedInstallation.VerifiedExecutable"),
+        ("AdministratorSession.RequestConsent", "Process.Start"),
+        ("AdministratorSession.TakeOver", "AdministratorSession.ConfirmAsync"),
+        ("AdministratorSession.TakeOver", "AdministratorSession.VerifyParent"),
+        ("AdministratorSession.VerifyParent", "AdministratorSession.SameStandardAccount"),
+        ("AdministratorSession.VerifyParent", "AdministratorSession.QueryFullProcessImageNameW"),
+        ("MainWindow.OpenSettings", "StartupRegistration.OfferTransfer"),
+        ("UpdateInstaller.IsInstalled", "ProtectedInstallation.IsRegistered"),
+        ("StartupRegistration.Apply", "ProtectedInstallation.VerifiedExecutable"),
+        ("StartupRegistration.OfferTransfer", "StartupRegistration.ReadRepair"),
+        ("JsonSettingsStore.ForCurrentUser", "AdministratorSession.get_Elevated"),
         ("StartupRegistration.Apply", "UpdateInstaller.IsInstalled")];
     string[] activationWorkers = hybrid ? methods.Values.Where(m => m.Contains(".<RequestAsync>b__") ||
         m.Contains(".<ListenAsync>b__")).ToArray() : [];
@@ -325,7 +375,10 @@ void Inspect(string directory, bool rust)
             }
             return true;
         }
-        if (!InOrder(startup, "App.TryLoadEngine", "App.ClaimInstance", "JsonSettingsStore.ForCurrentUser") ||
+        if (production && !InOrder(startup, "AdministratorSession.Initialize", "AdministratorSession.ClaimManual",
+                "AdministratorConsent.Confirm", "App.TryLoadEngine", "JsonSettingsStore.ForCurrentUser",
+                "AdministratorSession.TakeOver", "MainWindow..ctor") ||
+            !InOrder(startup, "App.TryLoadEngine", "App.ClaimInstance", "JsonSettingsStore.ForCurrentUser") ||
             !InOrder(shutdown, "CancellationTokenSource.Cancel", "TaskAwaiter.GetResult", "RustOverviewModel.Dispose", "Mutex.ReleaseMutex") ||
             shutdown.Count(name => name == "RustOverviewModel.Dispose") != 1)
             throw new InvalidDataException("Unexpected personal engine startup or listener/model/mutex shutdown order.");

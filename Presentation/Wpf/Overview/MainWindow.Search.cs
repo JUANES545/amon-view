@@ -175,14 +175,16 @@ public partial class MainWindow
         }
     }
 
-    private void RefreshSearchResults(IntPtr preferredSelection = default, bool keyboardSelection = true)
+    private void RefreshSearchResults(IntPtr preferredSelection = default, bool keyboardSelection = true,
+        bool metadataOnly = false)
     {
         string folded = OverviewTitleSearch.Fold(searchQuery);
         foreach (var view in views)
         {
-            view.thumbnailManager.ApplyTitleFilter(folded);
+            if (view.thumbnailManager.ApplyTitleFilter(folded))
+                view.animationManager.RefreshKeepAliveTargets();
             view.minimizedStrip?.ApplyTitleFilter(folded);
-            if (view.SearchBox.Text != searchQuery) view.SearchBox.Text = searchQuery;
+            if (!metadataOnly && view.SearchBox.Text != searchQuery) view.SearchBox.Text = searchQuery;
         }
         var matches = views.SelectMany(view => view.ViewThumbs)
             .Where(thumb => !thumb.IsFiltered).ToArray();
@@ -196,7 +198,8 @@ public partial class MainWindow
         var handle = selected?.WindowHandle ?? IntPtr.Zero;
 #endif
         bool changed = handle != selectedWindowHandle;
-        SelectWindow(handle, keyboard: changed && keyboardSelection, revealMinimized: changed);
+        if (changed || !metadataOnly)
+            SelectWindow(handle, keyboard: changed && keyboardSelection, revealMinimized: changed);
 
         string status = !IsSearching ? "" : matches.Length switch
         {

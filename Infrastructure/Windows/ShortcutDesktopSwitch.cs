@@ -20,7 +20,7 @@ internal sealed class ShortcutDesktopSwitch(
     private Task<DesktopSurfaceLocation>? nativeOrigin;
     private long readStarted;
     private readonly TimeProvider readClock = clock ?? TimeProvider.System;
-    private static readonly TimeSpan MetadataTimeout = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan MetadataTimeout = TimeSpan.FromMilliseconds(DesktopRead.TimeoutMs);
 
     internal ShortcutDesktopSwitch(IOverviewDesktops metadata)
 #if RUST_HYBRID_UI
@@ -29,8 +29,92 @@ internal sealed class ShortcutDesktopSwitch(
         : this(metadata, GetForegroundWindow, GetAsyncKeyState, SendInput, locateForeground: hwnd => CurrentVirtualDesktop.ReadId(hwnd)) { }
 #endif
 
+    private volatile DesktopCapabilities verifiedActions;
+
+    // WPF can deliver button-up before the async bit clears, and a menu click on Enter-down.
+    // Only wait for the initiating input. Dispatch still checks every key and button.
+    internal static async Task<bool> WaitForMoveReleaseAsync(Func<int, short> state, int primary, bool menu, Func<bool> current)
+    {
+        int key = menu && state(13) < 0 ? 13 : menu && state(32) < 0 ? 32 : primary;
+        int attempts = key == primary ? 3 : 25;
+        while (state(key) < 0)
+        {
+            if (attempts-- == 0) return false;
+            await Task.Delay(16);
+            if (!current()) return false;
+        }
+        return true;
+    }
+
+    // The hook owns the initiating arrow until its physical key-up, even on a quick mouse release.
+    internal static bool CarryKeysClear(Func<int, short> state, int primary, bool released, OverviewShortcutInput input)
+    {
+        for (int key = 1; key <= 0xFE; key++)
+        {
+            if (key is VK_CONTROL or VK_LCONTROL or VK_RCONTROL or VK_LWIN or VK_RWIN ||
+                !released && key == primary || key is Left or Right && key == input.CarryArrow)
+                continue;
+            if (state(key) >= 0) continue;
+            // WH_KEYBOARD_LL runs before Windows updates the async bit. Wait only on the worker,
+            // only for the owned key-up, and never accept a still-down or newly pressed key.
+            if (!input.ReleasingCarryArrow(key)) return false;
+            for (int i = 0; ; i++)
+            {
+                if (i == 4 || !input.ReleasingCarryArrow(key)) return false;
+                Thread.Sleep(1);
+                if (state(key) >= 0) break;
+            }
+        }
+        return true;
+    }
+
+#if AMON_PRODUCTION
+    private readonly VerifiedDesktopActions shell = new();
+    private readonly SemaphoreSlim pinning = new(1, 1);
+    internal async Task<VerifiedDesktopActions.MoveProof> PinAsync(DesktopSnapshot snapshot, WindowActivationTarget window,
+        CancellationToken cancellation)
+    {
+        if (!await pinning.WaitAsync(300, cancellation).ConfigureAwait(false)) return new(null, DesktopMoveBlock.Busy);
+        try
+        {
+            return await Task.Run(() => Capabilities.HasFlag(DesktopCapabilities.Move) ? shell.Pin(snapshot, window) :
+                new VerifiedDesktopActions.MoveProof(null, DesktopMoveBlock.Desktop),
+                cancellation).ConfigureAwait(false);
+        }
+        finally { pinning.Release(); }
+    }
+
+    internal async Task<(DesktopChange Status, DesktopSnapshot? After)> CarryAsync(VerifiedDesktopActions.CarrySource pin,
+        DesktopSnapshot before, Guid? neighbor, nint expectedForeground, Func<Guid, bool> verifySurfaces,
+        OverviewShortcutInput input, Action switching, CancellationToken cancellation)
+    {
+        if (expectedForeground == 0 || cancellation.IsCancellationRequested || send != null ||
+            !Capabilities.HasFlag(DesktopCapabilities.Move) || foreground() != expectedForeground ||
+            Interlocked.CompareExchange(ref permission, Dispatching, Enabled) != Enabled)
+            return (DesktopChange.Rejected, null);
+        var work = Task.Run(() =>
+        {
+            try
+            {
+                var identity = RustWindowActions.amon_window_identity(expectedForeground);
+                int primary = System.Windows.Forms.SystemInformation.MouseButtonsSwapped ? 2 : 1;
+                bool Origin(Guid active)
+                {
+                    if (identity.ProcessId != Environment.ProcessId || identity.ThreadId == 0 || !verifySurfaces(active)) return false;
+                    return CarryKeysClear(keyState, primary, !neighbor.HasValue, input) &&
+                        Volatile.Read(ref permission) == Dispatching && Volatile.Read(ref cleanupFailed) == 0 &&
+                        foreground() == expectedForeground && RustWindowActions.amon_window_identity(expectedForeground) == identity;
+                }
+                return VerifiedDesktopActions.Carry(pin, before, neighbor, Origin, switching, cancellation);
+            }
+            finally { Volatile.Write(ref permission, Enabled); }
+        });
+        try { return await work.WaitAsync(cancellation).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return (DesktopChange.Unconfirmed, null); }
+    }
+#endif
     public DesktopCapabilities Capabilities => Volatile.Read(ref permission) == Disabled || Volatile.Read(ref cleanupFailed) != 0
-        ? DesktopCapabilities.List : DesktopCapabilities.List | DesktopCapabilities.Switch | DesktopCapabilities.Create;
+        ? DesktopCapabilities.List : DesktopCapabilities.List | DesktopCapabilities.Switch | DesktopCapabilities.Create | verifiedActions;
 
     internal void SetEnabled(bool value)
     {
@@ -42,23 +126,97 @@ internal sealed class ShortcutDesktopSwitch(
 
         // Never block the dispatcher on SendInput: the native keyboard hook runs there.
         if (Interlocked.CompareExchange(ref permission, Disabled, Enabled) == Dispatching)
-            throw new InvalidOperationException("A desktop switch is sending input. Wait a moment, then turn switching off again.");
+            throw new InvalidOperationException("A desktop action is in progress. Wait a moment, then turn switching off again.");
     }
 
-    public async Task<DesktopRead> ReadAsync() =>
-        await ReadWithinAsync(MetadataTimeout, CancellationToken.None).ConfigureAwait(false)
-        ?? new(null, "Windows did not return desktop metadata in time.");
+    public async Task<DesktopRead> ReadAsync()
+    {
+        var read = await ReadWithinAsync(MetadataTimeout, CancellationToken.None).ConfigureAwait(false);
+#if AMON_PRODUCTION
+        if (read?.Snapshot is { } snapshot && Volatile.Read(ref permission) == Enabled && send == null)
+        {
+            await shell.CheckAsync(snapshot).ConfigureAwait(false);
+            verifiedActions = !shell.AvailableFor(snapshot) ? 0 :
+                (snapshot.Ordered.Length < 128 ? DesktopCapabilities.Prepend : 0) |
+                (snapshot.Ordered.Length > 1 ? DesktopCapabilities.Close | DesktopCapabilities.Move | DesktopCapabilities.Reorder : 0);
+        }
+#endif
+        return read ?? new(null, "Windows did not return desktop metadata in time.");
+    }
     public bool CanSwitchTo(DesktopSnapshot snapshot, Guid target) =>
         Volatile.Read(ref permission) == Enabled && Volatile.Read(ref cleanupFailed) == 0 &&
         AdjacentDesktopHop.Plan(snapshot, snapshot, target) is not null;
-    public Task<DesktopChange> MoveAsync(DesktopSnapshot snapshot, WindowActivationTarget window, Guid target) =>
-        Task.FromResult(DesktopChange.Rejected);
 
     public Task<DesktopChange> SwitchAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation,
         IntPtr expectedForeground = default) => DispatchAsync(snapshot, target, cancellation, expectedForeground);
 
     public Task<DesktopChange> CreateAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground)
         => DispatchAsync(snapshot, null, cancellation, expectedForeground);
+
+#if AMON_PRODUCTION
+    public Task<DesktopChange> MoveAsync(DesktopSnapshot snapshot, WindowActivationTarget window, Guid target,
+        CancellationToken cancellation, IntPtr expectedForeground) =>
+        DispatchVerifiedAsync(snapshot, target, cancellation, expectedForeground, window);
+
+    internal Task<DesktopChange> MovePressedAsync(DesktopSnapshot snapshot, VerifiedDesktopActions.CarrySource pin,
+        Guid target, CancellationToken cancellation, IntPtr expectedForeground, Action<DesktopMoveBlock> blocked) =>
+        DispatchVerifiedAsync(snapshot, target, cancellation, expectedForeground, pin.Window, pin: pin, blocked: blocked);
+
+    public Task<DesktopChange> PrependAsync(DesktopSnapshot snapshot, CancellationToken cancellation, IntPtr expectedForeground) =>
+        DispatchVerifiedAsync(snapshot, null, cancellation, expectedForeground);
+
+    public Task<DesktopChange> CloseDesktopAsync(DesktopSnapshot snapshot, Guid target, CancellationToken cancellation, IntPtr expectedForeground) =>
+        DispatchVerifiedAsync(snapshot, target, cancellation, expectedForeground);
+
+    public Task<DesktopChange> ReorderAsync(DesktopSnapshot snapshot, DesktopReorder move, CancellationToken cancellation, IntPtr expectedForeground) =>
+        DispatchVerifiedAsync(snapshot, move.Source, cancellation, expectedForeground, reorder: move);
+
+    private async Task<DesktopChange> DispatchVerifiedAsync(DesktopSnapshot snapshot, Guid? target, CancellationToken cancellation,
+        IntPtr expectedForeground, WindowActivationTarget? window = null, DesktopReorder? reorder = null,
+        VerifiedDesktopActions.CarrySource? pin = null, Action<DesktopMoveBlock>? blocked = null)
+    {
+        var action = reorder != null ? DesktopCapabilities.Reorder : window != null ? DesktopCapabilities.Move :
+            target == null ? DesktopCapabilities.Prepend : DesktopCapabilities.Close;
+        if (cancellation.IsCancellationRequested || !Capabilities.HasFlag(action) || expectedForeground == 0 ||
+            Interlocked.CompareExchange(ref permission, Dispatching, Enabled) != Enabled)
+        {
+            blocked?.Invoke(DesktopMoveBlock.Busy);
+            return DesktopChange.Rejected;
+        }
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        var token = deadline.Token;
+        var work = Task.Run(() =>
+        {
+            try
+            {
+                var identity = RustWindowActions.amon_window_identity(expectedForeground);
+                bool Block(DesktopMoveBlock reason)
+                {
+                    blocked?.Invoke(reason);
+                    return false;
+                }
+                bool Origin()
+                {
+                    if (identity.ProcessId != Environment.ProcessId || identity.ThreadId == 0 ||
+                        !CurrentVirtualDesktop.ReadId(expectedForeground).Corroborates(snapshot.Active)) return Block(DesktopMoveBlock.Focus);
+                    for (int key = window != null || reorder != null ? 1 : 0x08; key <= 0xFE; key++)
+                        if (keyState(key) < 0) return Block(DesktopMoveBlock.Input);
+                    if (Volatile.Read(ref permission) != Dispatching || Volatile.Read(ref cleanupFailed) != 0)
+                        return Block(DesktopMoveBlock.Busy);
+                    if (foreground() != expectedForeground || RustWindowActions.amon_window_identity(expectedForeground) != identity)
+                        return Block(DesktopMoveBlock.Focus);
+                    return true;
+                }
+                return shell.Dispatch(snapshot, target, Origin, token, window, reorder, pin, blocked);
+            }
+            finally { Volatile.Write(ref permission, Enabled); }
+        });
+        // A timed-out RPC still owns the dispatch slot until it drains.
+        try { return await work.WaitAsync(token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return DesktopChange.Unconfirmed; }
+    }
+#endif
 
     private Task<DesktopChange> DispatchAsync(DesktopSnapshot snapshot, Guid? target, CancellationToken cancellation,
         IntPtr expectedForeground) => Task.Run(async () =>

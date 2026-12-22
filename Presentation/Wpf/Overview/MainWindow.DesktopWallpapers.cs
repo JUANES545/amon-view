@@ -30,8 +30,9 @@ public partial class MainWindow
 
     private async Task RefreshDesktopWallpapersAsync(int generation, DesktopSnapshot observed)
     {
-        if (!CanReadDesktopWallpapers(generation) || services.Desktops.Snapshot is not { } snapshot) return;
-        bool Current() => CanReadDesktopWallpapers(generation) && ReferenceEquals(snapshot, services.Desktops.Snapshot) &&
+        if (!CanReadDesktopWallpapers(generation) || services.Desktops.DisplaySnapshot is not { } snapshot ||
+            !observed.Matches(snapshot)) return;
+        bool Current() => CanReadDesktopWallpapers(generation) && ReferenceEquals(snapshot, services.Desktops.DisplaySnapshot) &&
             views.Any(v => v.virtualDesktopStrip?.CanApplyWallpapers(snapshot) == true);
         try
         {

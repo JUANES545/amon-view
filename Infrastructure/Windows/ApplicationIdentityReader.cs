@@ -73,8 +73,12 @@ namespace WindowScatter
         internal static string? ReadApplicationName(uint processId)
         {
             using var process = OpenProcess(0x1000, false, processId);
-            if (process.IsInvalid || ReadExecutablePath(process) is not { } path ||
-                path.StartsWith(@"\\", StringComparison.Ordinal) || ApplicationIdentity.IsSharedHost(path)) return null;
+            if (process.IsInvalid || ReadExecutablePath(process) is not { } path)
+            {
+                System.Diagnostics.Trace.TraceWarning($"Application path unavailable (Win32 {Marshal.GetLastWin32Error()}).");
+                return null;
+            }
+            if (path.StartsWith(@"\\", StringComparison.Ordinal) || ApplicationIdentity.IsSharedHost(path)) return null;
             try
             {
                 string? name = System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileDescription?.Trim();
@@ -82,6 +86,7 @@ namespace WindowScatter
             }
             catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or Win32Exception)
             {
+                System.Diagnostics.Trace.TraceWarning($"Could not read an application name: {error.GetType().Name}.");
                 return null; // Version metadata is optional; the title remains searchable.
             }
         }

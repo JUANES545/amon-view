@@ -19,7 +19,18 @@ public partial class MainWindow
 
     private void RoutePersonalKey(KeyEventArgs e, bool down)
     {
-        if (RouteAliasKey(e, down)) return;
+        if (views.FirstOrDefault(v => v.virtualDesktopStrip?.HasPicturePress == true)?.virtualDesktopStrip is { } dragging)
+        {
+            if (down && (e.Key == Key.Escape || e.SystemKey == Key.Escape)) dragging.CancelReorder();
+            e.Handled = true;
+            return;
+        }
+        if (services.Desktops.PendingAction is DesktopCapabilities.Move or DesktopCapabilities.Reorder && e.Key != Key.Escape)
+        {
+            e.Handled = true;
+            return;
+        }
+        if (!coordinator.drag.IsPressed && (RouteAliasKey(e, down) || RouteDesktopIconKey(e, down))) return;
         if (e.SystemKey == Key.Space && !previewKey.IsHeld) return;
         var key = e.Key == Key.System ? e.SystemKey switch
         {
@@ -28,6 +39,23 @@ public partial class MainWindow
         } : e.Key;
         var focus = Keyboard.FocusedElement;
         var mods = Keyboard.Modifiers;
+#if AMON_PRODUCTION
+        // A stroke owned by the physical hook cannot reach WPF. Never replay a passed stroke.
+        if (down && coordinator.drag.IsPressed && key is Key.Left or Key.Right &&
+            mods == (ModifierKeys.Windows | ModifierKeys.Control))
+        {
+            coordinator.CancelDrag();
+            e.Handled = true;
+            return;
+        }
+#endif
+        if (down && !coordinator.drag.IsPressed && (key == Key.Apps || key == Key.F10 && mods == ModifierKeys.Shift) &&
+            DesktopActionHasFocus && virtualDesktopStrip?.HasReorder == true)
+        {
+            if (!e.IsRepeat) virtualDesktopStrip.OpenReorderMenu();
+            e.Handled = true;
+            return;
+        }
         var context = (focus is MenuItem ? Context.Menu : 0) | (DesktopActionHasFocus ? Context.Rail : 0) |
             (focus is OverviewCloseButton ? Context.Close : 0) | (SearchBox.IsKeyboardFocused ? Context.Editor : 0) |
             (coordinator.drag.IsPressed ? Context.Drag : 0) | (composingSearchText ? Context.Composing : 0) |

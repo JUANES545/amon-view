@@ -60,11 +60,14 @@ pub unsafe extern "C" fn amon_spaces_strip_layout(
     let caption = (font * 1.65).ceil().max(26.);
     let pad = (12. / aspect).clamp(4., 7.);
     let mut top = (24. / aspect).clamp(5., 16.);
-    let accessory = if create != 0 { 48. } else { 0. };
+    if !(0..=2).contains(&create) {
+        return INVALID;
+    }
+    let accessory = f64::from(create) * 48.;
     let desired = f64::from(count) * (card_width + 4.) + 2. * pad + accessory;
     let rail = (width - 24.).max(0.).min(desired);
-    // Center the cards, not the combined cards and trailing action.
-    let mut left = ((width - rail + accessory) / 2.)
+    let offset = if create == 1 { 48. } else { 0. };
+    let mut left = ((width - rail + offset) / 2.)
         .min(width - 12. - rail)
         .max(0.);
     if width - right_inset - 68. >= rail {
@@ -94,7 +97,7 @@ pub unsafe extern "C" fn amon_spaces_strip_layout(
 
 /// # Safety
 /// `allowed` addresses `count` provider capability bytes for the displayed snapshot.
-/// The trailing action (index `count`) is New desktop, not a desktop ordinal.
+/// The trailing action is `count`; the optional leading action is `count + 1`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn amon_spaces_action(
     allowed: *const u8,
@@ -107,9 +110,10 @@ pub unsafe extern "C" fn amon_spaces_action(
     let Some(allowed) = (unsafe { input(allowed, count) }) else {
         return INVALID;
     };
-    if !(0..count).contains(&active) || !(-1..=count).contains(&index) {
+    if !(0..count).contains(&active) || !(0..=2).contains(&create) || !(-1..=count + 1).contains(&index) {
         return INVALID;
     }
+    let leading = (create == 2).then_some(count + 1);
     let enabled = |&i: &i32| {
         if i == count {
             create != 0
@@ -118,9 +122,12 @@ pub unsafe extern "C" fn amon_spaces_action(
         }
     };
     match gesture {
+        0 if index == count + 1 => leading,
         0 => Some(index).filter(enabled),
-        1 => (0..=count).find(enabled),
-        2 => (0..index).rev().find(enabled),
+        1 => leading.or_else(|| (0..=count).find(enabled)),
+        2 if index == count + 1 => None,
+        2 => (0..index).rev().find(enabled).or(leading),
+        3 if index == count + 1 => leading.and_then(|_| (0..=count).find(enabled)),
         3 => (index.saturating_add(1)..=count).find(enabled),
         _ => return INVALID,
     }
@@ -132,10 +139,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn centers_outer_card_edges_in_monitor_dips_with_one_fixed_action() {
+    fn centers_outer_card_edges_in_monitor_dips_with_fixed_actions() {
         for (width, height) in [(4096., 1152.), (1280., 480.)] {
             for count in [1, 2, 3] {
-                for create in [0, 1] {
+                for create in [0, 1, 2] {
                     let mut p = std::mem::MaybeUninit::uninit();
                     assert_eq!(
                         unsafe {
@@ -156,7 +163,8 @@ mod tests {
                         0
                     );
                     let p = unsafe { p.assume_init() };
-                    let center = p.left + p.padding + f64::from(count) * (p.card_width + 4.) / 2.;
+                    let center = p.left + p.padding + if create == 2 { 48. } else { 0. }
+                        + f64::from(count) * (p.card_width + 4.) / 2.;
                     assert!((center - width / 2.).abs() <= 1.);
                     assert!(p.left >= 68. && p.left + p.width <= width - 124.);
                 }
@@ -177,6 +185,9 @@ mod tests {
             unsafe { amon_spaces_action(allowed.as_ptr(), 5, 2, 0, 5, 0) },
             -1
         );
+        let both = |i, key| unsafe { amon_spaces_action(allowed.as_ptr(), 5, 2, 2, i, key) };
+        assert_eq!([both(-1, 1), both(6, 0), both(6, 3), both(1, 2), both(6, 2)], [6, 6, 1, 6, -1]);
+        assert_eq!(pick(6, 0), -1);
     }
 
     #[test]

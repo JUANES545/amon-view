@@ -7,6 +7,7 @@ namespace WindowScatter
         public IntPtr Handle;
         public string Title = string.Empty;
         public string? ApplicationName;
+        internal bool ApplicationNameResolved;
         public PhysicalWindowRect OriginalRect;
         public bool WasMaximized;
         public bool WasMinimized;

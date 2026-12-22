@@ -54,17 +54,48 @@ internal static class CurrentVirtualDesktop
         return verified;
     }
 
-    internal static bool IsEligibleCardSource(WindowActivationTarget candidate)
+    internal static bool IsEligibleCardSource(WindowActivationTarget candidate) => EligibleSource(candidate, false);
+
+    internal static bool EligibleSource(WindowActivationTarget candidate, bool inactive)
     {
         var hwnd = candidate.Handle;
         if (hwnd == IntPtr.Zero || candidate.ProcessId == (uint)Environment.ProcessId || candidate.ThreadId == 0 ||
             GetWindowThreadProcessId(hwnd, out uint pid) != candidate.ThreadId || pid != candidate.ProcessId ||
             GetAncestor(hwnd, GA_ROOT) != hwnd || !IsWindowVisible(hwnd) || IsIconic(hwnd) ||
-            DwmGetWindowAttributeInt(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) < 0 || cloaked != 0)
+            DwmGetWindowAttributeInt(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) != 0 ||
+            cloaked != (inactive ? 2 : 0)) // Only the shell may cloak a background desktop window.
             return false;
         // No guess when Windows cannot establish that the source permits capture.
         return GetWindowDisplayAffinity(hwnd, out uint affinity) && affinity == 0;
     }
+
+#if AMON_PRODUCTION
+    internal static DesktopMoveBlock CheckAssignment(WindowActivationTarget window, Guid desktop, bool inactive)
+    {
+        var hwnd = window.Handle;
+        if (RustWindowActions.amon_window_identity(hwnd) != window || !ProcessIdToSessionId(window.ProcessId, out uint session) ||
+            session != WTSGetActiveConsoleSessionId() || !ProcessIdToSessionId((uint)Environment.ProcessId, out uint own) ||
+            session != own) return DesktopMoveBlock.Window;
+        var higher = KeyboardMenuMask.HigherIntegrity(window.ProcessId);
+        if (higher == null) return DesktopMoveBlock.PermissionUnknown;
+        if (higher.Value) return DesktopMoveBlock.HigherIntegrity;
+        if (desktop == Guid.Empty || RustWindowActions.DesktopId(window, out var id) != 0 || id != desktop ||
+            RustWindowActions.OnCurrentDesktop(window) != !inactive) return DesktopMoveBlock.Assignment;
+        if (!EligibleSource(window, inactive)) return DesktopMoveBlock.Window;
+        if (!IsWindowEnabled(hwnd) || GetWindow(hwnd, GW_OWNER) != 0 || GetLastActivePopup(hwnd) != hwnd)
+            return DesktopMoveBlock.Dialog;
+        int style = GetWindowLong(hwnd, GWL_EXSTYLE);
+        return (style != 0 || Marshal.GetLastWin32Error() == 0) &&
+            (style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) == 0 && RustWindowActions.amon_window_identity(hwnd) == window
+            ? DesktopMoveBlock.None : DesktopMoveBlock.Window;
+    }
+
+    internal static bool AssignedTo(WindowActivationTarget window, Guid desktop, bool inactive) =>
+        CheckAssignment(window, desktop, inactive) == DesktopMoveBlock.None;
+
+    [DllImport("kernel32.dll")] private static extern bool ProcessIdToSessionId(uint pid, out uint session);
+    [DllImport("kernel32.dll")] private static extern uint WTSGetActiveConsoleSessionId();
+#endif
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);

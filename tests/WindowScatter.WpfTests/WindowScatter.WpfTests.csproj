@@ -3,6 +3,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsTestProject>true</IsTestProject>
     <IsPackable>false</IsPackable>
     <Nullable>enable</Nullable>
@@ -18,19 +19,30 @@
     <Compile Include="../../Core/**/*.cs" Link="Core/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="../../Application/**/*.cs" Link="Application/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="../../Presentation/Wpf/Settings/SettingsWindow.cs" Link="SettingsWindow.cs" />
+    <Compile Include="../../Presentation/Wpf/Settings/AdministratorConsent.cs" Link="AdministratorConsent.cs" />
     <Compile Include="../../Presentation/Wpf/Settings/SettingsWindow.Search.cs" Link="SettingsWindow.Search.cs" />
     <Compile Include="../../Infrastructure/Preferences/JsonSettingsStore.cs" Link="JsonSettingsStore.cs" />
     <Compile Include="../../Presentation/Wpf/Updates/UpdatePanel.cs" Link="UpdatePanel.cs" />
     <Compile Include="../../Infrastructure/Updates/UpdateService.cs" Link="UpdateService.cs" />
     <Compile Include="../../Infrastructure/Windows/UpdateInstaller.cs" Link="UpdateInstaller.cs" />
+    <Compile Include="..\..\Infrastructure\Windows\StartupRegistration.cs" />
     <Compile Include="../../Infrastructure/Windows/SettingsActivation.cs" Link="SettingsActivation.cs" />
+    <Compile Include="..\..\Infrastructure\Windows\AdministratorSession.cs;..\..\Infrastructure\Windows\ProtectedInstallation.cs" />
     <EmbeddedResource Include="../../Presentation/Wpf/Overview/MainWindow.xaml" LogicalName="MainWindow.xaml" />
     <EmbeddedResource Include="../../assets/branding/MissionView.ico" LogicalName="MissionView.TrayIcon.ico" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="TerraFX.Interop.Windows" Version="10.0.20348" />
+    <Compile Include="..\..\Infrastructure\Windows\ExplorerDesktopMetadata.cs" Link="ExplorerDesktopMetadata.cs" />
+    <Compile Include="..\..\Infrastructure\Windows\ExplorerDesktopIcons.cs" Link="ExplorerDesktopIcons.cs" />
+    <Compile Include="..\..\Presentation\Wpf\Rendering\DesktopIconLayer.cs" Link="DesktopIconLayer.cs" />
+    <Compile Include="..\..\Presentation\Wpf\Rendering\DesktopCaptureManager.cs" Link="DesktopCaptureManager.cs" />
+    <Compile Include="..\..\Infrastructure\Windows\DesktopThumbnail.cs" Link="DesktopThumbnail.cs" />
+    <Compile Include="..\..\Presentation\Wpf\Overview\MainWindow.DesktopIcons.cs" Link="MainWindow.DesktopIcons.cs" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <Compile Include="../../Presentation/Wpf/Overview/OverviewChromeWindow.cs" Link="OverviewChromeWindow.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/VirtualDesktopStrip.cs" Link="VirtualDesktopStrip.cs" />
+    <Compile Include="..\..\Presentation\Wpf\Overview\VirtualDesktopStrip.Reorder.cs" Link="VirtualDesktopStrip.Reorder.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/DesktopRailFace.cs" Link="DesktopRailFace.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/DesktopRailPlacement.cs" Link="DesktopRailPlacement.cs" />
     <Page Include="../../Presentation/Wpf/Overview/DesktopLandscapes.xaml" Link="Presentation/Wpf/Overview/DesktopLandscapes.xaml" />
@@ -52,6 +64,7 @@
     <Compile Include="../../Presentation/Wpf/Overview/MainWindow.Navigation.cs" Link="MainWindow.Navigation.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/MainWindow.Search.cs" Link="MainWindow.Search.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/MainWindow.Minimized.cs" Link="MainWindow.Minimized.cs" />
+    <Compile Include="../../Presentation/Wpf/Overview/MainWindow.Metadata.cs" Link="MainWindow.Metadata.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/MainWindow.DisplayOptions.cs" Link="MainWindow.DisplayOptions.cs" />
     <Compile Include="../../Presentation/Wpf/Rendering/WindowSwitcher.cs" Link="WindowSwitcher.cs" />
     <Compile Include="../../Presentation/Wpf/Overview/MainWindow.Drag.cs" Link="MainWindow.Drag.cs" />

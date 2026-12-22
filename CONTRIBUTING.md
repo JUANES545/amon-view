@@ -11,7 +11,7 @@ Maintainers promote `develop` from this repository to `main` by pull request. Us
 
 Build Amon View on Windows x64 with the .NET 10 SDK and Rust 1.88+ (MSVC or GNU with its linker). `dotnet build .\WindowScatter.csproj -c Release` compiles the production crate from `Infrastructure\AmonEngine` offline and embeds its SHA-256 in the WPF assembly. Only this build can be published. Use `-p:AmonReferenceBuild=true` for a non-distributable C# reference build.
 
-From a clean checkout, run `scripts\release\Publish-App.ps1` with `-Version`, the full `-SourceSha` and a new `-OutputDirectory`. Then pass that directory as `-PublishDirectory` to `scripts\release\Build-Package.ps1`, with another new `-OutputDirectory`. The second script requires Inno Setup 6.3+; it verifies the official engine, checks each embedded file against the compiler inventory and writes the local inventory beside the release-asset directory. It does not install or upload anything. Rust copyright and license files must be available in the toolchain (`rust-docs`).
+From a clean checkout, run `scripts\release\Publish-App.ps1` with `-Version`, the full `-SourceSha` and a new `-OutputDirectory`. Then pass that directory as `-PublishDirectory` to `scripts\release\Build-Package.ps1`, with another new `-OutputDirectory`. The second script builds the machine installer with Inno Setup 6, MSVC x86/x64 build tools and a Windows SDK. It verifies the engine, upgrade inventory and embedded preflight, then writes the compiler inventory beside the release assets. It does not install or upload anything. Rust copyright and license files must be available in the toolchain (`rust-docs`).
 
 ## Reporting security issues
 

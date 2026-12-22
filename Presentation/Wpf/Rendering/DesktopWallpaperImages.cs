@@ -17,6 +17,7 @@ internal static class DesktopWallpaperImages
     {
         if (desktops.Length > AssignedWallpaperRefresh<BitmapSource>.MaxCards) throw new ArgumentOutOfRangeException(nameof(desktops));
         var images = new Dictionary<Guid, BitmapSource?>();
+        var decoded = new Dictionary<string, BitmapSource?>(StringComparer.Ordinal);
         foreach (Guid id in desktops)
         {
             if (cancellation.IsCancellationRequested) break;
@@ -24,8 +25,10 @@ internal static class DesktopWallpaperImages
             {
                 using var key = Registry.CurrentUser.OpenSubKey(
                     $@"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops\Desktops\{id:B}");
-                images[id] = key?.GetValue("Wallpaper", null, RegistryValueOptions.DoNotExpandEnvironmentNames) is string path
-                    ? TryRead(path) : null;
+                if (key?.GetValue("Wallpaper", null, RegistryValueOptions.DoNotExpandEnvironmentNames) is not string path)
+                { images[id] = null; continue; }
+                if (!decoded.TryGetValue(path, out var image)) decoded[path] = image = TryRead(path);
+                images[id] = image;
             }
             catch (IOException e) when (IsTransient(e))
             {
