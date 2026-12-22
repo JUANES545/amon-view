@@ -46,7 +46,7 @@ The move waits for a busy preview reader for the same 250 ms budget as the metad
 
 Overview reports a failed check in its live status line without opening a dialog. A higher integrity level and an unreadable integrity level produce different messages. Neither permits a move. If a request may have reached Windows, check Task View before trying again.
 
-For local diagnostics, use the optional `MISSIONVIEW_SHORTCUT_TRACE=1` event stream described in the README. The `move-` stages distinguish an unavailable list, missing focus, a rejected source, a lost capture, card preflight, hop and drop outcomes. They contain no window titles, desktop IDs, pointer positions or key values.
+For local diagnostics, use the optional `MISSIONVIEW_SHORTCUT_TRACE=1` event stream described in [Shortcut diagnostics](guide.md#shortcut-diagnostics). The `move-` stages distinguish an unavailable list, missing focus, a rejected source, a lost capture, card preflight, hop and drop outcomes. They contain no window titles, desktop IDs, pointer positions or key values.
 
 `ShowLiveDesktopCardPreviews` remains current-only. `ShowOtherDesktopPreviews` defaults to false and requires separate consent. The background inventory runs after opening and uses stacking order and frame bounds. Only `DWM_CLOAKED_SHELL` alone, a matching non-current GUID and unrestricted display affinity qualify for inactive cards. DWM uses a separate click-through surface per visible card. `WS_EX_NOREDIRECTIONBITMAP` does not rule out DirectComposition content. The card requests native thumbnails and skips failed registrations without substituting icons. A missing or incomplete inventory cannot certify an empty desktop. No window images or titles persist.
 
@@ -88,6 +88,6 @@ The discovery batch distinguishes a deliberately hidden, cloaked or excluded win
 
 ## Release approval and verification limits
 
-On 2026-12-12, the release owner authorized publication of 1.2.0 after [Windows Delivery passed for the product tree](https://github.com/JUANES545/missionview/actions/runs/49026449408) at `7b688a80ed0c262f117346d36213fbf01af907b3`.
+On 2026-12-12, the release owner authorized publication of 1.2.0 after [Windows Delivery passed for the product tree](https://github.com/JUANES545/amon-view/actions/runs/49026449408) at `7b688a80ed0c262f117346d36213fbf01af907b3`.
 
 The following checks remain unverified on physical Windows hardware: placement and hit testing across mixed-DPI displays; IME composition and keyboard/access-key delivery; Narrator announcements and high-contrast rendering; DWM preview privacy across lock/unlock and capture-affinity changes; and Explorer switch/create readback. Neither CI nor release approval certifies these outcomes. The Show desktop reveal/withdrawal work (UX-11) remains deferred.

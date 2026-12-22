@@ -8,13 +8,16 @@ The release owner approved 1.2.19 on 2026-12-22 after installing 1.2.18 and
 opening an administrator session. Earlier native checks covered desktop icon
 visibility and hit testing, not opening or moving real items. The 1.2.18 to
 1.2.19 upgrade has not been run on hardware. Approval does not certify those
-untested cases. Publication still requires passing CI on the final main SHA.
+untested cases. The approval covered 1.2.19 only.
 
 GitFlow and version
 -------------------
 Use feature/* -> develop -> main. Delivery validates pull requests and pushes to
-develop/main. Only a successful main push can enter the release job. The workflow
-does not merge branches or approve pull requests.
+develop/main. With publicReleaseApproved set to false in release-readiness.json,
+Delivery still builds and checks both packages but skips the release job. Missing
+or invalid policy data fails validation. Only a successful main push with explicit
+approval and an empty blocker list can enter the release job. The workflow does
+not merge branches or approve pull requests.
 
 Release tags are the version source: v0.1.0 initially, then a numeric patch
 increment per released main SHA (v0.1.1, v0.1.2, ...). Commit wording does not
@@ -77,8 +80,9 @@ Each release contains exactly:
   SHA256SUMS.txt
 
 New GitHub releases use the display title "Amon View X.Y.Z". Keep the four
-asset names and the "MissionView release vX.Y.Z" tag subject: installed clients
-validate these, the existing repository URL, the manifest and the checksums.
+asset names and the "MissionView release vX.Y.Z" tag subject. The update service
+checks release and asset URLs against JUANES545/amon-view. Older clients pinned
+to the previous repository URL may require a manual update.
 
 The self-contained output includes LICENSE and generated third-party notices
 from restored dependency/runtime manifests and their license/notice files.

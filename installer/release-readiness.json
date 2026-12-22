@@ -1,5 +1,5 @@
 {
-  "nextVersion": "1.2.19",
-  "publicReleaseApproved": true,
-  "blockers": []
+  "nextVersion": null,
+  "publicReleaseApproved": false,
+  "blockers": ["The release owner has not approved a new version after 1.2.19."]
 }

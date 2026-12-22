@@ -93,7 +93,7 @@ public sealed class SettingsPresentationTests
                 {
                     "https://github.com/miguelo96/WindowScatter",
                     "https://github.com/RuoChen5251/WindowScatter",
-                    "https://github.com/JUANES545/missionview"
+                    "https://github.com/JUANES545/amon-view"
                 }, links.Select(link => link.NavigateUri.AbsoluteUri));
                 Assert.All(links, link =>
                 {

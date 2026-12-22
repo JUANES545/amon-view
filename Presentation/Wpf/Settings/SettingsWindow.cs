@@ -322,7 +322,7 @@ internal sealed partial class SettingsWindow : Window
             var credits = new StackPanel { Margin = new Thickness(0, 16, 0, 0) };
             AddProjectLink(credits, "original-project", "Original", "miguelo96/WindowScatter", "https://github.com/miguelo96/WindowScatter");
             AddProjectLink(credits, "upstream-project", "Based on", "RuoChen5251/WindowScatter", "https://github.com/RuoChen5251/WindowScatter");
-            AddProjectLink(credits, "repository", "Repository", "JUANES545/missionview", "https://github.com/JUANES545/missionview");
+            AddProjectLink(credits, "repository", "Repository", "JUANES545/amon-view", "https://github.com/JUANES545/amon-view");
             about.Children.Add(credits);
         }
         categories.SelectionChanged += (_, e) =>

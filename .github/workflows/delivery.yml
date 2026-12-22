@@ -17,6 +17,8 @@ jobs:
   validate:
     name: Validate
     runs-on: windows-2025
+    outputs:
+      release_approved: ${{ steps.plan.outputs.release_approved }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,7 +83,7 @@ jobs:
   release:
     name: Release main
     needs: validate
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.validate.outputs.release_approved == 'true'
     runs-on: windows-2025
     permissions:
       contents: write
