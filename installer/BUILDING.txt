@@ -40,6 +40,9 @@ Local developer commands (PowerShell, repository root)
 ------------------------------------------------------
 Prerequisites: Windows x64, .NET SDK 10.0.404, Node.js 22, Rust with rust-docs,
 MSVC x86/x64 build tools, a Windows SDK and Inno Setup 6 (reference: 6.7.3).
+global.json selects the exact SDK installed by Delivery. Changing SDKs can
+change the bundled runtime and versioned notice paths. Review the full
+upgrade inventory before changing this pin.
 Both test suites now target .NET 10; CI no longer
 provisions SDK 8. The app package includes the .NET runtime; end users
 do not need a developer SDK. Provision developer/build tools through an approved

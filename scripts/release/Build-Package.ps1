@@ -58,7 +58,8 @@ foreach ($file in Get-ChildItem -LiteralPath $app -Recurse -File -Force) {
 $names.Sort([StringComparer]::Ordinal)
 $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::Unicode.GetBytes(($names -join ''))))
 if ($digest -cne '2ADC3856C05E3C1BCC21F40EA4B8F7642D335905EDA2569B97F32CDD4B89222E') {
-    throw 'Payload paths changed. Review the upgrade inventory before packaging.'
+    Write-Output ($names -join '')
+    throw "Payload paths changed ($($names.Count) files, $digest). Review the upgrade inventory before packaging."
 }
 & (Join-Path $PSScriptRoot 'Build-ProtectedGuard.ps1')
 $guard = Join-Path $root 'obj\Production\ProtectedSetup\ProtectedUpgrade.dll'
