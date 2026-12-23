@@ -591,7 +591,7 @@ public sealed class SettingsPresentationTests
                             $"General extent={scroll.ExtentHeight}, viewport={scroll.ViewportHeight}, panel={panel.ActualHeight}, scroll={scroll.ScrollableHeight}");
                         else if (index == 1)
                         {
-                            foreach (string action in new[] { "Use F13", "Use Alt+Tab", "Use Win+Tab" })
+                            foreach (string action in new[] { "Use Win+W", "Use Alt+Tab", "Use Win+Tab" })
                             {
                                 var button = Logical(panel).OfType<Button>().Single(b => Equals(b.Content, action));
                                 button.BringIntoView();
