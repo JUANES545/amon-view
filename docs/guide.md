@@ -1,6 +1,6 @@
 # Amon View guide
 
-[Overview video](../README.md) · [Window controls](#working-with-windows) · [Keyboard shortcuts](#keyboard-controls) · [Settings](#settings-and-preferences) · [Demos](#video-demos)
+[Amon View trailer](../README.md) · [Window controls](#working-with-windows) · [Keyboard shortcuts](#keyboard-controls) · [Settings](#settings-and-preferences) · [Demos](#video-demos)
 
 [Administrator sessions](#run-as-administrator-for-one-session) · [Shortcut diagnostics](#shortcut-diagnostics) · [Desktop icons](#interactive-desktop-icons) · [Virtual desktops](#virtual-desktop-strip) · [File drags](#switch-windows-during-a-file-drag)
 
@@ -183,6 +183,12 @@ In Settings you can customize startup, shortcuts, hot corners, thumbnail size, d
 **Preferences on upgrade:** Amon View keeps `%LOCALAPPDATA%\MissionView\settings.json` if it exists. Only when it is missing does the app import validated settings from `RustPersonalPreview\settings.json` under that directory. Import never overwrites a competing file or deletes the old profile. Sign-in startup and automatic updates are not enabled by importing a preview profile. If the canonical profile cannot be read or validated, startup stops instead of overwriting it. If both files exist and you prefer particular preview choices, keep backups and change those choices in Settings; the app does not merge them silently.
 
 ## Video demos
+
+### Switch windows with the keyboard
+
+Open Overview, use the arrow keys to select a preview, then press `Enter` to switch to that window.
+
+https://github.com/user-attachments/assets/f5e6dfb9-f18e-4013-a5e5-19147b8f3fc2
 
 ### Search and preview a window
 
