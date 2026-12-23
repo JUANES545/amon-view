@@ -221,8 +221,9 @@ internal sealed partial class SettingsWindow : Window
         };
         AddPreference(general, "reset", "Reset settings", reset,
             "Restore the default preferences after confirmation.", "restore defaults");
+        const string overviewRecordingHelp = "Press Ctrl, Alt or Win with a key, or press F13 alone. Escape cancels recording.";
         AddPreference(shortcuts, "overview-shortcut", "Overview shortcut", shortcut,
-            "Press F13 on its own, or combine a key with Ctrl, Alt or Win. Escape cancels recording.", "hotkey keyboard");
+            overviewRecordingHelp, "hotkey keyboard f13");
         void AddShortcutPreset(string chord, string id, string label, string help, string keywords)
         {
             var button = new Button { Content = $"Use {chord}" };
@@ -235,7 +236,7 @@ internal sealed partial class SettingsWindow : Window
             };
         }
         AddShortcutPreset(AppSettings.DefaultOverviewHotkey, "default-shortcut", "Default shortcut",
-            "Use F13 for Overview without resetting other preferences.", "f13 default activation key");
+            $"Use {AppSettings.DefaultOverviewHotkey} for Overview instead of Widgets while Amon View is running.", "win+w win w widgets default activation key");
         AddShortcutPreset("Alt+Tab", "windows-switcher", "Windows switcher",
             "Use left Alt+Tab for Overview instead of the Windows switcher while Amon View is running.", "alt+tab alt tab");
         AddShortcutPreset("Win+Tab", "task-view", "Task View",
@@ -262,7 +263,7 @@ internal sealed partial class SettingsWindow : Window
                 recorder.Content = "Recording...";
                 recorder.Tag = "Cancel";
                 feedback.Tag = null;
-                feedback.Text = recorder == shortcut ? "Press F13 or use Ctrl, Alt or Win with a key. Escape cancels recording." :
+                feedback.Text = recorder == shortcut ? overviewRecordingHelp :
                     "Use Ctrl, Alt or Win with a key. Escape cancels recording.";
                 shortcutPreview.Visibility = appExposePreview.Visibility = Visibility.Collapsed;
                 RefreshRecorderNames();

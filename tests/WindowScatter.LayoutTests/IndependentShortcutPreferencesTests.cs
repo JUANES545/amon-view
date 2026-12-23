@@ -11,6 +11,8 @@ public sealed class IndependentShortcutPreferencesTests : IDisposable
 
     [Theory]
     [InlineData("Win+W", 0x57, 12)]
+    [InlineData("F13", 0x7C, OverviewHotkey.Shift)]
+    [InlineData("Alt+Tab", 0x09, 6)]
     [InlineData("Win+F12", 0x7B, 12)]
     [InlineData("Win+Shift+F12", 0, 0)]
     [InlineData("Win+Tab", 0x09, 12)]
@@ -35,12 +37,12 @@ public sealed class IndependentShortcutPreferencesTests : IDisposable
     public void DefaultAndExplicitNullPreserveFactoryDerivationWithoutReadingARealProfile()
     {
         var factory = Store.Load();
-        Assert.Equal("F13", factory.Hotkey);
+        Assert.Equal("Win+W", factory.Hotkey);
         var registered = new Dictionary<int, OverviewHotkey>();
         var bindings = new OverviewHotkeys(registered.TryAdd, registered.Remove);
         Assert.True(bindings.TryInitialize(factory.Hotkey, factory.AppExposeHotkey, out var error), error);
-        Assert.Equal(new OverviewHotkey(0, 0x7C), registered[OverviewHotkeys.NormalId]);
-        Assert.Equal(new OverviewHotkey(OverviewHotkey.Shift, 0x7C), registered[OverviewHotkeys.AppExposeId]);
+        Assert.Equal(new OverviewHotkey(OverviewHotkey.Win, 'W'), registered[OverviewHotkeys.NormalId]);
+        Assert.Equal(new OverviewHotkey(OverviewHotkey.Win | OverviewHotkey.Shift, 'W'), registered[OverviewHotkeys.AppExposeId]);
         Assert.Null(factory.AppExposeHotkey);
         Assert.Equal(factory.Hotkey, Store.Load().Hotkey);
         const string json = """{"Hotkey":"Win+F12","AppExposeHotkey":null}""";
@@ -64,6 +66,7 @@ public sealed class IndependentShortcutPreferencesTests : IDisposable
 
     [Theory]
     [InlineData("Win+F12", "Ctrl+Alt+E", (int)'E')]
+    [InlineData("F13", "Ctrl+Alt+F24", 0x87)]
     [InlineData("Win+F13", "Ctrl+Alt+F24", 0x87)]
     [InlineData("Alt+Tab", "Ctrl+Alt+F24", 0x87)]
     [InlineData("Win+Tab", "Ctrl+Alt+F24", 0x87)]
