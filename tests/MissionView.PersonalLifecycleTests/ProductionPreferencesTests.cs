@@ -15,7 +15,7 @@ public sealed class ProductionPreferencesTests : IDisposable
     public void ReadOnlySessionNeverSeedsMigratesOrOverwritesTheProfile()
     {
         var readOnly = new JsonSettingsStore(root.FullName, readOnly: true);
-        Assert.Equal("F13", readOnly.Load().Hotkey);
+        Assert.Equal("Win+W", readOnly.Load().Hotkey);
         Assert.False(Directory.Exists(Path.GetDirectoryName(Canonical)));
         Directory.CreateDirectory(Path.GetDirectoryName(Old)!);
         File.WriteAllText(Old, """{"Hotkey":"Ctrl+F12"}""");
@@ -31,9 +31,9 @@ public sealed class ProductionPreferencesTests : IDisposable
     }
 
     [Fact]
-    public void FreshProductionProfileUsesF13ButUpdatingKeepsTheSavedTaskViewBinding()
+    public void FreshProductionProfileUsesWinWButUpdatingKeepsTheSavedTaskViewBinding()
     {
-        Assert.Equal("F13", Store.Load().Hotkey);
+        Assert.Equal("Win+W", Store.Load().Hotkey);
         File.WriteAllText(Canonical, """{"Hotkey":"Win+Tab","EnableVirtualDesktopStrip":true,"ShowLiveDesktopCardPreviews":true}""");
         var original = File.ReadAllBytes(Canonical);
         var updated = Store.Load();
@@ -50,14 +50,34 @@ public sealed class ProductionPreferencesTests : IDisposable
         Assert.True(Store.Load().ShowOtherDesktopPreviews);
     }
 
-    [Fact]
-    public void ImportKeepsTheOldFileAndDoesNotTransferPermissionForSystemActions()
+    [Theory]
+    [InlineData("F13", "Shift+F13")]
+    [InlineData("Alt+Tab", "Alt+Shift+Tab")]
+    [InlineData("Win+Tab", "Win+Shift+Tab")]
+    public void ExistingProfilesKeepTheirShortcutsWithoutRewritingTheFile(string hotkey, string derived)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Canonical)!);
+        File.WriteAllText(Canonical, JsonSerializer.Serialize(new { Hotkey = hotkey }));
+        byte[] before = File.ReadAllBytes(Canonical);
+        var saved = Store.Load();
+        Assert.Equal(hotkey, saved.Hotkey);
+        Assert.Null(saved.AppExposeHotkey);
+        var pair = OverviewShortcutPair.Parse(saved.Hotkey, saved.AppExposeHotkey);
+        Assert.Equal(OverviewHotkey.Parse(derived), pair.AppExpose);
+        Assert.Equal(before, File.ReadAllBytes(Canonical));
+    }
+
+    [Theory]
+    [InlineData("Ctrl+F12")]
+    [InlineData("F13")]
+    public void ImportKeepsTheOldFileAndDoesNotTransferPermissionForSystemActions(string hotkey)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Old)!);
-        File.WriteAllText(Old, """{"Hotkey":"Ctrl+F12","RunOnStartup":true,"InstallUpdatesAutomatically":true,"InteractiveDesktopIcons":true}""", Encoding.Unicode);
+        File.WriteAllText(Old, JsonSerializer.Serialize(new { Hotkey = hotkey, RunOnStartup = true,
+            InstallUpdatesAutomatically = true, InteractiveDesktopIcons = true }), Encoding.Unicode);
         byte[] before = File.ReadAllBytes(Old);
         var imported = Store.Load();
-        Assert.Equal("Ctrl+F12", imported.Hotkey);
+        Assert.Equal(hotkey, imported.Hotkey);
         Assert.False(imported.RunOnStartup);
         Assert.False(imported.InstallUpdatesAutomatically);
         Assert.False(imported.InteractiveDesktopIcons);

@@ -4,7 +4,7 @@ namespace WindowScatter
 {
     public class AppSettings
     {
-        internal const string DefaultOverviewHotkey = "F13";
+        internal const string DefaultOverviewHotkey = "Win+W";
         public string Hotkey { get; set; } = DefaultOverviewHotkey;
         public string? AppExposeHotkey { get; set; }
         public bool EnableHotCorners { get; set; } = true;

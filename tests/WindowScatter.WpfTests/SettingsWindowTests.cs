@@ -275,7 +275,7 @@ public sealed class SettingsWindowTests
                 var controls = Descendants(window).OfType<Control>().ToArray();
                 Assert.Equal(4, controls.OfType<ComboBox>().Count());
                 Assert.Equal(new[] { "Search settings", "Selection border", "Overview displays", "Thumbnail size", "Background dimming", "Reset settings",
-                    "Overview shortcut: Win+F12", "Use F13", "Use Alt+Tab", "Use Win+Tab", "App Exposé shortcut: Win+Shift+F12", "Corner", "Delay (milliseconds)", "Matching settings" },
+                    "Overview shortcut: Win+F12", "Use Win+W", "Use Alt+Tab", "Use Win+Tab", "App Exposé shortcut: Win+Shift+F12", "Corner", "Delay (milliseconds)", "Matching settings" },
                     controls.Where(c => !string.IsNullOrEmpty(AutomationProperties.GetName(c)) &&
                         !AutomationProperties.GetAutomationId(c).EndsWith(" help")).Select(AutomationProperties.GetName));
                 Assert.Equal("Win+F12", Button(window, "Win+F12").Content);
@@ -295,11 +295,11 @@ public sealed class SettingsWindowTests
         });
 
     [Theory]
-    [InlineData("Alt+Tab", "Win+Tab", "Replaces the Windows switcher (left Alt+Tab) while Amon View is running.")]
-    [InlineData("Win+Tab", "Alt+Tab", "Replaces Task View while Amon View is running.")]
-    [InlineData("F13", "Win+Tab", "Uses this shortcut for Amon View while it is running.")]
+    [InlineData("Alt+Tab", "Win+W", "Alt+Shift+Tab", "Replaces the Windows switcher (left Alt+Tab) while Amon View is running.")]
+    [InlineData("Win+Tab", "Alt+Tab", "Win+Shift+Tab", "Replaces Task View while Amon View is running.")]
+    [InlineData("Win+W", "Win+Tab", "Win+Shift+W", "Opens Amon View instead of Widgets while Amon View is running.")]
     public void ChangingSystemShortcutClearsTheCustomAppShortcutInTheSameSave(
-        string choice, string other, string warning)
+        string choice, string other, string derived, string warning)
         => RunSta(() =>
         {
             var source = new AppSettings { Hotkey = other, AppExposeHotkey = "Ctrl+F24", EnableVirtualDesktopStrip = true };
@@ -312,7 +312,6 @@ public sealed class SettingsWindowTests
                 Assert.Empty(saves);
                 Button(window, $"Use {choice}").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 Assert.Equal(choice, Button(window, choice).Content);
-                string derived = choice == "F13" ? "Shift+F13" : choice.Replace("+Tab", "+Shift+Tab");
                 Assert.Equal(derived, Button(window, derived).Content);
                 Assert.Contains(Descendants(window).OfType<TextBlock>(), text =>
                     text.Visibility == Visibility.Visible && text.Text == warning);
@@ -361,8 +360,8 @@ public sealed class SettingsWindowTests
                 Combo(window, "Thumbnail size").SelectedIndex = 2;
                 Check(window, "Show minimized windows in App Exposé").IsChecked = false;
                 Assert.True(Check(window, "Show minimized windows in Overview").IsChecked);
-                Assert.Equal("F13", Button(window, "F13").Content);
-                Assert.Equal("Shift+F13", Button(window, "Shift+F13").Content);
+                Assert.Equal("Win+W", Button(window, "Win+W").Content);
+                Assert.Equal("Win+Shift+W", Button(window, "Win+Shift+W").Content);
                 Check(window, "Show minimized windows in Overview").IsChecked = false;
                 Check(window, "Reduce animations").IsChecked = true;
                 Assert.DoesNotContain(Descendants(window).OfType<Button>(), b => b.Content is "Save" or "Cancel");
@@ -415,7 +414,9 @@ public sealed class SettingsWindowTests
                 Assert.False(window.IsRecordingShortcut);
                 Assert.Equal(new[] { true, false }, recordingStates);
                 Assert.Equal("White", ((ComboBoxItem)Combo(window, "Selection border").SelectedItem).Tag);
-                Assert.Equal("F13", source.Hotkey);
+                Assert.Equal("Win+W", source.Hotkey);
+                Assert.Null(source.AppExposeHotkey);
+                Assert.Equal("Win+Shift+W", Button(window, "Win+Shift+W").Content);
                 Assert.Equal("All", ((ComboBoxItem)Combo(window, "Overview displays").SelectedItem).Tag);
                 Assert.Equal("Standard", ((ComboBoxItem)Combo(window, "Thumbnail size").SelectedItem).Tag);
                 Assert.False(Check(window, "Start with Windows").IsChecked);
@@ -515,6 +516,7 @@ public sealed class SettingsWindowTests
                 window.RecordVirtualKey(0x7C, 0, true);
                 Assert.False(window.IsRecordingShortcut);
                 Assert.Equal("F13", saved?.Hotkey);
+                Assert.Equal("Shift+F13", Button(window, "Shift+F13").Content);
             }
             finally { window.Close(); }
         });

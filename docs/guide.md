@@ -25,7 +25,7 @@ Updates are manual. This build does not contact the old update feed, download an
 3. Run Setup. It accepts a clean destination or a verified machine installation of 1.2.18, 1.2.17, 1.2.14 or 1.2.2. It preserves the verified 1.2.18 shortcut and replaces older shared shortcuts with **Amon View**. If verification fails, don't delete files or change permissions.
 4. Open **Amon View** from Start. Check **Updates & About → v1.2.19**. If you previously enabled **Start with Windows**, choose **General → Restore sign-in startup** if offered. Confirm to replace the exact old default sign-in command or restore a missing entry. Windows will open Amon View in standard mode. Other commands stay untouched.
 
-Updating keeps your saved shortcut. To switch to F13 without resetting your preferences, choose **Settings → Shortcuts → Use F13**.
+Updating keeps your saved shortcuts, including `F13`. To change them, see [Keyboard controls](#keyboard-controls).
 
 ## Run as administrator for one session
 
@@ -35,11 +35,11 @@ Approve Windows consent if prompted. Even if Windows skips that prompt, Amon Vie
 
 Use the same signed-in administrator account and desktop session, with UAC enabled and a standard desktop token. Amon View rejects other credentials, unverified installations and unknown consent policies. It never changes UAC or remembers approval. The old per-user installation and extracted ZIP cannot elevate.
 
-The elevated session uses your saved window shortcuts, including `F13` on a fresh profile. Settings are read-only. Interactive desktop icons, Explorer file drags, the virtual desktop strip and its local labels, wallpaper file loading, external links and updates are unavailable until you return to standard mode. Administrator rights do not guarantee foreground focus or access to protected windows, exclusive full-screen apps, the lock screen or the secure desktop.
+The elevated session uses your saved window shortcuts or the defaults if you have no profile. Settings are read-only. Interactive desktop icons, Explorer file drags, the virtual desktop strip and its local labels, wallpaper file loading, external links and updates are unavailable until you return to standard mode. Administrator rights do not guarantee foreground focus or access to protected windows, exclusive full-screen apps, the lock screen or the secure desktop.
 
 ## Working with windows
 
-Press `F13` or your custom shortcut to open Overview. Click a preview to switch windows. To try it without a shortcut, right-click the Amon View icon in the Windows notification area and choose **Open overview**.
+Press your [Overview shortcut](#keyboard-controls) and click a preview to switch windows. To try it without a shortcut, right-click the Amon View icon in the Windows notification area and choose **Open overview**.
 
 - **Search:** Type a title or app name after the overview settles. Titles are ready first. As app names arrive, matching windows appear without retyping. Some apps only expose a title. Hidden previews pause their refresh until they match again. Clear the search to use the held preview.
 - **Live layout:** Eligible windows appear and disappear without taking focus. Updates respect the current filters and wait for drags or transitions to finish. Previews keep their positions when they fit; a lone maximized preview recenters. Layout positions stay in memory without saving window titles or screenshots.
@@ -50,10 +50,14 @@ Closing sends a normal request once per window per overview session. The app dec
 
 ## Keyboard controls
 
+New profiles and **Reset settings** on `main` use `Win+W` for Overview and `Win+Shift+W` for App Exposé. Choose **Settings → Shortcuts → Use Win+W** to restore the default shortcut without resetting other preferences. While Amon View runs, `Win+W` opens Overview instead of Widgets.
+
+**Version 1.2.19** defaults to `F13` and `Shift+F13`. To use the shortcuts in the trailer, open **Settings → Shortcuts**, click the current key next to **Overview shortcut** and press `Win+W`.
+
 | Key | Action |
 | --- | --- |
-| Overview shortcut (default `F13`) | Open the overview; press again to switch to the selection |
-| App Exposé shortcut (default `Shift+F13`) | Show windows from the application under the pointer; press again to switch to the selection |
+| Overview shortcut | Open the overview; press again to switch to the selection |
+| App Exposé shortcut | Show windows from the application under the pointer; press again to switch to the selection |
 | Arrow keys | Select a matching window in that direction |
 | `Tab` / `Shift+Tab` | Select the next / previous matching window in visual order |
 | `Enter` | Switch to the selected window |
@@ -62,15 +66,15 @@ Closing sends a normal request once per window per overview session. The app dec
 | `Alt+S` | Show or restore the desktop from the overview |
 | `Escape` | Clear the search, or cancel without switching if the search is empty |
 
-In **Settings → Shortcuts**, click the current key next to **Overview shortcut** and press a combination such as `Ctrl+Alt+F9`. Press `Escape` to cancel recording. Both shortcuts support `F1` through `F24` with `Win`, `Ctrl`, or `Alt`.
+To record a custom shortcut, click its current value and press a combination such as `Ctrl+Alt+F9`. Press `Escape` to cancel. Both shortcuts support `F1` through `F24` with `Win`, `Ctrl`, or `Alt`. For Overview, you can also record `F13` on its own.
 
 App Exposé adds `Shift` to the Overview shortcut. If Overview already uses `Shift`, App Exposé has no automatic shortcut; you can record a custom one. Changing the Overview shortcut clears any custom App Exposé shortcut and restores automatic behavior.
 
-**Use Alt+Tab** replaces the Windows switcher while Amon View runs. Use left Alt for both `Alt+Tab` and `Alt+Shift+Tab`. Releasing Alt leaves Overview open. If you choose `Win+W`, Amon View opens instead of Widgets. Windows retains security shortcuts such as `Win+L` and `Ctrl+Alt+Delete`.
+**Use Alt+Tab** replaces the Windows switcher while Amon View runs. Use left Alt for both `Alt+Tab` and `Alt+Shift+Tab`. Releasing Alt leaves Overview open. Windows retains security shortcuts such as `Win+L` and `Ctrl+Alt+Delete`.
 
-**Use Win+Tab** assigns the Windows Task View shortcut to Overview. Either Windows key works. Choose **Use F13** to restore Task View.
+**Use Win+Tab** assigns the Windows Task View shortcut to Overview. Either Windows key works. Choose another Overview shortcut to restore Task View.
 
-On the regular Windows desktop, a registered F13 opens Overview through Windows' hotkey notification. A notification alone cannot select a window, confirm a file drop, restore Show desktop or identify the app under the pointer. Those actions need a fresh physical press and the original target. If the keyboard handler is unavailable, the registered primary shortcut can still open Overview; use the local controls to finish. The shortcut never requests administrator privileges or overrides a game's input policy.
+When Windows registers the Overview shortcut, its hotkey notification can open Overview on the regular desktop. A notification alone cannot select a window, confirm a file drop, restore Show desktop or identify the app under the pointer. Those actions need a fresh physical press and the original target. If the keyboard handler is unavailable, the registered primary shortcut can still open Overview; use the local controls to finish. The shortcut never requests administrator privileges or overrides a game's input policy.
 
 ### Shortcut diagnostics
 

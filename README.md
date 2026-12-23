@@ -12,11 +12,11 @@ https://github.com/user-attachments/assets/d62f3545-709e-4494-a021-9bb9799cc7af
 
 ## Try Overview
 
-1. [Verify the unsigned installer](docs/guide.md#install-or-update), run `MissionView-1.2.19-Setup.exe`, then open **Amon View** from Start.
-2. With two windows open, press <kbd>F13</kbd> or right-click the Amon View tray icon and choose **Open overview**.
-3. Use the arrow keys to select a preview, then press <kbd>Enter</kbd> to switch or <kbd>Esc</kbd> to go back.
+<kbd>Win</kbd> + <kbd>W</kbd> is the default for new profiles on `main`. It opens Overview instead of Widgets while Amon View runs.
 
-To replace <kbd>F13</kbd>, go to **Settings → Shortcuts**, click the key next to **Overview shortcut** and press a combination like <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F9</kbd>.
+1. [Verify the unsigned installer](docs/guide.md#install-or-update), run `MissionView-1.2.19-Setup.exe`, then open **Amon View** from Start.
+2. **Version 1.2.19** defaults to F13. In **Settings → Shortcuts**, click the key next to **Overview shortcut** and press **Win+W**, or choose **Use Alt+Tab**.
+3. With two windows open, press your shortcut or right-click the tray icon and choose **Open overview**. Use the arrow keys to select a preview, then press <kbd>Enter</kbd> to switch or <kbd>Esc</kbd> to go back.
 
 [User guide](docs/guide.md) · [More demos](docs/guide.md#video-demos) · [Upgrading](docs/guide.md#upgrade-instructions) · [Support and contributions](CONTRIBUTING.md)
 
