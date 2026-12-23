@@ -12,10 +12,10 @@ https://github.com/user-attachments/assets/d62f3545-709e-4494-a021-9bb9799cc7af
 
 ## Try Overview
 
-<kbd>Win</kbd> + <kbd>W</kbd> is the default for new profiles on `main`. It opens Overview instead of Widgets while Amon View runs.
+<kbd>Win</kbd> + <kbd>W</kbd> opens Overview instead of Widgets while Amon View runs.
 
 1. [Verify the unsigned installer](docs/guide.md#install-or-update), run `MissionView-1.2.19-Setup.exe`, then open **Amon View** from Start.
-2. **Version 1.2.19** defaults to F13. In **Settings → Shortcuts**, click the key next to **Overview shortcut** and press **Win+W**, or choose **Use Alt+Tab**.
+2. On 1.2.19, go to **Settings → Shortcuts**, click the key next to **Overview shortcut** and press **Win+W**.
 3. With two windows open, press your shortcut or right-click the tray icon and choose **Open overview**. Use the arrow keys to select a preview, then press <kbd>Enter</kbd> to switch or <kbd>Esc</kbd> to go back.
 
 [User guide](docs/guide.md) · [More demos](docs/guide.md#video-demos) · [Upgrading](docs/guide.md#upgrade-instructions) · [Support and contributions](CONTRIBUTING.md)
