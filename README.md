@@ -6,7 +6,9 @@ Click a live preview to switch windows across displays, or search by title or ap
 
 <a href="https://github.com/JUANES545/amon-view/releases/download/v1.2.19/MissionView-1.2.19-Setup.exe"><img src="docs/media/download-windows.png" width="216" height="44" align="middle" alt="Download the Amon View 1.2.19 installer for Windows x64"></a> &nbsp; Windows 11 x64, 24H2+ · [v1.2.19 release notes and SHA-256](https://github.com/JUANES545/amon-view/releases/tag/v1.2.19)
 
-https://github.com/user-attachments/assets/f5e6dfb9-f18e-4013-a5e5-19147b8f3fc2
+https://github.com/user-attachments/assets/d62f3545-709e-4494-a021-9bb9799cc7af
+
+*68-second illustrated tour · Original music · Experimental features start at 0:32.*
 
 ## Try Overview
 
