@@ -23,6 +23,7 @@
   <meta name="twitter:image" content="https://juanes545.github.io/amon-view/assets/overview.jpg">
   <link rel="icon" href="assets/amon.png">
   <link rel="stylesheet" href="home.css">
+  <script defer src="examples.js"></script>
   <script defer src="home.js"></script>
   <script type="application/ld+json">
   {
@@ -54,13 +55,21 @@
         <a href="demo.html#settings">Settings</a>
         <a href="https://github.com/JUANES545/amon-view/blob/main/docs/guide.md">Guide</a>
       </nav>
-      <div class="actions"><a href="es/" lang="es" hreflang="es" aria-label="Español">ES</a><a class="button" href="#download">Download</a></div>
+      <div class="actions">
+        <a href="es/" lang="es" hreflang="es" aria-label="Español">ES</a>
+        <a href="es/#download" lang="es" hreflang="es" aria-label="Español">ES</a>
+        <a class="button" href="#download">Download</a>
+      </div>
     </header>
     <main id="main" class="wrap">
       <div class="intro">
         <h1>One shortcut.<br>Every window.</h1>
-        <p>Press <kbd>Win</kbd> + <kbd>W</kbd> to see your open windows across monitors. Search by title or app, then pick a preview to switch.</p>
-        <div class="actions"><a class="button primary" href="demo.html">Try Overview <span aria-hidden="true">↗</span></a><a class="plain" href="#download">Get it for Windows 11</a></div>
+        <p>Press <kbd>Win</kbd> + <kbd>W</kbd> to see windows across monitors. Search by title or app, then click to switch.</p>
+        <div class="actions">
+          <a class="button primary" aria-describedby="requirements" href="https://github.com/JUANES545/amon-view/releases/download/v1.2.20/MissionView-1.2.20-Setup.exe">Download for Windows <span aria-hidden="true">↓</span></a>
+          <a class="plain" data-demo href="demo.html">Try the demo <span aria-hidden="true">↗</span></a>
+        </div>
+        <small id="requirements">Windows 11 x64 24H2+ · 1.2.20 · <a href="https://github.com/JUANES545/amon-view/blob/main/docs/guide.md#install-or-update">Verify the unsigned installer</a></small>
       </div>
       <section class="stage" data-ui aria-label="Interactive window preview">
         <div class="desktops" role="group" aria-label="Switch sample desktop">

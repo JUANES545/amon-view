@@ -121,7 +121,7 @@ function paintPanel(){
   if(t==='help'){
     title=tr('Keyboard & gestures','Teclado y gestos');
     html=notice(tr('Windows shortcuts are shown for reference. Use the controls here instead.','Los atajos de Windows son de referencia. Usa aquí los controles en pantalla.'))+
-    [[state.prefs.shortcut,'Overview'],[appShortcut()||'—','App Exposé'],['/ ',tr('Search by title or app','Buscar por título o app')],['← ↑ ↓ → · Tab',tr('Select a window','Seleccionar ventana')],['Enter',tr('Open selection','Abrir selección')],['Space',tr('Hold to enlarge, without a search','Mantener para ampliar sin búsqueda')],['Alt + M',tr('Move selected window','Mover selección')],['Shift + F10',tr('Actions for the focused item','Acciones del elemento')],['F6 · F2',tr('Desktop strip · Rename','Franja · Renombrar')],['Alt + S',tr('Show or restore desktop','Mostrar o restaurar escritorio')],['Esc',tr('Cancel or go back','Cancelar o volver')]].map(([k,v])=>`<div class="option"><span>${v}</span><kbd>${esc(k)}</kbd></div>`).join('')+
+    [[state.prefs.shortcut,tr('Overview','Resumen')],[appShortcut()||'—','App Exposé'],['/ ',tr('Search by title or app','Buscar por título o app')],['← ↑ ↓ → · Tab',tr('Select a window','Seleccionar ventana')],[tr('Enter','Intro'),tr('Open selection','Abrir selección')],[tr('Space','Espacio'),tr('Hold to enlarge, without a search','Mantener para ampliar sin búsqueda')],['Alt + M',tr('Move selected window','Mover selección')],['Shift + F10',tr('Actions for the focused item','Acciones del elemento')],['F6 · F2',tr('Desktop strip · Rename','Franja · Renombrar')],['Alt + S',tr('Show or restore desktop','Mostrar o restaurar escritorio')],['Esc',tr('Cancel or go back','Cancelar o volver')]].map(([k,v])=>`<div class="option"><span>${v}</span><kbd>${esc(k)}</kbd></div>`).join('')+
     `<h3>${tr('Drag alternatives','Alternativas al arrastre')}</h3><p>${tr('Use ••• to move or reorder. While holding a preview, use Ctrl + Left or Right in this demo and release on the original display.','Usa ••• para mover u ordenar. Mantén pulsada una vista, usa Ctrl + izquierda o derecha y suelta sobre la pantalla original.')}</p>`;
   }
   if(t==='menu'&&w){
@@ -168,7 +168,7 @@ function paintPanel(){
       menuBtn('only:'+p.id,'screen',s.prefs.displays==='all'?tr('Show only this display','Mostrar solo esta pantalla'):tr('Show both displays','Mostrar ambas pantallas')));
   }
   if(t==='icon'){
-    title=['North','Photos','Brief'][+p.id];
+    title=iconTitle(p.id);
     html=menu(menuBtn('openIcon:'+p.id,'folder',tr('Open item','Abrir elemento'))+[0,1,2,3,4].filter(n=>!s.slots.includes(n)).map(n=>menuBtn('iconMove:'+n,'move',tr('Move to empty spot ','Mover al espacio libre ')+(n+1))).join(''));
   }
   if(t==='resetPrefs'||t==='reset'){

@@ -130,7 +130,7 @@ function execute(command,element){
       render(s.mode==='overview'?selectedCmd():'overview');break;
     case 'expose':
       if(!w||s.showingFile)return;
-      closePanel(false);s.result=null;overview(w.app);s.selected=w.id;render(selectedCmd());break;
+      closePanel(false);s.result=null;overview(w.appKey);s.selected=w.id;render(selectedCmd());break;
     case 'close':
       if(!w||s.showingFile)return;
       request('close',{id:who});break;
@@ -164,7 +164,7 @@ function execute(command,element){
       notify(tr('Demo reset.','Demo reiniciada.'));
       break;
     case 'lang':{
-      closePanel(false);s.lang=tr('es','en');
+      closePanel(false);s.lang=tr('es','en');s.result=null;
       const url=new URL(location.href);
       url.searchParams.set('lang',s.lang);
       history.replaceState(null,'',url);
