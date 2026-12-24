@@ -1,0 +1,134 @@
+:root {
+  color-scheme: dark;
+  font: 100%/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --ink: #f3f5f4;
+  --mint: #98e9bd;
+  --ground: #10171c;
+  --panel: #192226;
+  --dark: #10211c;
+  --gap: clamp(1rem, 4vw, 4rem);
+  background: var(--ground);
+  color: var(--ink);
+}
+* {box-sizing: border-box}
+body, h1, h2, h3, p {margin: 0}
+body {overflow-wrap: anywhere}
+.wrap > *, .stage > *, header a, .actions, .button, .windows span {min-width: 0; max-width: 100%}
+a {color: inherit; text-underline-offset: .25em}
+a:hover {color: var(--mint)}
+:focus-visible {outline: 3px solid var(--mint); outline-offset: 5px}
+img {display: block; max-width: 100%; height: auto}
+.skip {position: absolute; z-index: 2; top: .5rem; left: 1rem; padding: .75rem; background: var(--ground)}
+.skip:not(:focus) {clip-path: inset(100%)}
+.wrap {width: min(87rem, 100% - 2 * var(--gap)); margin-inline: auto}
+.sky {isolation: isolate; position: relative; background-color: #10212c}
+.landscape, .sky::after {position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1}
+.landscape {object-fit: cover; object-position: center}
+.sky::after {
+  content: "";
+  background: linear-gradient(90deg, #08131bf2 0%, #08131bcc 33%, #08131b15 76%),
+              linear-gradient(#08131b94, transparent 29%, transparent 66%, #10171c);
+}
+header, header nav, .brand, .actions, footer {display: flex; align-items: center}
+header {min-height: 5.5rem; padding-block: 1rem; justify-content: space-between; gap: 1rem}
+header, header nav {flex-wrap: wrap}
+header .actions a[hreflang] {min-width: max(24px, 1.5rem); text-align: center}
+header a, .brand, footer a, .button, .explore nav a, .stage a {text-decoration: none}
+.brand {gap: .7rem; font-size: 1.36rem; font-weight: 680; letter-spacing: -.04em}
+header nav, footer {gap: clamp(1.2rem, 3vw, 3rem)}
+header nav a, .actions > a:not(.button), footer a {padding-block: .7rem; font-weight: 550}
+.actions {gap: 1.4rem; flex-wrap: wrap}
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 1rem;
+  font-weight: 650; border-radius: .7rem; padding: .68rem 1.2rem; background: var(--ink); color: var(--ground);
+}
+.primary {padding: .9rem 1.4rem; background: var(--mint); color: var(--dark); font-size: 1.07rem}
+.button:hover {color: var(--dark); background: #c1f9da}
+.button:active {background: #75ce9e}
+.button span, .explore nav span {font-size: 1.45rem; line-height: 1; font-weight: 450}
+main, .explore, .install {display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: var(--gap); align-items: center}
+main {min-height: min(61rem, calc(100svh - 5.5rem)); padding-block: clamp(2rem, 5vh, 5rem) clamp(3rem, 7vh, 6rem)}
+h1, h2 {font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; line-height: 1.02; letter-spacing: -.055em; text-wrap: balance; font-weight: 690}
+h1 {font-size: clamp(2.65rem, 5.65vw, 5.55rem)}
+.intro p, .explore p, .install p {max-width: 43ch; font-size: clamp(1rem, .87rem + .4vw, 1.22rem); text-wrap: pretty}
+.intro p {margin: 2rem 0; max-width: 36ch}
+kbd {display: inline-block; padding: .05em .44em; color: var(--ink); border-radius: .3rem; background: #374952; font: inherit; font-size: .89em; font-weight: 600}
+.plain {text-decoration: underline; text-decoration-color: var(--mint)}
+.stage {min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(1.2rem, 3.6vh, 2.6rem); text-align: center; container-type: inline-size}
+.desktops {display: flex; flex-wrap: wrap; gap: min(1.05rem, 5%); justify-content: center}
+.desktops a {position: relative; width: min(26%, 8.5rem, 15vh); min-width: min(5rem, 100%); display: grid; grid-template-columns: minmax(0, 1fr); place-items: end center; border-radius: .6rem; background: var(--ground); padding: .38rem; font-size: .86rem; font-weight: 620; color: white; isolation: isolate; aspect-ratio: 1.65}
+.desktops img {position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; z-index: -1; opacity: .68}
+.desktops a::after {content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: linear-gradient(transparent 10%, #08131bd9 58%)}
+.desktops [aria-current] {box-shadow: 0 0 0 2px var(--mint); color: var(--mint)}
+.desktops a:hover img {opacity: 1}
+.windows {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; justify-items: center; gap: clamp(.8rem, 2.2vh, 1.55rem) clamp(.8rem, 1.6vw, 1.55rem)}
+.windows a {min-width: 0; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: .65rem; border-radius: .7rem}
+.windows a:first-child {grid-column: 1/-1; width: min(71%, 54vh)}
+.windows img {border-radius: .68rem; width: 100%; aspect-ratio: 1200/680; box-shadow: 0 8px 30px #06101966}
+.windows span {font-weight: 580; font-size: .91rem; padding: .24rem .85rem; border-radius: 2rem; background: #10171ce6; color: var(--ink)}
+.windows a:first-child img, .windows a:hover img {outline: .17rem solid var(--ink); outline-offset: 2px}
+.windows a:first-child span, .windows a:hover span {background: var(--ink); color: var(--ground)}
+.windows a:hover img {outline-color: var(--mint)}
+.stage p {font-size: .94rem; font-weight: 500}
+h2 {font-size: clamp(2.15rem, 4.5vw, 4.2rem); max-width: 15ch}
+.explore, .install {padding-block: clamp(4.5rem, 9vw, 9rem)}
+.explore p, .install p {margin-top: 1.45rem}
+.explore nav {display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem}
+.explore nav a {display: flex; justify-content: space-between; align-items: center; gap: 1rem; font-size: clamp(1.05rem, 1.65vw, 1.48rem); padding: 1.15rem 0}
+.explore nav span {color: var(--mint)}
+#download {background: var(--panel)}
+.install h3 {font-size: 1.45rem}
+.install p {max-width: 52ch}
+.install a:not(.button) {color: var(--mint)}
+.install .button {margin-top: 1.6rem}
+footer {padding-block: 2rem; flex-wrap: wrap}
+footer .brand {margin-right: auto}
+@media (prefers-reduced-motion: no-preference) {
+  .windows img, .button span, .explore nav span {transition: transform .23s cubic-bezier(.22,.8,.27,1)}
+  .windows a:hover img {transform: translateY(-.3rem)}
+  .button:hover span, .explore a:hover span {transform: translateX(.22rem)}
+  .windows.changed a {animation: settle .28s ease-out both}
+  @keyframes settle {from {opacity: .45; transform: translateY(.6rem)}}
+}
+@media (max-width: 62rem) {
+  main, .explore, .install {grid-template-columns: minmax(0, 1fr); gap: 2.4rem}
+  main {padding-top: 3rem}
+  h1 {font-size: clamp(2.4rem, 8.8vw, 5.5rem)}
+  .intro p {max-width: 46ch; margin: 1.4rem 0}
+  .stage {width: min(100%, 40rem); margin-inline: auto; gap: 1.3rem}
+  .sky::after {background: linear-gradient(#08131bb8, #08131bcc 42%, #08131b36 67%, #10171c)}
+  .landscape {object-position: 66% center}
+  .explore, .install {grid-template-columns: minmax(0, 1fr); padding-block: 4rem}
+  .explore p, .install p {max-width: 60ch}
+}
+@media (max-width: 47rem) {
+  header {flex-wrap: wrap; gap: .4rem 1rem}
+  header nav {order: 3; width: 100%; justify-content: space-between; font-size: .94rem}
+  .brand {font-size: 1.13rem; gap: .42rem}
+  .brand img {width: 2rem}
+  .actions {gap: .85rem}
+  header .button {padding: .65rem .85rem; font-size: .92rem}
+  main {padding-block: 1.75rem 2.5rem}
+  h1 {font-size: clamp(2.25rem, 11.35vw, 4.4rem)}
+  .intro p {font-size: 1.07rem}
+  .intro .button {font-size: 1rem; padding: .78rem 1rem}
+  .intro .plain {font-size: .95rem; padding-inline: .65rem; background: #08131bc9; border-radius: .55rem}
+  .windows a:first-child {width: 82%}
+  .windows img {border-radius: .48rem}
+  .desktops a {width: 29%; min-height: 3rem; aspect-ratio: 1.5; font-size: .81rem}
+  footer {gap: .2rem 1.2rem}
+  footer .brand {width: 100%}
+}
+@media (max-width: 23rem) {
+  .brand img {width: 1.55rem}
+  header .actions {gap: .7rem}
+  header .button {padding-inline: .55rem}
+  .windows span {padding-inline: .6rem; font-size: .8rem}
+}
+@container (width < 17rem) {
+  .desktops {display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem}
+  .desktops a {width: 100%; aspect-ratio: auto; min-height: 2.8rem; align-items: center}
+  .desktops a::after {background: #08131bbf}
+  .windows {grid-template-columns: minmax(0, 1fr)}
+  .windows a:first-child {width: 100%}
+}
