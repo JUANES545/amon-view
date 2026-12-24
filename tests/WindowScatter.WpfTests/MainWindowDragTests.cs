@@ -63,11 +63,12 @@ public class MainWindowDragTests
         app.OpenDisplays(
             [new() { Handle = new(1), Left = -1000, Top = -200, Width = 1000, Height = 800, DpiScale = 1.5 },
              new() { Handle = new(2), Width = 1000, Height = 800, DpiScale = 2 }],
-            new AppSettings { OverviewMonitorScope = "Current" }, new(pointer));
+            new AppSettings { OverviewMonitorScope = "Current", EnableFileDragSwitching = false }, new(pointer));
         var thumb = app.AddNativeThumb(100, 300, 200, 100);
         app.ShowFixture();
         Assert.True(GetWindowRect(thumb.WindowHandle, out var before));
         app.BeginFixtureDrag(thumb, .5, .5);
+        Assert.True(app.AllowsFixtureShortcut(held: true));
         int invisibleX = pointer == 1 ? 500 : -500;
         app.DrawFixtureDrag(invisibleX, 400);
         Assert.Equal(1, app.DragSurfaceCount);

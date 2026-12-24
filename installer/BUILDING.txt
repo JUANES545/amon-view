@@ -8,7 +8,8 @@ The release owner approved 1.2.19 on 2026-12-22 after installing 1.2.18 and
 opening an administrator session. Earlier native checks covered desktop icon
 visibility and hit testing, not opening or moving real items. The 1.2.18 to
 1.2.19 upgrade has not been run on hardware. Approval does not certify those
-untested cases. The approval covered 1.2.19 only.
+untested cases. The release owner approved 1.2.20 on 2026-12-23, subject to
+Delivery validation. This does not certify an installation or a hardware test.
 
 GitFlow and version
 -------------------
@@ -59,11 +60,11 @@ process. These scripts do not download or install Inno Setup.
 Use the version printed by the planner. Use fresh output directories:
 
   $sha = git rev-parse HEAD
-  .\scripts\release\Publish-App.ps1 -Version 1.2.19 -SourceSha $sha `
-    -OutputDirectory "$PWD\artifacts\app-1.2.19"
+  .\scripts\release\Publish-App.ps1 -Version 1.2.20 -SourceSha $sha `
+    -OutputDirectory "$PWD\artifacts\app-1.2.20"
   .\scripts\release\Build-Package.ps1 `
-    -PublishDirectory "$PWD\artifacts\app-1.2.19" `
-    -OutputDirectory "$PWD\artifacts\release-1.2.19"
+    -PublishDirectory "$PWD\artifacts\app-1.2.20" `
+    -OutputDirectory "$PWD\artifacts\release-1.2.20"
 
 Build-Package finds ISCC.exe on PATH or in Program Files (x86)\Inno Setup 6.
 Use -CompilerPath for another approved installation. Missing ISCC is a hard
@@ -156,6 +157,11 @@ f8272a442674fa072af07dc39ec5754c51102a2cefc1852866aee862c7fe91a6.
 All 497 payload files matched. This baseline uses the unified display name.
 Setup preserves its verified shared shortcut (MissionView.exe --settings),
 creates a missing shortcut, and refuses to overwrite an unfamiliar one.
+
+There is no verified machine baseline for 1.2.19. Its release ZIP and manifest
+do not establish the installed uninstaller and append-only uninstall log.
+Uninstall 1.2.19 through Windows Installed apps before installing 1.2.20.
+Leave the LocalAppData profile in place. Never delete an unverified folder.
 
 Amon View starts asInvoker without UIAccess. Only a registered machine
 installation can request a one-session restart from General. Both processes

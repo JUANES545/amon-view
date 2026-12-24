@@ -502,6 +502,13 @@ public class DesktopButtonTests
         Assert.Contains(shapes, s => s.Brush is SolidColorBrush && s.Bounds.Height >= 2 && s.Bounds.Width > 20);
         Assert.DoesNotContain(shapes, s => s.Pen?.DashStyle.Dashes.Count > 0);
         Assert.Contains("unavailable", AutomationProperties.GetHelpText(face));
+
+        face.HighContrast = true;
+        face.SetVerified(true, false);
+        using (var dc = drawing.Open()) face.DrawFace(dc, false, false, true);
+        Assert.True(face.Aperture.IsEmpty);
+        Assert.DoesNotContain(drawing.Children.OfType<GeometryDrawing>(), s => s.Brush is ImageBrush);
+        Assert.Equal("Preview unavailable", AutomationProperties.GetHelpText(face));
     });
 
     [Fact]
@@ -655,7 +662,7 @@ public class DesktopButtonTests
         strip.SetDropTarget(null);
         Assert.DoesNotContain(tiles, t => t.IsDropTarget);
         strip.DescribePreviewOptions(true, false);
-        Assert.Contains("Settings", AutomationProperties.GetHelpText(tiles[2].Face));
+        Assert.Contains("Settings > Desktop", AutomationProperties.GetHelpText(tiles[2].Face));
         Assert.Null(tiles[2].Face.ToolTip);
         strip.DescribePreviewOptions(true, true);
         Assert.Contains("unavailable", AutomationProperties.GetHelpText(tiles[2].Face));

@@ -45,7 +45,8 @@ public partial class MainWindow
     private bool DesktopGestureArmed => coordinator.drag.IsPressed || desktopEnter.IsHeld || previewKey.IsHeld ||
         System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed;
 
-    private bool CanChangeDesktop(DesktopCapabilities capability) => (services.Desktops.RailCapabilities(coordinator.desktopCardNotifications) & capability) == capability &&
+    private bool CanChangeDesktop(DesktopCapabilities capability) => settings.EnableVirtualDesktopStrip &&
+        (services.Desktops.RailCapabilities(coordinator.desktopCardNotifications) & capability) == capability &&
         scatterInteraction.IsOpen && coordinator.desktopChromeReady && !BlocksThumbnailInput &&
         !coordinator.isClosing && !isTransitioning && !isScatterActive && !AnyAnimating && !coordinator.movingWindow &&
         !services.Desktops.Pending && services.Desktops.DisplaySnapshot is { } snapshot && snapshot.Active == coordinator.overviewDesktop;
@@ -185,23 +186,55 @@ public partial class MainWindow
     private void HideDesktopChrome()
     {
         coordinator.desktopChromeReady = false;
-        coordinator.desktopOpening = null;
-        coordinator.openingLocation = null;
-        coordinator.waitingForDesktopDrain = false;
-        coordinator.CancelCatalogRead();
-        coordinator.desktopScenes = null;
         coordinator.continuedOverview = false;
-        coordinator.overviewDesktop = null;
-        coordinator.CancelDesktopEdit();
+        coordinator.ClearDesktopObservation();
         desktopEnter.Disarm();
         foreach (var view in views)
         {
-            view.desktopLayoutDeferred = false;
             if (view.virtualDesktopStrip is { } strip) strip.Visibility = Visibility.Collapsed;
             if (view.resumeOverviewInput is { } resume) resume.Visibility = Visibility.Collapsed;
         }
-        coordinator.InvalidateDesktopCards();
-        coordinator.InvalidateDesktopWallpapers();
+    }
+
+    private void ClearDesktopObservation()
+    {
+        desktopOpening = null;
+        openingLocation = null;
+        waitingForDesktopDrain = false;
+        CancelCatalogRead();
+        desktopScenes = null;
+        overviewDesktop = null;
+        CancelDesktopEdit();
+        foreach (var view in views) view.desktopLayoutDeferred = false;
+        InvalidateDesktopCards();
+        InvalidateDesktopWallpapers();
+    }
+
+    private void ResetDesktopStrip()
+    {
+        desktopHandoff?.Cancel();
+        bool ordinary = scatterInteraction.IsOpen && fileDrag == null && appExposeRequest == null;
+        // A gesture bound to the old layout must not land on the reflowed grid.
+        if (ordinary && (!desktopChromeReady || !CanReconcileOverviewWindows || DesktopGestureArmed ||
+            editingRail != null || views.Any(v => v.virtualDesktopStrip?.ReorderBusy == true)))
+            CancelSessionImmediately(reactivatePrevious: false);
+
+        var focused = views.FirstOrDefault(view => view.DesktopActionHasFocus);
+        services.Desktops.Close();
+        ClearDesktopObservation();
+        desktopEnter.Disarm();
+        foreach (var view in views)
+        {
+            view.desktopReservationCount = null;
+            view.desktopReservationCreate = services.Desktops.Supports(DesktopCapabilities.Create);
+            view.ClearDesktopBand();
+        }
+        if (!ordinary || !scatterInteraction.IsOpen) return;
+        RefreshOverviewWindows(desktopStripChanged: true);
+        if (focused != null && focused.CanUseSearch && focused.IsRailOrigin(GetForegroundWindow()))
+            focused.FocusOverviewInput();
+        if (settings.EnableVirtualDesktopStrip && scatterInteraction.IsOpen)
+            _ = RefreshVirtualDesktopStripAsync(scatterInteraction.Generation);
     }
 
     private void PrepareDesktopOpening(DesktopSnapshot? destination = null)

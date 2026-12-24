@@ -152,12 +152,16 @@ async function publish({ github, context, core }, plan, directory) {
     release = (await github.rest.repos.createRelease({
       ...repo, tag_name: plan.tag, target_commitish: plan.sha,
       name: `Amon View ${plan.version}`, draft: true, prerelease: false,
-      body: `Amon View opens in standard mode. For a single administrator session, use Settings → General → Restart as administrator.\n\n` +
-        `Quit Amon View from the tray before running MissionView-${plan.version}-Setup.exe. Keep the Program Files installation. ` +
-        `If you have an older per-user copy, remove only that copy in Windows Settings → Apps → Installed apps. ` +
-        `Your saved profile stays in place. The ZIP cannot enable administrator access.\n\n` +
-        `Requires Windows 11 24H2 (build 26100) or later. Unsigned binaries may trigger SmartScreen.\n\n` +
-        `Verify downloads with SHA256SUMS.txt.\n\nSource: ${plan.sha}`
+      body: `New profiles use **Win+W** for Overview instead of Widgets and **Win+Shift+W** for App Exposé. Updates keep your saved shortcuts, including F13.\n\n` +
+        `**Settings → Desktop** groups six options: the virtual desktop strip, current and other desktop previews, assigned backgrounds, interactive icons and file drag switching. New standard profiles and confirmed resets start with all six on. Desktop cards share a single window order per refresh.\n\n` +
+        `**Before sharing your screen**, turn off **Show windows from other desktops** to keep those windows private. Dragging an icon changes its position on the Windows desktop. High contrast hides card previews and backgrounds. Some desktop actions require Windows 11 x64 build 26200.9711.\n\n` +
+        `### Install or update\n\n` +
+        `Requires Windows 11 x64 24H2 (build 26100) or later. Verify \`MissionView-${plan.version}-Setup.exe\` against \`SHA256SUMS.txt\`. The installer is unsigned and may trigger SmartScreen. Quit Amon View from the tray in all sessions.\n\n` +
+        `- **1.2.18, 1.2.17, 1.2.14 or 1.2.2:** keep the verified Program Files installation and run Setup.\n` +
+        `- **1.2.19:** uninstall it through Windows Settings → Apps → Installed apps first, then run Setup. Keep your local profile. Setup cannot verify this version for an in-place upgrade.\n` +
+        `- **Older per-user copy:** remove that copy through Installed apps before running Setup.\n\n` +
+        `Open Amon View from Start. For a single administrator session, choose Settings → General → Restart as administrator. Desktop options are unavailable in that session. The ZIP cannot enable administrator access.\n\n` +
+        `[Upgrade guide](https://github.com/${repo.owner}/${repo.repo}/blob/${plan.sha}/docs/guide.md#upgrade-instructions) · Source: ${plan.sha}`
     })).data;
   }
   const previousAssets = await github.paginate(github.rest.repos.listReleaseAssets, {

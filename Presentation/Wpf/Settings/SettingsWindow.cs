@@ -21,6 +21,10 @@ namespace WindowScatter;
 
 internal sealed partial class SettingsWindow : Window
 {
+    private const string PreviewNotice = "Screen sharing can reveal private windows from other desktops.";
+    private const string IconNotice = "Dragging an icon moves it on your Windows desktop.";
+    private const string ResetPrompt = "Reset all editable settings to their defaults?\n\n" +
+        "This enables all Desktop options, including file drag switching. " + PreviewNotice + " " + IconNotice;
     private readonly AppSettings source;
     private readonly Func<AppSettings, bool> apply;
     private readonly Func<bool> isAppExposeAvailable;
@@ -42,6 +46,7 @@ internal sealed partial class SettingsWindow : Window
     private readonly CheckBox otherDesktopPreviews = new() { Content = "Show windows from other desktops" };
     private readonly CheckBox assignedDesktopWallpapers = new() { Content = "Show desktop backgrounds" };
     private readonly CheckBox interactiveDesktopIcons = new() { Content = "Interactive desktop icons" };
+    private readonly CheckBox fileDragSwitching = new() { Content = "Switch windows during a file drag" };
     private readonly ComboBox thumbnailSize = new();
     private readonly Slider dimming = new() { Minimum = 0, Maximum = 100, TickFrequency = 5,
         SmallChange = 1, LargeChange = 10, IsMoveToPointEnabled = true };
@@ -54,6 +59,7 @@ internal sealed partial class SettingsWindow : Window
     private readonly TextBlock exposeHint = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 16) };
     private readonly StackPanel updatePanel = new();
     private readonly TabControl categories = new();
+    private readonly StackPanel desktop;
     private ScrollViewer? PageScroll => (ScrollViewer?)categories.Template.FindName(nameof(PageScroll), categories);
     private readonly List<Grid> preferenceRows = [];
     private readonly List<(Button Button, TextBlock Detail)> contextualHelp = [];
@@ -80,7 +86,7 @@ internal sealed partial class SettingsWindow : Window
         this.confirmReset = confirmReset ?? ConfirmPersonalReset;
 #else
         this.confirmReset = confirmReset ?? (() => MessageBox.Show(this,
-            "Reset all settings to their defaults?", "Reset settings",
+            ResetPrompt, "Reset settings",
             MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
 #endif
         hotkey = source.Hotkey;
@@ -150,24 +156,22 @@ internal sealed partial class SettingsWindow : Window
         var shortcuts = AddCategory("Shortcuts");
         var corners = AddCategory("Hot corners");
         var about = AddCategory("Updates & About");
-        var experimental = AddCategory("Experimental");
-        desktopStrip.IsChecked = source.EnableVirtualDesktopStrip;
-        liveDesktopCardPreviews.IsChecked = source.ShowLiveDesktopCardPreviews;
-        otherDesktopPreviews.IsChecked = source.ShowOtherDesktopPreviews;
-        assignedDesktopWallpapers.IsChecked = source.ShowAssignedDesktopWallpapers;
-        interactiveDesktopIcons.IsChecked = source.InteractiveDesktopIcons;
-        AddPreference(experimental, "virtual-desktop-strip", "Virtual desktops", desktopStrip,
-            "Select a neighboring desktop to switch. On supported builds, drop a window on another card to move and follow it.", "virtual desktop switch spaces move");
-        AddPreference(experimental, "desktop-card-previews", "Current desktop preview", liveDesktopCardPreviews,
-            "Shows eligible windows on the current card only. Turn on the next option to see other desktops.", "virtual desktop live thumbnail preview");
+        desktop = AddCategory("Desktop");
+        RestoreDesktopPreferences();
+        AddPreference(desktop, "virtual-desktop-strip", "Virtual desktops", desktopStrip,
+            "Hide the strip to pause card previews, backgrounds and desktop actions without clearing your choices.", "virtual desktop strip switch spaces move");
+        AddPreference(desktop, "desktop-card-previews", "Current desktop preview", liveDesktopCardPreviews,
+            "Show eligible windows on the current desktop card.", "virtual desktop live thumbnail preview");
 #if AMON_PRODUCTION
-        AddPreference(experimental, "other-desktop-previews", "Other desktop previews", otherDesktopPreviews,
-            "Shows live previews on the other cards. This can reveal private content without switching desktops.", "virtual desktop layout inactive preview live thumbnail");
+        AddPreference(desktop, "other-desktop-previews", "Other desktop previews", otherDesktopPreviews,
+            PreviewNotice, "virtual desktop layout inactive preview live thumbnail privacy private screen sharing");
 #endif
-        AddPreference(experimental, "desktop-card-wallpapers", "Desktop card wallpapers", assignedDesktopWallpapers,
+        AddPreference(desktop, "desktop-card-wallpapers", "Desktop card wallpapers", assignedDesktopWallpapers,
             "Shows the Windows background on each card when available. Window previews have separate controls.", "virtual desktop wallpaper background");
-        AddPreference(experimental, "interactive-desktop-icons", "Interactive desktop icons", interactiveDesktopIcons,
-            "Open items or drag icons to empty space in Overview. Changes to icon positions also appear on your desktop.", "Explorer shortcut folder");
+        AddPreference(desktop, "interactive-desktop-icons", "Interactive desktop icons", interactiveDesktopIcons,
+            "Open items or drag icons to empty space in Overview. " + IconNotice, "Explorer shortcut folder move position");
+        AddPreference(desktop, "file-drag-switching", "File drag switching", fileDragSwitching,
+            "Use the Overview shortcut while dragging a file in Explorer. Drop the file in the destination app.", "desktop Explorer file drag drop switch");
         startup.IsChecked = source.RunOnStartup;
 #if AMON_PRODUCTION
         startup.IsEnabled = UpdateInstaller.IsInstalled();
@@ -219,8 +223,7 @@ internal sealed partial class SettingsWindow : Window
 #endif
             ApplyCompletedChange(defaults, reset: true);
         };
-        AddPreference(general, "reset", "Reset settings", reset,
-            "Restore the default preferences after confirmation.", "restore defaults");
+        AddPreference(general, "reset", "Reset settings", reset, ResetPrompt, "restore defaults");
         const string overviewRecordingHelp = "Press Ctrl, Alt or Win with a key, or press F13 alone. Escape cancels recording.";
         AddPreference(shortcuts, "overview-shortcut", "Overview shortcut", shortcut,
             overviewRecordingHelp, "hotkey keyboard f13");
@@ -599,11 +602,30 @@ internal sealed partial class SettingsWindow : Window
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var captionText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         captionText.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-        if (control == otherDesktopPreviews)
+        TextBlock AddNotice(string message)
         {
-            var notice = new TextBlock { Text = "May reveal private windows.", TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+            var notice = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
             notice.SetResourceReference(TextBlock.ForegroundProperty, "SecondaryText");
             captionText.Children.Add(notice);
+            return notice;
+        }
+        if (control == otherDesktopPreviews) AddNotice(PreviewNotice);
+        if (control == interactiveDesktopIcons) AddNotice(IconNotice);
+        if (control == liveDesktopCardPreviews || control == otherDesktopPreviews || control == assignedDesktopWallpapers)
+        {
+            const string requirement = "Requires Show virtual desktops in Overview.";
+            help = $"{help} {requirement}";
+            var hint = AddNotice(requirement);
+            void UpdateAvailability()
+            {
+                bool available = desktopStrip.IsChecked == true;
+                control.IsEnabled = available;
+                hint.Visibility = available ? Visibility.Collapsed : Visibility.Visible;
+                AutomationProperties.SetItemStatus(control, available ? "" : requirement);
+            }
+            desktopStrip.Checked += (_, _) => UpdateAvailability();
+            desktopStrip.Unchecked += (_, _) => UpdateAvailability();
+            UpdateAvailability();
         }
         if (control == dimming)
         {
@@ -620,7 +642,12 @@ internal sealed partial class SettingsWindow : Window
         control.MinHeight = 36;
         control.Margin = new Thickness(12, 8, 12, 8);
         control.VerticalAlignment = VerticalAlignment.Center;
-        if (control is not CheckBox)
+        if (form == desktop && control is CheckBox { Content: string name } box)
+        {
+            AutomationProperties.SetName(box, name);
+            AutomationProperties.SetAutomationId(box, $"{id}-toggle");
+        }
+        else if (control is not CheckBox)
         {
             AutomationProperties.SetName(control, text);
             AutomationProperties.SetAutomationId(control, text);
@@ -1117,6 +1144,7 @@ internal sealed partial class SettingsWindow : Window
         Check(otherDesktopPreviews, (p, value) => p.ShowOtherDesktopPreviews = value);
         Check(assignedDesktopWallpapers, (p, value) => p.ShowAssignedDesktopWallpapers = value);
         Check(interactiveDesktopIcons, (p, value) => p.InteractiveDesktopIcons = value);
+        Check(fileDragSwitching, (p, value) => p.EnableFileDragSwitching = value);
         Check(reduceAnimations, (p, value) => p.ReduceAnimations = value);
         Check(startup, (p, value) => p.RunOnStartup = value);
 #endif
@@ -1224,13 +1252,19 @@ internal sealed partial class SettingsWindow : Window
         dimming.Value = preferences.BackgroundDimming;
         minimized.IsChecked = preferences.ShowMinimizedWindows;
         overviewMinimized.IsChecked = preferences.ShowMinimizedWindowsInOverview;
-        desktopStrip.IsChecked = preferences.EnableVirtualDesktopStrip;
-        liveDesktopCardPreviews.IsChecked = preferences.ShowLiveDesktopCardPreviews;
-        otherDesktopPreviews.IsChecked = preferences.ShowOtherDesktopPreviews;
-        assignedDesktopWallpapers.IsChecked = preferences.ShowAssignedDesktopWallpapers;
-        interactiveDesktopIcons.IsChecked = preferences.InteractiveDesktopIcons;
+        RestoreDesktopPreferences();
         reduceAnimations.IsChecked = preferences.ReduceAnimations;
         startup.IsChecked = preferences.RunOnStartup;
+    }
+
+    private void RestoreDesktopPreferences()
+    {
+        desktopStrip.IsChecked = source.EnableVirtualDesktopStrip;
+        liveDesktopCardPreviews.IsChecked = source.ShowLiveDesktopCardPreviews;
+        otherDesktopPreviews.IsChecked = source.ShowOtherDesktopPreviews;
+        assignedDesktopWallpapers.IsChecked = source.ShowAssignedDesktopWallpapers;
+        interactiveDesktopIcons.IsChecked = source.InteractiveDesktopIcons;
+        fileDragSwitching.IsChecked = source.EnableFileDragSwitching;
     }
 
     private void RestoreSelectionBorder(AppSettings preferences)

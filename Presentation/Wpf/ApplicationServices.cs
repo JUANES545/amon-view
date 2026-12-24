@@ -20,17 +20,7 @@ internal sealed class ApplicationServices
     {
         Settings = store.Load();
 #if AMON_PRODUCTION
-        if (AdministratorSession.Elevated)
-        {
-            // Never persist this session-only projection or open the alias database.
-            Settings.InteractiveDesktopIcons = false;
-            Settings.EnableVirtualDesktopStrip = false;
-            Settings.ShowLiveDesktopCardPreviews = false;
-            Settings.ShowOtherDesktopPreviews = false;
-            Settings.ShowAssignedDesktopWallpapers = false;
-            Settings.InstallUpdatesAutomatically = false;
-            Settings.RunOnStartup = false;
-        }
+        if (AdministratorSession.Elevated) Settings = Settings.ForAdministratorSession();
 #endif
         DesktopSwitch = new ShortcutDesktopSwitch(new ExplorerDesktopMetadata());
         DesktopSwitch.SetEnabled(Settings.EnableVirtualDesktopStrip);

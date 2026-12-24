@@ -126,9 +126,7 @@ public partial class MainWindow
         int version = desktopCardVersion;
         try
         {
-            Dictionary<IntPtr, int>? rank = null;
-            IEnumerable<WindowInfo> BackToFront(WindowInfo[] windows) =>
-                WindowStacking.BackToFront(windows, w => w.Handle, rank ??= WindowStacking.Rank(WindowStacking.Capture()));
+            var order = new WindowStacking.CardOrder();
             // Main Overview owns one tile per HWND. Each desktop card shows its intersecting portion instead.
             IEnumerable<WindowInfo> SourcesFor(MainWindow view)
             {
@@ -155,18 +153,21 @@ public partial class MainWindow
             foreach (var view in views)
             {
                 if (!settings.ShowLiveDesktopCardPreviews) break;
-                var aperture = view.CardAperture();
-                var sources = SourcesFor(view).ToArray();
-                if (aperture is { } emptyBounds && sources.Length == 0 && windowEnumerator.LastScanComplete)
+                if (remaining == 0 || view.CardAperture() is not { } bounds)
                 {
-                    candidates.Add(new(view, view.overviewSources, view.cardViewportVersion, emptyBounds, []));
+                    view.ClearActiveCard();
                     continue;
                 }
-                if (remaining == 0) { view.ClearActiveCard(); continue; }
-                var selected = DesktopCardGeometry.SelectSources(aperture, view.monitor.Width, view.monitor.Height,
-                    sources, Math.Min(remaining, MaxCardWindowsPerDisplay), BackToFront);
-                if (aperture is not { } bounds || selected.Length == 0) { view.ClearActiveCard(); continue; }
-                view.desktopCardSurface.DiscardIfMoved(aperture, (view.virtualDesktopStrip?.ActiveFace?.Parent as DesktopTile)?.CloseBounds());
+                var sources = SourcesFor(view).ToArray();
+                if (sources.Length == 0 && windowEnumerator.LastScanComplete)
+                {
+                    candidates.Add(new(view, view.overviewSources, view.cardViewportVersion, bounds, []));
+                    continue;
+                }
+                var selected = DesktopCardGeometry.SelectSources(bounds, view.monitor.Width, view.monitor.Height,
+                    sources, Math.Min(remaining, MaxCardWindowsPerDisplay), order.Sort);
+                if (selected.Length == 0) { view.ClearActiveCard(); continue; }
+                view.desktopCardSurface.DiscardIfMoved(bounds, (view.virtualDesktopStrip?.ActiveFace?.Parent as DesktopTile)?.CloseBounds());
                 candidates.Add(new(view, view.overviewSources, view.cardViewportVersion, bounds, selected));
                 remaining -= selected.Length;
             }
@@ -177,24 +178,30 @@ public partial class MainWindow
 #endif
             if (candidates.Count == 0 && !hasLayouts) return;
             var ids = candidates.SelectMany(c => c.Selected.Select(s => s.Window)).Distinct().ToArray();
-            desktopCardBudget = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
-            var token = desktopCardBudget.Token;
-            var verification = desktopCardVerification = Task.Run(() =>
+            Task<HashSet<WindowActivationTarget>> VerifyAsync()
             {
-                var members = CurrentVirtualDesktop.VerifyCardSources(snapshot.Active, ids);
-#if AMON_PRODUCTION
-                if (hasLayouts)
+                if (!hasLayouts && ids.Length == 0) return Task.FromResult<HashSet<WindowActivationTarget>>([]);
+                desktopCardBudget = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+                var token = desktopCardBudget.Token;
+                return Task.Run(() =>
                 {
-                    try
+                    HashSet<WindowActivationTarget> members = ids.Length == 0 ? [] :
+                        CurrentVirtualDesktop.VerifyCardSources(snapshot.Active, ids);
+#if AMON_PRODUCTION
+                    if (hasLayouts && !token.IsCancellationRequested)
                     {
-                        inventory = DesktopWindowLayouts.Read(snapshot, layouts.Select(l => l.Desktop).ToHashSet(),
-                            WindowStacking.Capture(), token);
+                        try
+                        {
+                            inventory = DesktopWindowLayouts.Read(snapshot, layouts.Select(l => l.Desktop).ToHashSet(),
+                                order.FrontToBack, token);
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested) { inventory = null; }
                     }
-                    catch (OperationCanceledException) when (token.IsCancellationRequested) { inventory = null; }
-                }
 #endif
-                return members;
-            });
+                    return members;
+                });
+            }
+            var verification = desktopCardVerification = VerifyAsync();
             bool StillVisible(HashSet<WindowActivationTarget> verified)
             {
                 if (generation != scatterInteraction.Generation || version != desktopCardVersion) return false;

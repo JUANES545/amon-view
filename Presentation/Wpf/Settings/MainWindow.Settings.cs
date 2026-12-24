@@ -132,26 +132,13 @@ public partial class MainWindow
             if (disablingSwitch) services.DesktopSwitch.SetEnabled(false);
             if (hotkeyChanged) ApplyConfiguredHotkey(candidate);
         } : null);
-        if (applied && desktopsChanged)
+        if (applied && previous.EnableFileDragSwitching && !settings.EnableFileDragSwitching)
         {
-            if (disablingSwitch)
-                desktopHandoff?.Cancel();
-            services.Desktops.Close();
-            CancelCatalogRead();
-            desktopOpening = null;
-            openingLocation = null;
-            desktopScenes = null;
-            overviewDesktop = null;
-            foreach (var view in views)
-            {
-                view.desktopReservationCount = null;
-                view.desktopReservationCreate = services.Desktops.Supports(DesktopCapabilities.Create);
-                view.RenderVirtualDesktopStrip();
-            }
-            if (scatterInteraction.IsOpen && settings.EnableVirtualDesktopStrip && fileDrag is null && appExposeRequest is null)
-                _ = RefreshVirtualDesktopStripAsync(scatterInteraction.Generation);
+            if (fileDrag != null && scatterInteraction.IsOpen) CancelSessionImmediately(reactivatePrevious: false);
+            ResetFileDrag();
         }
-        if (applied && (desktopsChanged || settings.ShowLiveDesktopCardPreviews != previous.ShowLiveDesktopCardPreviews ||
+        if (applied && desktopsChanged) ResetDesktopStrip();
+        if (applied && !desktopsChanged && (settings.ShowLiveDesktopCardPreviews != previous.ShowLiveDesktopCardPreviews ||
             settings.ShowOtherDesktopPreviews != previous.ShowOtherDesktopPreviews ||
             settings.ShowAssignedDesktopWallpapers != previous.ShowAssignedDesktopWallpapers))
         {
@@ -160,8 +147,12 @@ public partial class MainWindow
                 view.virtualDesktopStrip?.DescribePreviewOptions(settings.ShowLiveDesktopCardPreviews, settings.ShowOtherDesktopPreviews);
         }
         if (applied && settings.InteractiveDesktopIcons != previous.InteractiveDesktopIcons)
+        {
             InvalidateDesktopIcons();
-        if (applied && (desktopsChanged || settings.ShowAssignedDesktopWallpapers != previous.ShowAssignedDesktopWallpapers))
+            iconBackdrop = settings.InteractiveDesktopIcons && scatterInteraction.IsOpen && fileDrag == null && appExposeRequest == null;
+            if (iconBackdrop) RefreshDesktopIcons();
+        }
+        if (applied && !desktopsChanged && settings.ShowAssignedDesktopWallpapers != previous.ShowAssignedDesktopWallpapers)
             InvalidateDesktopWallpapers();
         if (applied && settings.InstallUpdatesAutomatically != previous.InstallUpdatesAutomatically)
             ApplyAutomaticUpdatesPreference();

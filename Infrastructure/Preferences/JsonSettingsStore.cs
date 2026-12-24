@@ -44,19 +44,19 @@ namespace WindowScatter
                     using var stream = new FileStream(file, FileAccess.Read);
                     using var reader = new StreamReader(stream);
                     settings = Parse(reader.ReadToEnd(), "Amon View profile");
+#if AMON_PRODUCTION
+                    // Only a seeded file is a preview import. A missing file means a new profile.
+                    if (seed != 0)
+                    {
+                        settings.RunOnStartup = false;
+                        settings.InstallUpdatesAutomatically = false;
+                        settings.InteractiveDesktopIcons = false;
+                        settings.ShowOtherDesktopPreviews = false;
+                    }
+#endif
                 }
             }
-            if (seed != 0)
-            {
-#if AMON_PRODUCTION
-                // Importing an old preview is not permission to register startup or install an update.
-                settings.RunOnStartup = false;
-                settings.InstallUpdatesAutomatically = false;
-                settings.InteractiveDesktopIcons = false;
-                settings.ShowOtherDesktopPreviews = false;
-#endif
-                Write(settings, overwrite: false);
-            }
+            if (seed != 0) Write(settings, overwrite: false);
             return settings;
         }
 #else
@@ -102,11 +102,16 @@ namespace WindowScatter
         private static AppSettings Parse(string json, string path)
         {
             using var document = JsonDocument.Parse(json);
-            var settings = document.RootElement.Deserialize<AppSettings>()
+            var profile = document.RootElement;
+            var settings = profile.Deserialize<AppSettings>()
                 ?? throw new InvalidDataException($"Settings must be a JSON object: {path}");
-            // Existing profiles that omitted Hotkey used the old default.
-            if (!document.RootElement.TryGetProperty(nameof(AppSettings.Hotkey), out _))
-                settings.Hotkey = "Win+W";
+            // Missing fields keep the old behavior. File drag switching was already on.
+            if (!profile.TryGetProperty(nameof(AppSettings.Hotkey), out _)) settings.Hotkey = "Win+W";
+            if (!profile.TryGetProperty(nameof(AppSettings.EnableVirtualDesktopStrip), out _)) settings.EnableVirtualDesktopStrip = false;
+            if (!profile.TryGetProperty(nameof(AppSettings.ShowLiveDesktopCardPreviews), out _)) settings.ShowLiveDesktopCardPreviews = false;
+            if (!profile.TryGetProperty(nameof(AppSettings.ShowOtherDesktopPreviews), out _)) settings.ShowOtherDesktopPreviews = false;
+            if (!profile.TryGetProperty(nameof(AppSettings.ShowAssignedDesktopWallpapers), out _)) settings.ShowAssignedDesktopWallpapers = false;
+            if (!profile.TryGetProperty(nameof(AppSettings.InteractiveDesktopIcons), out _)) settings.InteractiveDesktopIcons = false;
             settings.Validate();
             return settings;
         }

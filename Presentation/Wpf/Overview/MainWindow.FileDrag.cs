@@ -16,6 +16,9 @@ public partial class MainWindow
 
     private static bool IsFileDragButtonDown() => GetAsyncKeyState(VK_LBUTTON) < 0;
 
+    private bool AllowsPrimaryShortcut(bool leftButtonDown) =>
+        !leftButtonDown || drag.IsPressed || settings.EnableFileDragSwitching;
+
     private bool BlocksThumbnailInput => coordinator.fileDrag != null
 #if AMON_PRODUCTION
         || coordinator.Carrying || services.Desktops.PendingAction is DesktopCapabilities.Move or DesktopCapabilities.Reorder
@@ -24,6 +27,7 @@ public partial class MainWindow
 
     private void BeginFileDrag(POINT point)
     {
+        if (!settings.EnableFileDragSwitching) return;
         fileDrag = new OverviewFileDrag();
         fileDragStart = point;
         foreach (var view in views) view.chromeWindow.AllowDrop = true;
@@ -102,7 +106,7 @@ public partial class MainWindow
         else if (old?.Target.Handle == selectedWindowHandle) SelectWindow(IntPtr.Zero);
     }
 
-    private bool FileDragReady => scatterInteraction.IsOpen && chromeWindow.IsVisible && !isClosing &&
+    private bool FileDragReady => settings.EnableFileDragSwitching && scatterInteraction.IsOpen && chromeWindow.IsVisible && !isClosing &&
         !isScatterActive && !AnyAnimating && !animationManager.IsPreviewAnimating && !isTransitioning &&
         !coordinator.movingWindow && !coordinator.drag.IsPressed && !navigationPending && !coordinator.windowClose.HasPending;
 
@@ -132,7 +136,7 @@ public partial class MainWindow
     }
 
     private WindowActivationTarget? ConfirmFileDragHover(OverviewFileDrag.Hover? hover, bool held, WindowActivationTarget? hit) =>
-        coordinator.fileDrag?.Confirm(hover, held, monitor.Handle, hit);
+        settings.EnableFileDragSwitching ? coordinator.fileDrag?.Confirm(hover, held, monitor.Handle, hit) : null;
 
     private void ConfirmFileDrag(OverviewFileDrag state, OverviewFileDrag.Hover? atShortcut, bool heldAtShortcut)
     {
@@ -168,7 +172,7 @@ public partial class MainWindow
         if (target is { } eligible)
             windowActivation.CloseOverviewAndActivate(eligible, restore: false, wasMaximized: false,
                 scatterInteraction.Surfaces, HideAllViews,
-                () => IsFileDragButtonDown() && IsEligibleFileDragWindow(eligible));
+                () => settings.EnableFileDragSwitching && IsFileDragButtonDown() && IsEligibleFileDragWindow(eligible));
         else
             HideAllViews();
         QueueOverviewCleanup();
@@ -176,6 +180,7 @@ public partial class MainWindow
 
     private void ResetFileDrag()
     {
+        ++fileDragObservation;
         if (fileDrag is not { } state) return;
         fileDragReleaseCheck?.Stop();
         state.Cancel();
