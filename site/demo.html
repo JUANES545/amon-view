@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>Amon View · Interactive Windows 11 overview demo</title>
+  <meta name="description" content="Search sample windows, move them across displays and virtual desktops, or try App Exposé and Settings. No installation or desktop access.">
+  <link rel="canonical" href="https://juanes545.github.io/amon-view/demo.html">
+  <link rel="icon" href="assets/amon.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="model.js"></script>
+  <script defer src="ui.js"></script>
+  <script defer src="panels.js"></script>
+  <script defer src="input.js"></script>
+</head>
+<body>
+  <div id="backdrop" aria-hidden="true"></div>
+  <div id="shell" data-ui>
+    <header id="bar"><h1><a href="./">Amon View</a></h1></header>
+    <main id="workspace" tabindex="-1">
+      <div class="scene">
+        <h2>Try Amon View</h2>
+        <p>Explore virtual desktops, search sample windows and try App Exposé. This demo needs JavaScript.</p>
+        <a href="./">Amon View for Windows</a>
+        <a href="es/" lang="es">Amon View en español</a>
+        <a href="https://github.com/JUANES545/amon-view/blob/main/docs/guide.md#video-demos">Watch the video demos</a>
+      </div>
+    </main>
+    <div id="feedback" role="status" aria-live="polite" aria-atomic="true"></div>
+    <footer id="dock"></footer>
+  </div>
+  <dialog id="panel" aria-label="Amon View" aria-labelledby="dialogTitle"></dialog>
+  <div id="peek" hidden></div>
+  <div id="ghost" aria-hidden="true" hidden></div>
+</body>
+</html>
