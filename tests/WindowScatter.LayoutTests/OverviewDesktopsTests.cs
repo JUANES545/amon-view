@@ -508,7 +508,6 @@ public class OverviewDesktopsTests
         source.Right++;
         Assert.Null(DesktopCardGeometry.Project(source, 1920, 1080, 144, 81));
         Assert.Null(DesktopCardGeometry.Project(new() { Right = 1, Bottom = 1 }, 1920, 1080, 144, 81));
-        Assert.False(new AppSettings().ShowLiveDesktopCardPreviews);
     }
 
     [Theory]
@@ -837,7 +836,6 @@ public class OverviewDesktopsTests
     [Fact]
     public async Task ReadOnlyProviderShowsAListButDoesNotDispatchActions()
     {
-        Assert.False(new AppSettings().EnableVirtualDesktopStrip);
         var provider = new TestProvider { Capabilities = DesktopCapabilities.List };
         var state = new OverviewDesktopState(provider);
         await state.OpenAsync();

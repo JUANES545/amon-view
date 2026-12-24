@@ -18,7 +18,9 @@ public sealed class PersonalPreferencesTests : IDisposable
         File.WriteAllText(Stable, """{"RunOnStartup":true,"InstallUpdatesAutomatically":true}""", Encoding.Unicode);
         byte[] source = File.ReadAllBytes(Stable);
         var settings = Store.Load();
-        var expected = new AppSettings { Hotkey = "Win+W", RunOnStartup = true, InstallUpdatesAutomatically = true };
+        var expected = new AppSettings { Hotkey = "Win+W", RunOnStartup = true, InstallUpdatesAutomatically = true,
+            EnableVirtualDesktopStrip = false, ShowLiveDesktopCardPreviews = false, ShowOtherDesktopPreviews = false,
+            ShowAssignedDesktopWallpapers = false, InteractiveDesktopIcons = false };
         var options = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
         Assert.Equal(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(expected, options)), File.ReadAllBytes(Preview));
         using (File.Open(Stable, FileMode.Open, FileAccess.Read, FileShare.None))

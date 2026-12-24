@@ -152,8 +152,8 @@ internal sealed class DesktopRailButton : RailActionButton
     internal void DescribeSource()
     {
         string source = HighContrast ? "Preview unavailable" : PreviewEnabled == false ?
-            IsCurrent ? "Show current desktop previews in Settings > Experimental" :
-            "Show windows from other desktops in Settings > Experimental" :
+            IsCurrent ? "Show current desktop windows in Settings > Desktop" :
+            "Show windows from other desktops in Settings > Desktop" :
             Verified ? verifiedEmpty ? "Verified empty desktop" : "Live preview" :
             PreviewEnabled == true ? "Window previews unavailable" :
             wallpaper != null ? "Assigned wallpaper" : "Preview unavailable";

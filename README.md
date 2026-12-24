@@ -8,7 +8,7 @@ Click a live preview to switch windows across displays, or search by title or ap
 
 https://github.com/user-attachments/assets/921e34de-2276-4876-96b6-aa3c289070e3
 
-*68-second illustrated tour · Original music · Experimental features start at 0:32.*
+*68-second illustrated tour · Original music · Desktop features start at 0:32.*
 
 ## Try Overview
 
@@ -18,6 +18,6 @@ https://github.com/user-attachments/assets/921e34de-2276-4876-96b6-aa3c289070e3
 2. On 1.2.19, go to **Settings → Shortcuts**, click the key next to **Overview shortcut** and press **Win+W**.
 3. With two windows open, press your shortcut or right-click the tray icon and choose **Open overview**. Use the arrow keys to select a preview, then press <kbd>Enter</kbd> to switch or <kbd>Esc</kbd> to go back.
 
-[User guide](docs/guide.md) · [More demos](docs/guide.md#video-demos) · [Upgrading](docs/guide.md#upgrade-instructions) · [Support and contributions](CONTRIBUTING.md)
+[User guide](docs/guide.md) · [Desktop settings](docs/guide.md#desktop-settings) · [More demos](docs/guide.md#video-demos) · [Upgrading](docs/guide.md#upgrade-instructions) · [Support and contributions](CONTRIBUTING.md)
 
 [MIT license](LICENSE) · Based on [miguelo96/WindowScatter](https://github.com/miguelo96/WindowScatter) via [RuoChen5251/WindowScatter](https://github.com/RuoChen5251/WindowScatter).

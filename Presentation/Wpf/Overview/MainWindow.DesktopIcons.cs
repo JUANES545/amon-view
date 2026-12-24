@@ -47,8 +47,8 @@ public partial class MainWindow
         chromeWindow.DpiChanged += (_, _) => coordinator.InvalidateDesktopIcons();
         chromeWindow.PreviewMouseDown += (_, e) =>
         {
-            if (!coordinator.iconBackdrop) return;
             if (e.ChangedButton == MouseButton.Left) coordinator.swallowIconUp = false;
+            if (!coordinator.iconBackdrop) return;
             if (e.ChangedButton != MouseButton.Left || !ReferenceEquals(e.OriginalSource, ScatterCanvas))
             {
                 coordinator.iconCommand?.Cancel();
@@ -149,7 +149,8 @@ public partial class MainWindow
                 Trace.TraceWarning($"Explorer desktop unavailable: {error.GetType().Name} (0x{error.HResult:X8}).");
                 result = null;
             }
-            if (generation != scatterInteraction.Generation || !scatterInteraction.IsOpen || isClosing) return;
+            if (generation != scatterInteraction.Generation || !scatterInteraction.IsOpen || isClosing ||
+                !settings.InteractiveDesktopIcons) return;
             if (request is { Destination: null } && result != null)
             {
                 CancelSessionImmediately(reactivatePrevious: false);

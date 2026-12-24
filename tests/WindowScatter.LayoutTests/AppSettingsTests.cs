@@ -5,12 +5,16 @@ using Xunit;
 public sealed class AppSettingsTests : IDisposable
 {
     [Fact]
-    public void VirtualDesktopStripDefaultsOffAndIgnoresTheRetiredSwitchingPreference()
+    public void OlderProfilesKeepMissingDesktopOptionsOffAndIgnoreTheRetiredSwitchingPreference()
     {
-        Assert.False(new AppSettings().EnableVirtualDesktopStrip);
         Put(Current, """{"EnableAdjacentDesktopSwitch":true}""");
         var settings = Store.Load();
         Assert.False(settings.EnableVirtualDesktopStrip);
+        Assert.False(settings.ShowLiveDesktopCardPreviews);
+        Assert.False(settings.ShowOtherDesktopPreviews);
+        Assert.False(settings.ShowAssignedDesktopWallpapers);
+        Assert.False(settings.InteractiveDesktopIcons);
+        Assert.True(settings.EnableFileDragSwitching);
 
         var preferences = new PreferencesService(settings, Store.Save);
         var candidate = settings.Copy();
@@ -22,6 +26,40 @@ public sealed class AppSettingsTests : IDisposable
         reopened.EnableVirtualDesktopStrip = false;
         Assert.True(preferences.TryApply(reopened, () => { }, () => { }, error => throw error));
         Assert.False(Store.Load().EnableVirtualDesktopStrip);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FailedDesktopChangeRestoresSavedChoicesAndDoesNotResetTheShortcut(bool failSave)
+    {
+        var settings = Store.Load();
+        settings.Hotkey = "F13";
+        settings.ShowOtherDesktopPreviews = false;
+        Store.Save(settings);
+        var before = File.ReadAllBytes(Current);
+        var candidate = settings.Copy();
+        candidate.EnableVirtualDesktopStrip = false;
+        candidate.ShowLiveDesktopCardPreviews = false;
+        candidate.ShowOtherDesktopPreviews = true;
+        candidate.ShowAssignedDesktopWallpapers = false;
+        candidate.InteractiveDesktopIcons = false;
+        candidate.EnableFileDragSwitching = false;
+        var service = new PreferencesService(settings, value =>
+        {
+            if (failSave) throw new IOException("Cannot save");
+            Store.Save(value);
+        });
+        bool enabled = true;
+        Assert.False(service.TryApply(candidate, () => throw new IOException("Cannot apply"),
+            () => enabled = settings.EnableVirtualDesktopStrip, error => Assert.IsType<IOException>(error),
+            () => enabled = false));
+        Assert.True(enabled);
+        Assert.Equal(before, File.ReadAllBytes(Current));
+        Assert.Equal(JsonSerializer.Serialize(Store.Load()), JsonSerializer.Serialize(settings));
+        Assert.Equal("F13", settings.Hotkey);
+        Assert.True(settings.EnableFileDragSwitching);
+        Assert.False(settings.ShowOtherDesktopPreviews);
     }
 
     [Fact]
@@ -98,6 +136,10 @@ public sealed class AppSettingsTests : IDisposable
         Assert.Equal(0.63, settings.AnimationSpeed);
         Assert.True(settings.RunOnStartup);
         Assert.Equal("legacy", settings.Renderer);
+        Assert.False(settings.EnableVirtualDesktopStrip);
+        Assert.False(settings.ShowOtherDesktopPreviews);
+        Assert.False(settings.InteractiveDesktopIcons);
+        Assert.True(settings.EnableFileDragSwitching);
         Assert.Equal("White", settings.SelectionBorderColor);
         Assert.Equal("Standard", settings.ThumbnailSize);
         Assert.Equal(160d / 255 * 100, settings.BackgroundDimming);

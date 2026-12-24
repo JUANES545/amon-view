@@ -568,13 +568,13 @@ public sealed class SettingsPresentationTests
             {
                 window.FontSize = font;
                 var tabs = Logical(window).OfType<TabControl>().Single();
-                Assert.Equal(new[] { "General", "Shortcuts", "Hot corners", "Updates & About", "Experimental" },
+                Assert.Equal(new[] { "General", "Shortcuts", "Hot corners", "Updates & About", "Desktop" },
                     tabs.Items.Cast<TabItem>().Select(t => t.Header));
                 var content = (UIElement)window.Content;
                 window.Content = null;
                 var root = new Border { Background = window.Background, Child = content };
                 window.Content = root;
-                for (int index = 0; index < 4; index++)
+                for (int index = 0; index < tabs.Items.Count; index++)
                 {
                     tabs.SelectedIndex = index;
                     Layout(root, width, height - 40);
@@ -602,7 +602,7 @@ public sealed class SettingsPresentationTests
                             scroll.ScrollToTop();
                             root.UpdateLayout();
                         }
-                        else Assert.Equal(0, scroll.ScrollableHeight);
+                        else if (index != 4) Assert.Equal(0, scroll.ScrollableHeight);
                     }
                     foreach (var label in panel.Children.OfType<Grid>().Select(r => (Label)r.Children[0]))
                         Assert.Same(((Grid)label.Parent).Children[1], label.Target);
@@ -771,6 +771,17 @@ public sealed class SettingsPresentationTests
                 Assert.Contains(NamedButton(window, "Reset settings"), Logical(results).OfType<Button>());
                 Assert.Equal(2, tabs.SelectedIndex);
                 Assert.False(window.HandleSearchKey(Key.Enter, ModifierKeys.None));
+
+                field.Text = "Explorer file drag";
+                Layout(root, 360, 340);
+                var files = Assert.Single(Logical(results).OfType<CheckBox>());
+                var peer = UIElementAutomationPeer.CreatePeerForElement(files)!;
+                Assert.Equal("Switch windows during a file drag", peer.GetName());
+                Assert.NotNull(peer.GetPattern(PatternInterface.Toggle));
+                Assert.Contains("destination app", peer.GetHelpText());
+                field.Text = "desktop icons";
+                Assert.Contains(Logical(results).OfType<TextBlock>(), text =>
+                    text.Visibility == Visibility.Visible && text.Text.Contains("moves it on your Windows desktop"));
 
                 field.Text = "update";
                 Assert.Contains(updates.ActionRow, Logical(results));

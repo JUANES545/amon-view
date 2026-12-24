@@ -12,10 +12,37 @@ public sealed class ProductionPreferencesTests : IDisposable
     private JsonSettingsStore Store => new(root.FullName);
 
     [Fact]
+    public void FreshDesktopDefaultsPersistButExplicitOptOutsSurviveRestart()
+    {
+        var settings = Store.Load();
+        Assert.True(settings.EnableVirtualDesktopStrip && settings.ShowLiveDesktopCardPreviews &&
+            settings.ShowOtherDesktopPreviews && settings.ShowAssignedDesktopWallpapers &&
+            settings.InteractiveDesktopIcons && settings.EnableFileDragSwitching);
+        var reopened = Store.Load();
+        Assert.Equal(JsonSerializer.Serialize(settings), JsonSerializer.Serialize(reopened));
+        reopened.Hotkey = "F13";
+        reopened.EnableVirtualDesktopStrip = false;
+        reopened.ShowLiveDesktopCardPreviews = false;
+        reopened.ShowAssignedDesktopWallpapers = false;
+        reopened.InteractiveDesktopIcons = false;
+        reopened.EnableFileDragSwitching = false;
+        Store.Save(reopened);
+        var bytes = File.ReadAllBytes(Canonical);
+        var restored = Store.Load();
+        Assert.Equal(JsonSerializer.Serialize(reopened), JsonSerializer.Serialize(restored));
+        Assert.True(restored.ShowOtherDesktopPreviews);
+        Assert.Equal(bytes, File.ReadAllBytes(Canonical));
+    }
+
+    [Fact]
     public void ReadOnlySessionNeverSeedsMigratesOrOverwritesTheProfile()
     {
         var readOnly = new JsonSettingsStore(root.FullName, readOnly: true);
-        Assert.Equal("Win+W", readOnly.Load().Hotkey);
+        var defaults = readOnly.Load().ForAdministratorSession();
+        Assert.Equal("Win+W", defaults.Hotkey);
+        Assert.False(defaults.EnableVirtualDesktopStrip || defaults.ShowLiveDesktopCardPreviews ||
+            defaults.ShowOtherDesktopPreviews || defaults.ShowAssignedDesktopWallpapers ||
+            defaults.InteractiveDesktopIcons || defaults.EnableFileDragSwitching);
         Assert.False(Directory.Exists(Path.GetDirectoryName(Canonical)));
         Directory.CreateDirectory(Path.GetDirectoryName(Old)!);
         File.WriteAllText(Old, """{"Hotkey":"Ctrl+F12"}""");
@@ -23,9 +50,12 @@ public sealed class ProductionPreferencesTests : IDisposable
         Assert.False(File.Exists(Canonical));
         File.WriteAllText(Canonical, """{"Hotkey":"F13","InteractiveDesktopIcons":true}""");
         byte[] before = File.ReadAllBytes(Canonical);
-        var settings = readOnly.Load();
+        var saved = readOnly.Load();
+        var settings = saved.ForAdministratorSession();
         Assert.Equal("F13", settings.Hotkey);
-        settings.InteractiveDesktopIcons = false;
+        Assert.True(saved.InteractiveDesktopIcons);
+        Assert.False(settings.InteractiveDesktopIcons);
+        Assert.False(settings.EnableFileDragSwitching);
         Assert.Throws<UnauthorizedAccessException>(() => readOnly.Save(settings));
         Assert.Equal(before, File.ReadAllBytes(Canonical));
     }
@@ -41,7 +71,9 @@ public sealed class ProductionPreferencesTests : IDisposable
         Assert.True(updated.EnableVirtualDesktopStrip);
         Assert.True(updated.ShowLiveDesktopCardPreviews);
         Assert.False(updated.ShowOtherDesktopPreviews);
+        Assert.False(updated.ShowAssignedDesktopWallpapers);
         Assert.False(updated.InteractiveDesktopIcons);
+        Assert.True(updated.EnableFileDragSwitching);
         Assert.Equal(original, File.ReadAllBytes(Canonical));
         updated.InteractiveDesktopIcons = true;
         updated.ShowOtherDesktopPreviews = true;
@@ -74,13 +106,19 @@ public sealed class ProductionPreferencesTests : IDisposable
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Old)!);
         File.WriteAllText(Old, JsonSerializer.Serialize(new { Hotkey = hotkey, RunOnStartup = true,
-            InstallUpdatesAutomatically = true, InteractiveDesktopIcons = true }), Encoding.Unicode);
+            InstallUpdatesAutomatically = true, InteractiveDesktopIcons = true, ShowOtherDesktopPreviews = true,
+            EnableVirtualDesktopStrip = true, EnableFileDragSwitching = false }), Encoding.Unicode);
         byte[] before = File.ReadAllBytes(Old);
         var imported = Store.Load();
         Assert.Equal(hotkey, imported.Hotkey);
         Assert.False(imported.RunOnStartup);
         Assert.False(imported.InstallUpdatesAutomatically);
         Assert.False(imported.InteractiveDesktopIcons);
+        Assert.False(imported.ShowOtherDesktopPreviews);
+        Assert.False(imported.ShowLiveDesktopCardPreviews);
+        Assert.False(imported.ShowAssignedDesktopWallpapers);
+        Assert.True(imported.EnableVirtualDesktopStrip);
+        Assert.False(imported.EnableFileDragSwitching);
         Assert.Equal(before, File.ReadAllBytes(Old));
         File.WriteAllText(Old, "{");
         Assert.Equal(imported.Hotkey, Store.Load().Hotkey);
