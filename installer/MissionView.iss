@@ -99,7 +99,7 @@ begin
         Result := '';
     end;
     2: Result := 'Amon View requires its fixed local Program Files directory.';
-    3: Result := 'Setup requires a clean installation or a verified machine installation of Amon View 1.2.2, 1.2.14, 1.2.17 or 1.2.18. Leave unregistered folders in place.';
+    3: Result := 'Setup requires a clean installation or a verified machine installation of Amon View 1.2.2, 1.2.14, 1.2.17 or 1.2.18. For 1.2.19, uninstall that version in Windows Settings > Apps > Installed apps first. Leave unregistered folders in place.';
     4: Result := 'Setup found an unsafe path, link or permission. Do not change permissions to continue.';
     5: Result := 'The files or uninstall records do not match the registered version. Setup left them in place.';
     6: Result := 'Quit Amon View from the tray in all Windows sessions and close any programs using its files. Then try again.';

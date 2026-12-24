@@ -85,8 +85,8 @@ function fakeGitHub() {
       },
       repos: {
         getReleaseByTag: async () => state.release ? { data: state.release } : notFound(),
-        createRelease: async ({ name }) => {
-          state.release = { id: 1, draft: true, name };
+        createRelease: async ({ name, body }) => {
+          state.release = { id: 1, draft: true, name, body };
           return { data: state.release };
         },
         listReleaseAssets: () => {},
@@ -118,6 +118,8 @@ test('publishes only after verification, then reruns without replacing published
     const api = fakeGitHub();
     await publish(api, plan, local.directory);
     assert.equal(api.state.release.name, 'Amon View 0.2.0');
+    assert.ok(api.state.release.body.includes(expectedAssets(plan.version)[1]));
+    assert.ok(api.state.release.body.includes(`/blob/${plan.sha}/docs/guide.md#upgrade-instructions`));
     assert.equal(api.state.publications, 1);
     assert.equal(api.state.uploads, 4);
     await publish(api, plan, local.directory);

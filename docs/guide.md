@@ -6,12 +6,12 @@
 
 ## Install or update
 
-Use Windows 11 x64, version 24H2 (build 26100) or later. Download `MissionView-1.2.19-Setup.exe` and `SHA256SUMS.txt` from the [1.2.19 release](https://github.com/JUANES545/amon-view/releases/tag/v1.2.19). The unsigned installer includes the .NET desktop runtime and installs Amon View for all users. Use the same installer for standard and administrator sessions.
+Use Windows 11 x64, version 24H2 (build 26100) or later. Download `MissionView-1.2.20-Setup.exe` and `SHA256SUMS.txt` from the [1.2.20 release](https://github.com/JUANES545/amon-view/releases/tag/v1.2.20). The unsigned installer includes the .NET desktop runtime and installs Amon View for all users. Use the same installer for standard and administrator sessions.
 
 Before running Setup, open PowerShell in your download folder:
 
 ```powershell
-Get-FileHash .\MissionView-1.2.19-Setup.exe -Algorithm SHA256
+Get-FileHash .\MissionView-1.2.20-Setup.exe -Algorithm SHA256
 ```
 
 Compare the hash with the **Setup.exe** entry in `SHA256SUMS.txt`. If they differ, do not run the installer. For a first installation, run Setup, then open **Amon View** from Start. Setup does not launch the app.
@@ -21,9 +21,10 @@ Compare the hash with the **Setup.exe** entry in `SHA256SUMS.txt`. If they diffe
 Updates are manual. This build does not contact the old update feed, download an installer, or launch one, even if an earlier profile enabled automatic updates.
 
 1. Right-click the tray icon and choose **Quit** in all Windows sessions. Closing Settings isn't enough.
-2. **Keep the Program Files installation**, including 1.2.18. If you have an older per-user installation (including 1.2.0 or 1.2.15), remove only that copy in **Windows Settings → Apps → Installed apps**. This removes its files and Start shortcut, not `%LOCALAPPDATA%\MissionView\settings.json`. Setup stops if the old per-user registration remains. Each Windows user manages their own old copy.
-3. Run Setup. It accepts a clean destination or a verified machine installation of 1.2.18, 1.2.17, 1.2.14 or 1.2.2. It preserves the verified 1.2.18 shortcut and replaces older shared shortcuts with **Amon View**. If verification fails, don't delete files or change permissions.
-4. Open **Amon View** from Start. Check **Updates & About → v1.2.19**. If you previously enabled **Start with Windows**, choose **General → Restore sign-in startup** if offered. Confirm to replace the exact old default sign-in command or restore a missing entry. Windows will open Amon View in standard mode. Other commands stay untouched.
+2. **From 1.2.19:** uninstall Amon View via **Windows Settings → Apps → Installed apps** before running Setup. Version 1.2.20 cannot verify 1.2.19 for an in-place upgrade. Windows removes the application for all users. Keep `%LOCALAPPDATA%\MissionView\settings.json` and `desktop-labels.sqlite` for your preferences and desktop names.
+3. **From 1.2.18, 1.2.17, 1.2.14 or 1.2.2:** keep the Program Files installation. Setup verifies it before upgrading in place. If you also have an older per-user copy, remove only that copy through **Installed apps**. Each user must remove their own per-user copy.
+4. Run Setup. If verification fails or an unregistered folder remains, stop. Don't delete files or change permissions. Open **Amon View** from Start and check **Updates & About → v1.2.20**.
+5. If you previously enabled **Start with Windows**, choose **General → Restore sign-in startup** if offered. Confirm to replace the exact old default sign-in command or restore a missing entry. Windows will open Amon View in standard mode. Other commands stay untouched.
 
 Updating keeps your saved shortcuts, including `F13`. To change them, see [Keyboard controls](#keyboard-controls).
 
@@ -50,9 +51,7 @@ Closing sends a normal request once per window per overview session. The app dec
 
 ## Keyboard controls
 
-New profiles and **Reset settings** on `main` use `Win+W` for Overview and `Win+Shift+W` for App Exposé. Choose **Settings → Shortcuts → Use Win+W** to restore the default shortcut without resetting other preferences. While Amon View runs, `Win+W` opens Overview instead of Widgets.
-
-**Version 1.2.19** defaults to `F13` and `Shift+F13`. To use the shortcuts in the trailer, open **Settings → Shortcuts**, click the current key next to **Overview shortcut** and press `Win+W`.
+New profiles and **Reset settings** use `Win+W` for Overview and `Win+Shift+W` for App Exposé. Choose **Settings → Shortcuts → Use Win+W** to restore the default shortcut without resetting other preferences. While Amon View runs, `Win+W` opens Overview instead of Widgets.
 
 | Key | Action |
 | --- | --- |
@@ -90,11 +89,9 @@ In PerfView, open `shortcut.nettrace` → **Events** and filter for `AmonView-Sh
 
 ## Desktop settings
 
-In the current source build, open **Settings → Desktop** to turn each feature on or off. New standard profiles and **Reset settings** start with all six options on. Updates preserve saved choices. Older profiles keep missing desktop options off, except file drag switching, which was already on. Importing a preview profile leaves interactive icons and other desktops' window previews off.
+Open **Settings → Desktop** to turn each feature on or off. New standard profiles and **Reset settings** start with all six options on. Updates preserve saved choices. Older profiles keep missing desktop options off, except file drag switching, which was already on. Importing a preview profile leaves interactive icons and other desktops' window previews off.
 
 **Before sharing your screen**, turn off **Show windows from other desktops** if you want to keep those windows private. Dragging an interactive icon changes its position on your Windows desktop.
-
-**Version 1.2.19** predates the Desktop tab. Its strip, previews, card backgrounds and interactive icons start off. File drag switching has no separate switch in that release.
 
 ### Interactive desktop icons
 
