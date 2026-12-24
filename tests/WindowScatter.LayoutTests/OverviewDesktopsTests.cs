@@ -451,6 +451,27 @@ public class OverviewDesktopsTests
     }
 
     [Fact]
+    public void DesktopCardsShareOneStackingReadWithinARefreshOnly()
+    {
+        int captures = 0;
+        List<IntPtr> Capture() => ++captures == 1 ? [2, 1] : [1, 2];
+        var order = new WindowStacking.CardOrder(Capture);
+        var a = new WindowInfo { Handle = 1, Identity = new(1, 4, 5), OriginalRect = new() { Right = 1000, Bottom = 500 } };
+        var b = new WindowInfo { Handle = 2, Identity = new(2, 4, 5), OriginalRect = a.OriginalRect };
+        var bounds = new PhysicalWindowRect { Right = 192, Bottom = 108 };
+        Assert.Empty(DesktopCardGeometry.SelectSources(null, 1920, 1080, [a, b], 6, order.Sort));
+        Assert.Single(DesktopCardGeometry.SelectSources(bounds, 1920, 1080, [a], 6, order.Sort));
+        Assert.Equal(0, captures);
+        Assert.Equal(b.Identity, Assert.Single(DesktopCardGeometry.SelectSources(bounds, 1920, 1080, [a, b], 1, order.Sort)).Window);
+        Assert.Equal(new IntPtr[] { 2, 1 }, order.FrontToBack);
+        Assert.Equal(1, captures);
+        var next = new WindowStacking.CardOrder(Capture);
+        Assert.Equal(new IntPtr[] { 1, 2 }, next.FrontToBack);
+        Assert.Equal(a.Identity, Assert.Single(DesktopCardGeometry.SelectSources(bounds, 1920, 1080, [a, b], 1, next.Sort)).Window);
+        Assert.Equal(2, captures);
+    }
+
+    [Fact]
     public void ClippedAndUnusableCardsRequireNoStackingReadAndDoNotSpendDisplayBudget()
     {
         var aperture = DesktopCardGeometry.PixelBounds(-99.8, 10.1, 100.9, 111.9);

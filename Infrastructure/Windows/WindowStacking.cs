@@ -7,6 +7,16 @@ namespace WindowScatter
         internal static IReadOnlyList<IntPtr> ForOverview(IEnumerable<List<WindowInfo>> groups, Func<List<IntPtr>> capture) =>
             groups.Any(windows => windows.Any(w => !w.WasMinimized)) ? capture() : [];
 
+        // One refresh, not a cache across desktop or window changes.
+        internal sealed class CardOrder(Func<List<IntPtr>>? capture = null)
+        {
+            private IReadOnlyList<IntPtr>? order;
+            private Dictionary<IntPtr, int>? rank;
+            internal IReadOnlyList<IntPtr> FrontToBack => order ??= (capture ?? Capture)();
+            internal IEnumerable<WindowInfo> Sort(WindowInfo[] windows) =>
+                BackToFront(windows, w => w.Handle, rank ??= Rank(FrontToBack));
+        }
+
         public static List<IntPtr> Capture()
         {
 #if RUST_HYBRID_UI
