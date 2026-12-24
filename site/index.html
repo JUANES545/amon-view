@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10171c">
+  <title>Amon View · Window switcher and virtual desktops for Windows 11</title>
+  <meta name="description" content="Find open windows across monitors, switch apps with live previews and move windows between virtual desktops. Try Amon View in your browser or download it for Windows 11.">
+  <link rel="canonical" href="https://juanes545.github.io/amon-view/">
+  <link rel="alternate" hreflang="en" href="https://juanes545.github.io/amon-view/">
+  <link rel="alternate" hreflang="es" href="https://juanes545.github.io/amon-view/es/">
+  <link rel="alternate" hreflang="x-default" href="https://juanes545.github.io/amon-view/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Amon View">
+  <meta property="og:url" content="https://juanes545.github.io/amon-view/">
+  <meta property="og:title" content="Amon View · One shortcut. Every window.">
+  <meta property="og:description" content="See your windows across displays and virtual desktops. Try the interactive Windows 11 demo.">
+  <meta property="og:image" content="https://juanes545.github.io/amon-view/assets/overview.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Amon View with three sample windows over a mountain lake at sunset">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://juanes545.github.io/amon-view/assets/overview.jpg">
+  <link rel="icon" href="assets/amon.png">
+  <link rel="stylesheet" href="home.css">
+  <script defer src="examples.js"></script>
+  <script defer src="home.js"></script>
+  <script type="application/ld+json">
+  {
+    "@context":"https://schema.org",
+    "@type":"SoftwareApplication",
+    "@id":"https://juanes545.github.io/amon-view/#app",
+    "name":"Amon View",
+    "url":"https://juanes545.github.io/amon-view/",
+    "description":"Open-source window switcher for Windows 11 with multi-monitor previews, search, virtual desktops and App Exposé.",
+    "applicationCategory":"UtilitiesApplication",
+    "operatingSystem":"Windows 11 x64 24H2 or later",
+    "softwareVersion":"1.2.20",
+    "downloadUrl":"https://github.com/JUANES545/amon-view/releases/download/v1.2.20/MissionView-1.2.20-Setup.exe",
+    "image":"https://juanes545.github.io/amon-view/assets/overview.jpg",
+    "license":"https://github.com/JUANES545/amon-view/blob/main/LICENSE",
+    "offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},
+    "featureList":["Window search","Multi-monitor overview","Virtual desktop management","App Exposé","Custom keyboard shortcuts","Hot corners"]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="sky">
+    <img class="landscape" src="assets/view0.webp" alt="" width="1800" height="1000" fetchpriority="high">
+    <header class="wrap">
+      <a class="brand" href="./"><img src="assets/amon.png" width="40" height="40" alt="">Amon View</a>
+      <nav aria-label="Product">
+        <a href="demo.html">Live demo</a>
+        <a href="demo.html#settings">Settings</a>
+        <a href="https://github.com/JUANES545/amon-view/blob/main/docs/guide.md">Guide</a>
+      </nav>
+      <div class="actions">
+        <a href="es/" lang="es" hreflang="es" aria-label="Español">ES</a>
+        <a href="es/#download" lang="es" hreflang="es" aria-label="Español">ES</a>
+        <a class="button" href="#download">Download</a>
+      </div>
+    </header>
+    <main id="main" class="wrap">
+      <div class="intro">
+        <h1>One shortcut.<br>Every window.</h1>
+        <p>Press <kbd>Win</kbd> + <kbd>W</kbd> to see windows across monitors. Search by title or app, then click to switch.</p>
+        <div class="actions">
+          <a class="button primary" aria-describedby="requirements" href="https://github.com/JUANES545/amon-view/releases/download/v1.2.20/MissionView-1.2.20-Setup.exe">Download for Windows <span aria-hidden="true">↓</span></a>
+          <a class="plain" data-demo href="demo.html">Try the demo <span aria-hidden="true">↗</span></a>
+        </div>
+        <small id="requirements">Windows 11 x64 24H2+ · 1.2.20 · <a href="https://github.com/JUANES545/amon-view/blob/main/docs/guide.md#install-or-update">Verify the unsigned installer</a></small>
+      </div>
+      <section class="stage" data-ui aria-label="Interactive window preview">
+        <div class="desktops" role="group" aria-label="Switch sample desktop">
+          <a href="demo.html?desk=d1" data-desk="d1"><img src="assets/view1.webp" alt="" width="1080" height="600">Travel</a>
+          <a href="demo.html?desk=d2" data-desk="d2" aria-current="true"><img src="assets/view0.webp" alt="" width="1800" height="1000">Studio</a>
+          <a href="demo.html?desk=d3" data-desk="d3"><img src="assets/view2.webp" alt="" width="1080" height="600">Personal</a>
+        </div>
+        <div class="windows" aria-live="polite">
+          <a href="demo.html?desk=d2&amp;app=journal3#window"><img src="assets/journal3.webp" width="1200" height="680" alt=""><span>Alpine lakes</span></a>
+          <a href="demo.html?desk=d2&amp;app=posters#window"><img src="assets/posters.webp" width="1200" height="680" alt=""><span>Studio North</span></a>
+          <a href="demo.html?desk=d2&amp;app=music#window"><img src="assets/music.webp" width="1200" height="680" alt=""><span>Afterglow</span></a>
+        </div>
+        <p>Choose a desktop or open a sample window.</p>
+      </section>
+    </main>
+  </div>
+  <section class="wrap explore" aria-labelledby="explore-title">
+    <div>
+      <h2 id="explore-title">Try it before you install.</h2>
+      <p>Explore two displays and three virtual desktops in your browser. The demo uses sample windows and never sees your desktop.</p>
+      <noscript>For a tour without JavaScript, <a href="https://github.com/JUANES545/amon-view/blob/main/docs/guide.md#video-demos">watch the video demos</a>.</noscript>
+    </div>
+    <nav aria-label="Try a feature">
+      <a href="demo.html#search">Search for a window <span aria-hidden="true">↗</span></a>
+      <a href="demo.html#move">Move a window to another desktop <span aria-hidden="true">↗</span></a>
+      <a href="demo.html#expose">See one app in App Exposé <span aria-hidden="true">↗</span></a>
+      <a href="demo.html#settings">Customize shortcuts and hot corners <span aria-hidden="true">↗</span></a>
+    </nav>
+  </section>
+  <section id="download" aria-labelledby="download-title">
+    <div class="wrap install">
+      <div>
+        <h2 id="download-title">Amon View for Windows</h2>
+        <p>Free and open source. Windows 11 x64, 24H2 or later.</p>
+        <a class="button primary" href="https://github.com/JUANES545/amon-view/releases/download/v1.2.20/MissionView-1.2.20-Setup.exe">Download 1.2.20 <span aria-hidden="true">↓</span></a>
+      </div>
+      <div>
+        <h3>Before you install</h3>
+        <p>The installer is unsigned. <a href="https://github.com/JUANES545/amon-view/releases/tag/v1.2.20">Check its SHA-256</a> before running it. Open Amon View from Start after installation.</p>
+        <p>Updating? Quit from the tray first. For 1.2.19, uninstall through Windows Settings and keep your profile. <a href="https://github.com/JUANES545/amon-view/blob/main/docs/guide.md#upgrade-instructions">Upgrade instructions</a></p>
+        <p>Moving windows between virtual desktops and reordering desktops require <a href="https://github.com/JUANES545/amon-view/blob/main/docs/guide.md#virtual-desktop-strip">Windows build 26200.9711</a>.</p>
+      </div>
+    </div>
+  </section>
+  <footer class="wrap">
+    <a class="brand" href="./"><img src="assets/amon.png" width="32" height="32" alt="">Amon View</a>
+    <a href="https://github.com/JUANES545/amon-view">GitHub</a>
+    <a href="https://github.com/JUANES545/amon-view/blob/main/CONTRIBUTING.md">Support</a>
+    <a href="https://github.com/JUANES545/amon-view/blob/main/LICENSE">MIT license</a>
+  </footer>
+</body>
+</html>

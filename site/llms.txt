@@ -1,0 +1,14 @@
+# Amon View
+
+> Free, MIT-licensed window switcher for Windows 11 x64 24H2 or later. Search by window title or app, switch across monitors, and view one app's windows with App Exposé. New profiles use Win+W instead of Widgets and Win+Shift+W for App Exposé.
+
+## Product
+
+- [English](https://juanes545.github.io/amon-view/)
+- [Español](https://juanes545.github.io/amon-view/es/)
+- [Interactive demo](https://juanes545.github.io/amon-view/demo.html): sample windows only, no desktop access.
+- [Settings demo](https://juanes545.github.io/amon-view/demo.html#settings): changes stay in the web demo.
+- [User guide](https://github.com/JUANES545/amon-view/blob/main/docs/guide.md): moving windows between virtual desktops and reordering desktops require build 26200.9711.
+- [Release 1.2.20 and checksums](https://github.com/JUANES545/amon-view/releases/tag/v1.2.20): verify the unsigned MissionView-1.2.20-Setup.exe before use.
+- [Upgrade instructions](https://github.com/JUANES545/amon-view/blob/main/docs/guide.md#upgrade-instructions): uninstall 1.2.19 through Windows Settings first.
+- [Source and license](https://github.com/JUANES545/amon-view)
