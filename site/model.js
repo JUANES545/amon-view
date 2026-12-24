@@ -5,34 +5,37 @@ const defaults = () => ({
   strip:true, current:true, others:true, wallpaper:true, icons:true, files:true
 });
 const clients = {
-  journal3:['Browser','Alpine lakes','globe','#5bb5eb'],
-  journal1:['Browser','Northern fjords','globe','#5bb5eb'],
-  journal2:['Browser','After sunset','globe','#5bb5eb'],
-  code:['Editor','layout.ts','code','#80a3ff'],
-  files:['Explorer','Field trip','folder','#f6c261'],
-  posters:['Design','Studio North','pen','#df9dfb'],
-  notes:['Notes','Trip checklist','note','#ffd975'],
-  music:['Music','Afterglow','music','#ff869a'],
-  terminal:['Terminal','north','term','#9ce3bc']
+  journal3:['Browser','Navegador','globe','#5bb5eb'],
+  journal1:['Browser','Navegador','globe','#5bb5eb'],
+  journal2:['Browser','Navegador','globe','#5bb5eb'],
+  code:['Editor','Editor','code','#80a3ff'],
+  files:['Explorer','Explorador','folder','#f6c261'],
+  posters:['Design','Diseño','pen','#df9dfb'],
+  notes:['Notes','Notas','note','#ffd975'],
+  music:['Music','Música','music','#ff869a'],
+  terminal:['Terminal','Terminal','term','#9ce3bc']
 };
 const datasets = ['journal3','code','files','posters','notes','music','journal1','terminal','journal2'];
 function initialState(lang='en'){
   const s={lang,mode:'overview',desks:[],windows:[],seq:0,desk:'d2',selected:'w4',active:'w4',
     display:1,query:'',group:'',prefs:defaults(),result:null,showingFile:false,slots:[0,1,2],tab:'general'};
-  for(const name of (lang==='es'?['Viajes','Estudio','Personal']:['Travel','Studio','Personal']))newDesk(s,name);
+  for(const names of [{en:'Travel',es:'Viajes'},{en:'Studio',es:'Estudio'},{en:'Personal',es:'Personal'}])newDesk(s,names);
   for(const [kind,monitor,desk,mini] of [
     ['journal3',1],['code',1],['files',1],['posters',2],['music',2],['notes',2],
     ['journal1',1,'d2',true],['terminal',2,'d2',true],['journal1',1,'d1'],['notes',1,'d1'],
     ['files',2,'d1'],['journal2',1,'d3'],['music',2,'d3'],['notes',2,'d3']])newWindow(s,kind,monitor,desk,mini);
   return s;
 }
-function newDesk(s,name,left=false){
-  const desk={id:`d${++s.seq}`,name,wall:[1,0,2,3][(s.seq-1)%4]};
+function newDesk(s,names,left=false){
+  const desk={id:`d${++s.seq}`,wall:[1,0,2,3][(s.seq-1)%4],names,
+    get name(){return this.alias ?? this.names[s.lang]}};
   s.desks[left?'unshift':'push'](desk);return desk;
 }
 function newWindow(s,kind,display=1,desk=s.desk,mini=false){
-  const [app,title]=clients[kind];
-  const w={id:`w${++s.seq}`,kind,title,app,display,desk,mini};
+  const [appKey,spanishApp]=clients[kind];
+  const w={id:`w${++s.seq}`,kind,appKey,display,desk,mini,
+    get title(){return sampleTitle(kind,s.lang)},
+    get app(){return s.lang==='es'?spanishApp:appKey}};
   s.windows.push(w);return w;
 }
 const win=id=>state.windows.find(w=>w.id===id);
@@ -45,9 +48,9 @@ const fold=s=>s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().tri
 function matches(w){
   if(w.desk!==state.desk)return false;
   if(state.prefs.displays==='current'&&state.display!==w.display)return false;
-  if(state.group&&w.app!==state.group)return false;
+  if(state.group&&w.appKey!==state.group)return false;
   if(w.mini&&(state.showingFile||!(state.group?state.prefs.appShelf:state.prefs.shelf)))return false;
-  return fold(`${w.title} ${w.app}`).includes(fold(state.query));
+  return fold(`${w.title} ${w.app} ${sampleTitle(w.kind,'en')} ${w.appKey}`).includes(fold(state.query));
 }
 function visible(){
   return state.windows.filter(matches).sort((a,b)=>Number(a.mini)-Number(b.mini)||a.display-b.display);
@@ -107,11 +110,11 @@ function confirmAction(a){
     case 'switch':s.desk=a.dest;s.query='';s.selected='';s.active='';break;
     case 'create':{
       let n=s.desks.length+1;
-      const prefix=tr('Desktop ','Escritorio ');
-      while(s.desks.some(d=>fold(d.name)===fold(prefix+n)))n++;
-      s.desk=newDesk(s,prefix+n,a.left).id;s.query='';break;
+      while(s.desks.some(d=>[d.name,d.names.en,d.names.es].some(name=>
+        ['desktop '+n,'escritorio '+n].includes(fold(name)))))n++;
+      s.desk=newDesk(s,{en:`Desktop ${n}`,es:`Escritorio ${n}`},a.left).id;s.query='';break;
     }
-    case 'rename':space(a.id).name=a.value.trim();break;
+    case 'rename':space(a.id).alias=a.value.trim();break;
     case 'reorder':s.desks.splice(a.to,0,...s.desks.splice(indexOfDesk(a.id),1));break;
     case 'removeDesk':{
       const i=indexOfDesk(a.id),to=s.desks[i===0?1:i-1].id;

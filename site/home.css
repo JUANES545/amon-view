@@ -33,6 +33,9 @@ header, header nav, .brand, .actions, footer {display: flex; align-items: center
 header {min-height: 5.5rem; padding-block: 1rem; justify-content: space-between; gap: 1rem}
 header, header nav {flex-wrap: wrap}
 header .actions a[hreflang] {min-width: max(24px, 1.5rem); text-align: center}
+header a[hreflang][href$="#download"] {display: none}
+body:has(#download:target) header a[hreflang] {display: none}
+body:has(#download:target) header a[hreflang][href$="#download"] {display: inline-block}
 header a, .brand, footer a, .button, .explore nav a, .stage a {text-decoration: none}
 .brand {gap: .7rem; font-size: 1.36rem; font-weight: 680; letter-spacing: -.04em}
 header nav, footer {gap: clamp(1.2rem, 3vw, 3rem)}
@@ -52,6 +55,8 @@ h1, h2 {font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-se
 h1 {font-size: clamp(2.65rem, 5.65vw, 5.55rem)}
 .intro p, .explore p, .install p {max-width: 43ch; font-size: clamp(1rem, .87rem + .4vw, 1.22rem); text-wrap: pretty}
 .intro p {margin: 2rem 0; max-width: 36ch}
+#requirements {display: block; margin-top: .9rem; font-size: .9rem; text-wrap: pretty}
+#requirements a {text-decoration-color: var(--mint)}
 kbd {display: inline-block; padding: .05em .44em; color: var(--ink); border-radius: .3rem; background: #374952; font: inherit; font-size: .89em; font-weight: 600}
 .plain {text-decoration: underline; text-decoration-color: var(--mint)}
 .stage {min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(1.2rem, 3.6vh, 2.6rem); text-align: center; container-type: inline-size}
@@ -96,7 +101,7 @@ footer .brand {margin-right: auto}
   h1 {font-size: clamp(2.4rem, 8.8vw, 5.5rem)}
   .intro p {max-width: 46ch; margin: 1.4rem 0}
   .stage {width: min(100%, 40rem); margin-inline: auto; gap: 1.3rem}
-  .sky::after {background: linear-gradient(#08131bb8, #08131bcc 42%, #08131b36 67%, #10171c)}
+  .sky::after {background: linear-gradient(#08131bb8, #08131bd9 47%, #08131b36 67%, #10171c)}
   .landscape {object-position: 66% center}
   .explore, .install {grid-template-columns: minmax(0, 1fr); padding-block: 4rem}
   .explore p, .install p {max-width: 60ch}
@@ -113,6 +118,8 @@ footer .brand {margin-right: auto}
   .intro p {font-size: 1.07rem}
   .intro .button {font-size: 1rem; padding: .78rem 1rem}
   .intro .plain {font-size: .95rem; padding-inline: .65rem; background: #08131bc9; border-radius: .55rem}
+  .intro .actions {row-gap: .45rem}
+  #requirements {margin-top: .55rem}
   .windows a:first-child {width: 82%}
   .windows img {border-radius: .48rem}
   .desktops a {width: 29%; min-height: 3rem; aspect-ratio: 1.5; font-size: .81rem}

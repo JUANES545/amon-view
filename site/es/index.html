@@ -23,6 +23,7 @@
   <meta name="twitter:image" content="https://juanes545.github.io/amon-view/assets/overview.jpg">
   <link rel="icon" href="../assets/amon.png">
   <link rel="stylesheet" href="../home.css">
+  <script defer src="../examples.js"></script>
   <script defer src="../home.js"></script>
   <script type="application/ld+json">
   {
@@ -54,13 +55,21 @@
         <a href="../demo.html?lang=es#settings">Ajustes</a>
         <a href="https://github.com/JUANES545/amon-view/blob/main/docs/guide.md">Guía</a>
       </nav>
-      <div class="actions"><a href="../" lang="en" hreflang="en" aria-label="English">EN</a><a class="button" href="#download">Descargar</a></div>
+      <div class="actions">
+        <a href="../" lang="en" hreflang="en" aria-label="English">EN</a>
+        <a href="../#download" lang="en" hreflang="en" aria-label="English">EN</a>
+        <a class="button" href="#download">Descargar</a>
+      </div>
     </header>
     <main id="main" class="wrap">
       <div class="intro">
         <h1>Un atajo.<br>Tus ventanas.</h1>
-        <p>Pulsa <kbd>Win</kbd> + <kbd>W</kbd> para ver las ventanas de todos tus monitores. Busca por título o aplicación y elige una vista previa para cambiar de ventana.</p>
-        <div class="actions"><a class="button primary" href="../demo.html?lang=es">Probar la demo <span aria-hidden="true">↗</span></a><a class="plain" href="#download">Obtener para Windows 11</a></div>
+        <p>Pulsa <kbd>Win</kbd> + <kbd>W</kbd> para ver las ventanas de todos tus monitores. Busca por título o aplicación y cambia con un clic.</p>
+        <div class="actions">
+          <a class="button primary" aria-describedby="requirements" href="https://github.com/JUANES545/amon-view/releases/download/v1.2.20/MissionView-1.2.20-Setup.exe">Descargar para Windows <span aria-hidden="true">↓</span></a>
+          <a class="plain" data-demo href="../demo.html?lang=es">Probar la demo <span aria-hidden="true">↗</span></a>
+        </div>
+        <small id="requirements">Windows 11 x64 24H2+ · 1.2.20 · <a href="https://github.com/JUANES545/amon-view/blob/main/docs/guide.md#install-or-update">Verifica el instalador sin firma</a></small>
       </div>
       <section class="stage" data-ui aria-label="Vista interactiva de ventanas">
         <div class="desktops" role="group" aria-label="Cambiar de escritorio de ejemplo">
@@ -69,7 +78,7 @@
           <a href="../demo.html?lang=es&amp;desk=d3" data-desk="d3"><img src="../assets/view2.webp" alt="" width="1080" height="600">Personal</a>
         </div>
         <div class="windows" aria-live="polite">
-          <a href="../demo.html?lang=es&amp;desk=d2&amp;app=journal3#window"><img src="../assets/journal3.webp" width="1200" height="680" alt=""><span>Alpine lakes</span></a>
+          <a href="../demo.html?lang=es&amp;desk=d2&amp;app=journal3#window"><img src="../assets/journal3.webp" width="1200" height="680" alt=""><span>Lagos alpinos</span></a>
           <a href="../demo.html?lang=es&amp;desk=d2&amp;app=posters#window"><img src="../assets/posters.webp" width="1200" height="680" alt=""><span>Studio North</span></a>
           <a href="../demo.html?lang=es&amp;desk=d2&amp;app=music#window"><img src="../assets/music.webp" width="1200" height="680" alt=""><span>Afterglow</span></a>
         </div>

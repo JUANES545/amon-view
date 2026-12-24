@@ -35,6 +35,7 @@ function btn(cmd,icon,label,cls='',tip='',disabled=''){
 const iconBtn=(cmd,k,tip,cls='',disabled='')=>btn(cmd,k,'','icon '+cls,tip,disabled);
 const menuBtn=(cmd,k,label,hint='',disabled='')=>btn(cmd,k,label+(hint?`<small>${esc(hint)}</small>`:''),'','',disabled);
 const titleOf=w=>`${w.title} · ${w.app}`;
+const iconTitle=id=>[tr('North','Norte'),tr('Photos','Fotos'),'Brief.txt'][id];
 const current=()=>win(state.selected);
 const screen=i=>tr('Display ','Pantalla ')+i;
 const selectedCmd=()=>current()?'activate:'+state.selected:'search';
@@ -109,7 +110,7 @@ function icons(){
   return `<div class="iconRail" role="group" aria-label="${tr('Desktop icons','Iconos del escritorio')}">${[0,1,2,3,4].map(i=>{
     const id=state.slots.indexOf(i);
     if(id===-1)return `<div aria-hidden="true" class="freeSlot" data-slot="${i}"></div>`;
-    return btn('icon:'+id,id===2?'note':'folder',['North','Photos','Brief'][id],'fileIcon '+(activeIcon===String(id)?'picked':''),tr('Double-click to open. Right-click for options.','Doble clic para abrir. Clic derecho para opciones.')).replace('<button ',`<button data-slot="${i}" `);
+    return btn('icon:'+id,id===2?'note':'folder',iconTitle(id),'fileIcon '+(activeIcon===String(id)?'picked':''),tr('Double-click to open. Right-click for options.','Doble clic para abrir. Clic derecho para opciones.')).replace('<button ',`<button data-slot="${i}" `);
   }).join('')}</div>`;
 }
 function empty(i,noMatches){
@@ -140,7 +141,7 @@ function drawWorkspace(){
       ${wins.length?`<div class="wall ${wins.length===2?'two':wins.length>3?'many':''}">${wins.map(w=>tile(w)).join('')}</div>`:empty(i,!!s.query)}</section>`;
   }).join('');
   let top=railOn()?rail():'';
-  if(s.group)top=`<div class="subbar">${btn('overview','back',tr('All windows','Todas las ventanas'),'filled')}<strong>${esc(s.group)} · App Exposé</strong></div>`;
+  if(s.group)top=`<div class="subbar">${btn('overview','back',tr('All windows','Todas las ventanas'),'filled')}<strong>${esc(s.windows.find(w=>w.appKey===s.group)?.app ?? s.group)} · App Exposé</strong></div>`;
   if(s.showingFile)top=`<div class="subbar"><strong>${tr('Brief.txt · Choose a window, then drop in the app','Brief.txt · Elige la ventana y suelta en la aplicación')}</strong></div>`;
   work.innerHTML=`<div class="overview ${showIcons?'withIcons':''}">${top}
     ${showIcons?icons():''}<div class="displays ${monitors.length===1?'one':''}">${displays}</div>
