@@ -190,11 +190,15 @@ public sealed class SettingsWindowTests
     [Fact]
     public void AdministratorSettingsAreReadOnlyAndHaveNoLaunchLinks() => RunSta(() =>
     {
-        var window = new SettingsWindow(new(), _ => throw new InvalidOperationException("Unexpected save"),
+        var window = new SettingsWindow(new AppSettings().ForAdministratorSession(), _ => throw new InvalidOperationException("Unexpected save"),
             new TextBlock(), () => true, access: SessionAccess.Administrator);
         try
         {
             Assert.False(Check(window, "Interactive desktop icons").IsEnabled);
+            Assert.False(Check(window, "Switch windows during a file drag").IsEnabled);
+            Assert.False(Check(window, "Switch windows during a file drag").IsChecked);
+            Assert.False(Check(window, "Show virtual desktops in Overview").IsEnabled);
+            Assert.False(Check(window, "Show current desktop windows").IsEnabled);
             Assert.False(Button(window, "Reset settings").IsEnabled);
             Assert.Empty(Descendants(window).OfType<System.Windows.Documents.Hyperlink>());
             Assert.DoesNotContain(Descendants(window).OfType<Button>(), b => Equals(b.Content, "Restart as administrator…"));
@@ -204,7 +208,7 @@ public sealed class SettingsWindowTests
     });
 
     [Fact]
-    public void DesktopIconOptInRevertsOnFailedSaveAndPersistsOnRetry() => RunSta(() =>
+    public void DesktopOptionsRevertOnFailedSaveAndRemainIndependentOfTheStrip() => RunSta(() =>
     {
         var source = new AppSettings();
         int attempts = 0;
@@ -216,15 +220,34 @@ public sealed class SettingsWindowTests
         }, new TextBlock(), () => true);
         try
         {
-            var box = Descendants(window).OfType<CheckBox>().Single(b => Equals(b.Content, "Interactive desktop icons"));
-            Assert.False(box.IsChecked);
-            box.IsChecked = true;
-            Assert.False(box.IsChecked);
-            Assert.False(source.InteractiveDesktopIcons);
-            box.IsChecked = true;
+            var box = Check(window, "Interactive desktop icons");
+            Assert.True(box.IsChecked);
+            box.IsChecked = false;
+            Assert.True(box.IsChecked);
             Assert.True(source.InteractiveDesktopIcons);
+            box.IsChecked = false;
+            Assert.False(source.InteractiveDesktopIcons);
+            var strip = Check(window, "Show virtual desktops in Overview");
+            var current = Check(window, "Show current desktop windows");
+            var backgrounds = Check(window, "Show desktop backgrounds");
+            var files = Check(window, "Switch windows during a file drag");
+            current.IsChecked = false;
+            strip.IsChecked = false;
             Assert.False(source.EnableVirtualDesktopStrip);
-            Assert.Equal(2, attempts);
+            Assert.False(current.IsEnabled);
+            Assert.False(backgrounds.IsEnabled);
+            Assert.True(backgrounds.IsChecked);
+            Assert.Contains("Requires Show virtual desktops", AutomationProperties.GetItemStatus(backgrounds));
+            Assert.True(box.IsEnabled && files.IsEnabled);
+            files.IsChecked = false;
+            Assert.False(source.EnableFileDragSwitching);
+            strip.IsChecked = true;
+            Assert.True(current.IsEnabled && backgrounds.IsEnabled);
+            Assert.False(current.IsChecked);
+            Assert.True(backgrounds.IsChecked);
+            Assert.Empty(AutomationProperties.GetItemStatus(backgrounds));
+            Assert.False(files.IsChecked);
+            Assert.Equal(6, attempts);
         }
         finally { window.Close(); }
     });
@@ -276,8 +299,14 @@ public sealed class SettingsWindowTests
                 Assert.Equal(4, controls.OfType<ComboBox>().Count());
                 Assert.Equal(new[] { "Search settings", "Selection border", "Overview displays", "Thumbnail size", "Background dimming", "Reset settings",
                     "Overview shortcut: Win+F12", "Use Win+W", "Use Alt+Tab", "Use Win+Tab", "App Exposé shortcut: Win+Shift+F12", "Corner", "Delay (milliseconds)", "Matching settings" },
-                    controls.Where(c => !string.IsNullOrEmpty(AutomationProperties.GetName(c)) &&
+                    controls.Where(c => c is not CheckBox && !string.IsNullOrEmpty(AutomationProperties.GetName(c)) &&
                         !AutomationProperties.GetAutomationId(c).EndsWith(" help")).Select(AutomationProperties.GetName));
+                var desktop = Descendants(window).OfType<TabItem>().Single(tab => Equals(tab.Header, "Desktop"));
+                Assert.All(Descendants(desktop).OfType<CheckBox>(), box =>
+                {
+                    Assert.Equal(box.Content, AutomationProperties.GetName(box));
+                    Assert.NotEmpty(AutomationProperties.GetAutomationId(box));
+                });
                 Assert.Equal("Win+F12", Button(window, "Win+F12").Content);
                 Assert.False(controls.OfType<ComboBox>().Single(c => AutomationProperties.GetName(c) == "Corner").IsEnabled);
                 TextBox(window, "Delay (milliseconds)").Text = "250";
@@ -392,7 +421,9 @@ public sealed class SettingsWindowTests
         {
             var source = new AppSettings { SelectionBorderColor = "Mint", OverviewMonitorScope = "Current",
                 ThumbnailSize = "Large", BackgroundDimming = 80, ReduceAnimations = true, ShowMinimizedWindows = false,
-                ShowMinimizedWindowsInOverview = false,
+                ShowMinimizedWindowsInOverview = false, EnableVirtualDesktopStrip = false,
+                ShowOtherDesktopPreviews = false, ShowLiveDesktopCardPreviews = false,
+                ShowAssignedDesktopWallpapers = false, InteractiveDesktopIcons = false, EnableFileDragSwitching = false,
                 RunOnStartup = true, Hotkey = "Ctrl+F12", AppExposeHotkey = "Alt+F9", Renderer = "legacy", AnimationSpeed = .63 };
             string before = System.Text.Json.JsonSerializer.Serialize(source);
             bool confirm = false;
@@ -404,6 +435,8 @@ public sealed class SettingsWindowTests
             try
             {
                 var reset = Button(window, "Reset settings");
+                Assert.Contains("Screen sharing", AutomationProperties.GetHelpText(reset));
+                Assert.Contains("Windows desktop", AutomationProperties.GetHelpText(reset));
                 reset.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 Assert.Equal("Mint", ((ComboBoxItem)Combo(window, "Selection border").SelectedItem).Tag);
                 Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(source));
@@ -417,6 +450,9 @@ public sealed class SettingsWindowTests
                 Assert.Equal("Win+W", source.Hotkey);
                 Assert.Null(source.AppExposeHotkey);
                 Assert.Equal("Win+Shift+W", Button(window, "Win+Shift+W").Content);
+                Assert.True(Check(window, "Show current desktop windows").IsEnabled);
+                Assert.True(Check(window, "Interactive desktop icons").IsChecked);
+                Assert.True(Check(window, "Switch windows during a file drag").IsChecked);
                 Assert.Equal("All", ((ComboBoxItem)Combo(window, "Overview displays").SelectedItem).Tag);
                 Assert.Equal("Standard", ((ComboBoxItem)Combo(window, "Thumbnail size").SelectedItem).Tag);
                 Assert.False(Check(window, "Start with Windows").IsChecked);

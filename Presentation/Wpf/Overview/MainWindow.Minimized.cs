@@ -17,6 +17,14 @@ namespace WindowScatter
         private double OverviewToolbarHeight => appliedDesktopBand;
         private bool IncludeMinimizedWindows => coordinator.showMinimizedWindows;
 
+        private void ClearDesktopBand()
+        {
+            reserveDesktopBand = false;
+            appliedDesktopBand = attemptedDesktopBand = WindowLayoutCalculator.ToolbarHeight;
+            SearchPanel.MaxHeight = double.PositiveInfinity;
+            virtualDesktopStrip?.Render(null, false);
+        }
+
         private static bool IsOverviewShelfTargetAvailable(IntPtr handle) =>
             IsWindowVisible(handle) && IsWindowEnabled(handle) &&
             DwmGetWindowAttributeInt(handle, DWMWA_CLOAKED, out int cloaked, sizeof(int)) >= 0 &&
@@ -37,7 +45,7 @@ namespace WindowScatter
             var calculator = LayoutCalculatorForDisplay();
             var normal = windows.Where(w => !w.WasMinimized).ToList();
             List<WindowLayout> layouts;
-            reserveDesktopBand = desktopBandEligible;
+            reserveDesktopBand = desktopBandEligible && settings.EnableVirtualDesktopStrip;
             appliedDesktopBand = attemptedDesktopBand = PlannedDesktopBand();
             reserveDesktopBand &= appliedDesktopBand > WindowLayoutCalculator.ToolbarHeight;
             if (reserveDesktopBand)

@@ -2,16 +2,16 @@
 
 [Amon View trailer](../README.md) · [Window controls](#working-with-windows) · [Keyboard shortcuts](#keyboard-controls) · [Settings](#settings-and-preferences) · [Demos](#video-demos)
 
-[Administrator sessions](#run-as-administrator-for-one-session) · [Shortcut diagnostics](#shortcut-diagnostics) · [Desktop icons](#interactive-desktop-icons) · [Virtual desktops](#virtual-desktop-strip) · [File drags](#switch-windows-during-a-file-drag)
+[Administrator sessions](#run-as-administrator-for-one-session) · [Shortcut diagnostics](#shortcut-diagnostics) · [Desktop settings](#desktop-settings) · [Virtual desktops](#virtual-desktop-strip) · [File drags](#switch-windows-during-a-file-drag)
 
 ## Install or update
 
-Use Windows 11 x64, version 24H2 (build 26100) or later. Download `MissionView-1.2.19-Setup.exe` and `SHA256SUMS.txt` from the [1.2.19 release](https://github.com/JUANES545/amon-view/releases/tag/v1.2.19). The unsigned installer includes the .NET desktop runtime and installs Amon View for all users. Use the same installer for standard and administrator sessions.
+Use Windows 11 x64, version 24H2 (build 26100) or later. Download `MissionView-1.2.20-Setup.exe` and `SHA256SUMS.txt` from the [1.2.20 release](https://github.com/JUANES545/amon-view/releases/tag/v1.2.20). The unsigned installer includes the .NET desktop runtime and installs Amon View for all users. Use the same installer for standard and administrator sessions.
 
 Before running Setup, open PowerShell in your download folder:
 
 ```powershell
-Get-FileHash .\MissionView-1.2.19-Setup.exe -Algorithm SHA256
+Get-FileHash .\MissionView-1.2.20-Setup.exe -Algorithm SHA256
 ```
 
 Compare the hash with the **Setup.exe** entry in `SHA256SUMS.txt`. If they differ, do not run the installer. For a first installation, run Setup, then open **Amon View** from Start. Setup does not launch the app.
@@ -21,9 +21,10 @@ Compare the hash with the **Setup.exe** entry in `SHA256SUMS.txt`. If they diffe
 Updates are manual. This build does not contact the old update feed, download an installer, or launch one, even if an earlier profile enabled automatic updates.
 
 1. Right-click the tray icon and choose **Quit** in all Windows sessions. Closing Settings isn't enough.
-2. **Keep the Program Files installation**, including 1.2.18. If you have an older per-user installation (including 1.2.0 or 1.2.15), remove only that copy in **Windows Settings → Apps → Installed apps**. This removes its files and Start shortcut, not `%LOCALAPPDATA%\MissionView\settings.json`. Setup stops if the old per-user registration remains. Each Windows user manages their own old copy.
-3. Run Setup. It accepts a clean destination or a verified machine installation of 1.2.18, 1.2.17, 1.2.14 or 1.2.2. It preserves the verified 1.2.18 shortcut and replaces older shared shortcuts with **Amon View**. If verification fails, don't delete files or change permissions.
-4. Open **Amon View** from Start. Check **Updates & About → v1.2.19**. If you previously enabled **Start with Windows**, choose **General → Restore sign-in startup** if offered. Confirm to replace the exact old default sign-in command or restore a missing entry. Windows will open Amon View in standard mode. Other commands stay untouched.
+2. **From 1.2.19:** uninstall Amon View via **Windows Settings → Apps → Installed apps** before running Setup. Version 1.2.20 cannot verify 1.2.19 for an in-place upgrade. Windows removes the application for all users. Keep `%LOCALAPPDATA%\MissionView\settings.json` and `desktop-labels.sqlite` for your preferences and desktop names.
+3. **From 1.2.18, 1.2.17, 1.2.14 or 1.2.2:** keep the Program Files installation. Setup verifies it before upgrading in place. If you also have an older per-user copy, remove only that copy through **Installed apps**. Each user must remove their own per-user copy.
+4. Run Setup. If verification fails or an unregistered folder remains, stop. Don't delete files or change permissions. Open **Amon View** from Start and check **Updates & About → v1.2.20**.
+5. If you previously enabled **Start with Windows**, choose **General → Restore sign-in startup** if offered. Confirm to replace the exact old default sign-in command or restore a missing entry. Windows will open Amon View in standard mode. Other commands stay untouched.
 
 Updating keeps your saved shortcuts, including `F13`. To change them, see [Keyboard controls](#keyboard-controls).
 
@@ -50,9 +51,7 @@ Closing sends a normal request once per window per overview session. The app dec
 
 ## Keyboard controls
 
-New profiles and **Reset settings** on `main` use `Win+W` for Overview and `Win+Shift+W` for App Exposé. Choose **Settings → Shortcuts → Use Win+W** to restore the default shortcut without resetting other preferences. While Amon View runs, `Win+W` opens Overview instead of Widgets.
-
-**Version 1.2.19** defaults to `F13` and `Shift+F13`. To use the shortcuts in the trailer, open **Settings → Shortcuts**, click the current key next to **Overview shortcut** and press `Win+W`.
+New profiles and **Reset settings** use `Win+W` for Overview and `Win+Shift+W` for App Exposé. Choose **Settings → Shortcuts → Use Win+W** to restore the default shortcut without resetting other preferences. While Amon View runs, `Win+W` opens Overview instead of Widgets.
 
 | Key | Action |
 | --- | --- |
@@ -88,11 +87,15 @@ Remove-Item Env:\MISSIONVIEW_SHORTCUT_TRACE
 
 In PerfView, open `shortcut.nettrace` → **Events** and filter for `AmonView-Shortcuts/Stage`. `register` status 0 means Windows accepted the slot. Count `hook-physical` and `wm-received-origin-unknown` separately: seeing both does not mean two activations. `window-visible` and `focus-acquired` / `focus-not-acquired` describe different outcomes. A fallback uses `bound-hook`; App Exposé uses `bound-press-target`. The application emits at most 256 records per marked process. Its events contain no raw keys, window titles, executable paths, account names or screenshots. Missing events do not prove that a game blocked the shortcut.
 
-## Experimental features
+## Desktop settings
+
+Open **Settings → Desktop** to turn each feature on or off. New standard profiles and **Reset settings** start with all six options on. Updates preserve saved choices. Older profiles keep missing desktop options off, except file drag switching, which was already on. Importing a preview profile leaves interactive icons and other desktops' window previews off.
+
+**Before sharing your screen**, turn off **Show windows from other desktops** if you want to keep those windows private. Dragging an interactive icon changes its position on your Windows desktop.
 
 ### Interactive desktop icons
 
-Turn on **Settings → Experimental → Interactive desktop icons** to use exposed desktop icons in Overview. The option starts off. Click an icon or its name to select it. Open it with **Enter** or the same single or double click you use in Explorer. Clicking empty space closes Overview.
+With **Interactive desktop icons** on, click an exposed icon or its name in Overview to select it. Open it with **Enter** or the same single or double click you use in Explorer. Clicking empty space closes Overview.
 
 Drag an icon to empty space to change its position on the real desktop. Explorer controls grid alignment. Turn off **Auto arrange icons** in Windows to reposition icons. Dropping on a folder, the Recycle Bin, a window or a control cancels the drag. Amon View never transfers files this way. **Escape** cancels a drag, then clears the selection, then closes Overview.
 
@@ -100,7 +103,9 @@ Overview keeps the live Windows desktop when available, including animated wallp
 
 ### Virtual desktop strip
 
-In **Settings → Experimental**, turn on **Show virtual desktops in Overview**. The thicker outline marks the desktop Windows has confirmed. Release your keys and select a neighboring picture to switch. The outline stays on the source until Windows replies. Scroll horizontally when the cards don't fit. Turn the option off to hide the selector.
+Turn off **Show virtual desktops in Overview** to hide the strip. This pauses both window preview options, card backgrounds and desktop actions, including keyboard moves. Your choices return when you show the strip again. Desktop icons and file drag switching work independently.
+
+The thicker outline marks the desktop Windows has confirmed. Release your keys and select a neighboring picture to switch. The outline stays on the source until Windows replies. Scroll horizontally when the cards don't fit.
 
 The desktop strip and selected-window outline appear after the windows settle on all displays and hide before the windows return.
 
@@ -146,13 +151,13 @@ Each desktop keeps its bundled landscape across renames and reordering. High con
 
 Overview does not wait for Explorer's live backdrop. If it is not ready, that opening keeps the cached wallpaper or dark backdrop. A later opening can use the live backdrop without covering the window previews during a swap.
 
-In **Settings → Experimental**, **Show current desktop windows** covers only the active card. Turn on **Show windows from other desktops** separately to see their windows too. This option is off by default, including after an update. It can reveal private content on each display without switching desktops.
+**Show current desktop windows** controls the active card. **Show windows from other desktops** controls the other cards independently, without switching desktops.
 
 Windows draws eligible windows in their actual positions and stacking order without switching desktops or saving screenshots. A window spanning two displays appears cropped on each display. Each card shows up to six windows per display. If Amon View cannot verify a window or Windows rejects its thumbnail, the card omits it instead of drawing an app icon.
 
 A clipped card, missing desktop or capture permissions, or high contrast can prevent live previews. Window previews pause when Overview loses focus.
 
-Turn on **Show desktop backgrounds** to use the local JPEG or PNG assigned to each desktop. Card backgrounds stay still, even when the main Overview background is animated. Missing or unsupported files, remote paths and offline placeholders retain the landscape. Amon View does not save or send wallpaper images.
+**Show desktop backgrounds** uses the local JPEG or PNG assigned to each desktop. Card backgrounds stay still, even when the main Overview background is animated. Missing or unsupported files, remote paths and offline placeholders retain the landscape. Amon View does not save or send wallpaper images.
 
 For each desktop snapshot, Amon View can retry a busy wallpaper read twice. Confirming which desktop is active has its own timeout and retry budget, so a slow file read does not consume the last chance to confirm its result. If Windows temporarily cannot identify the desktops, Amon View hides the pictures. A matching observation can show previously confirmed pictures again without reopening the files. Changing the wallpaper or the desktop list starts a fresh attempt.
 
@@ -169,6 +174,8 @@ The strip reads Explorer's desktop list, following the approach used by [PowerTo
 See the [desktop selector's release approval and verification limits](desktop-selector-v4.md#release-approval-and-verification-limits) and [desktop and Overview interaction contract](desktop-ux-contingencies.md) for failure cases and acceptance criteria.
 
 ### Switch windows during a file drag
+
+Turn off **Switch windows during a file drag** to leave Explorer drags alone. This does not disable ordinary window switching or dragging window previews between displays.
 
 While holding a left-button file drag in Explorer, press your configured overview shortcut. Once previews settle, hover a non-minimized window on the current virtual desktop and press the shortcut again without releasing. Drop the file in the destination app, not on the preview. Use **All displays** for a target on another display.
 
@@ -220,7 +227,7 @@ https://github.com/user-attachments/assets/1295d4da-b01c-4ee6-80bc-692c0d8a4f05
 
 ### Switch windows while dragging a file
 
-This demo uses `Win+F12` as a custom Overview shortcut for [experimental file drags](#switch-windows-during-a-file-drag).
+This demo uses `Win+F12` as a custom Overview shortcut for [file drag switching](#switch-windows-during-a-file-drag).
 
 https://github.com/user-attachments/assets/61afaa3a-7b5c-4150-ba7d-8c8e79cfa01c
 

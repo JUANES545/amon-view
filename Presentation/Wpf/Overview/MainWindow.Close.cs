@@ -154,7 +154,7 @@ public partial class MainWindow
         catch (Exception error) { AbortOverview(error); }
     }
 
-    private void RefreshOverviewWindows()
+    private void RefreshOverviewWindows(bool desktopStripChanged = false)
     {
         try
         {
@@ -171,7 +171,8 @@ public partial class MainWindow
             var windows = EnumerateOverviewWindows();
             if (!windowEnumerator.LastScanComplete)
                 foreach (var view in views.Where(v => v.verifiedCard && v.overviewSources.Count == 0)) view.ClearDesktopCard();
-            var changedViews = views.Where(v => Math.Abs(v.PlannedDesktopBand() - v.attemptedDesktopBand) > 1 ||
+            var changedViews = views.Where(v => desktopStripChanged && v.desktopBandEligible ||
+                Math.Abs(v.PlannedDesktopBand() - v.attemptedDesktopBand) > 1 ||
                 !WindowInfo.SameOverviewSources(v.overviewSources, windows[v.monitor.Handle])).ToArray();
             if (changedViews.Length != 0)
             {

@@ -438,11 +438,32 @@ namespace WindowScatter
         private bool RegisteredOpenAllowed() => !updatingShortcuts && !shortcutsSuspended && !contextualPrimary &&
             overviewHotkeys?.NormalRegistered == true && OrdinaryOpeningContext() && !IsRecordingShortcut && !ComponentDispatcher.IsThreadModal;
 
-        private bool HookShortcutAllowed(OverviewHotkey chord, bool app) =>
-            !ComponentDispatcher.IsThreadModal && CanUseActivationContext(app) &&
-            !(contextualPrimary && !scatterInteraction.IsOpen && !desktopToggle.RestorePending) &&
-            !views.Any(v => v.composingSearchText || v.openMoveMenus.Count != 0) &&
-            ((chord.Modifiers & 0x0A) == 0 || KeyboardMenuMask.CanMaskForeground());
+        private bool HookShortcutAllowed(OverviewHotkey chord, bool app)
+        {
+            if (!app && !AllowsPrimaryShortcut(IsFileDragButtonDown()))
+            {
+                // Release the Windows registration too, so this stroke cannot post a late WM_HOTKEY.
+                if (overviewHotkeys?.NormalRegistered == true) ParkFileDragShortcut();
+                return false;
+            }
+            return !ComponentDispatcher.IsThreadModal && CanUseActivationContext(app) &&
+                !(contextualPrimary && !scatterInteraction.IsOpen && !desktopToggle.RestorePending) &&
+                !views.Any(v => v.composingSearchText || v.openMoveMenus.Count != 0) &&
+                ((chord.Modifiers & 0x0A) == 0 || KeyboardMenuMask.CanMaskForeground());
+        }
+
+        private bool ParkFileDragShortcut()
+        {
+            contextualPrimary = true;
+            if (!TryApplyOverviewHotkeys(settings.Hotkey, settings.AppExposeHotkey, out var error))
+            {
+                shortcutsSuspended = true;
+                Dispatcher.BeginInvoke(new Action(() => ReportShortcutError(error)));
+                return false;
+            }
+            Dispatcher.BeginInvoke(new Action(RefreshShortcutOwnership), DispatcherPriority.Background);
+            return true;
+        }
 
         private WindowActivationTarget SelectedShortcutTarget() =>
             AllThumbs().FirstOrDefault(t => t.WindowHandle == selectedWindowHandle && !t.IsFiltered)?.Identity ?? default;
@@ -455,6 +476,7 @@ namespace WindowScatter
             bool wasOpen = scatterInteraction.IsOpen;
             var selection = wasOpen ? SelectedShortcutTarget() : default;
             var fileDragAtPress = input.AppExpose ? null : fileDrag;
+            int dragObservation = fileDragObservation;
             var hover = fileDragAtPress?.Current;
             bool windowDragAtPress = drag.IsPressed;
             var foreground = windowActivation.Capture(GetForegroundWindow());
@@ -491,7 +513,8 @@ namespace WindowScatter
                 else if (fileDragAtPress != null) ConfirmFileDrag(fileDragAtPress, hover, primaryHeld);
                 else if (primaryHeld)
                 {
-                    if (!IsAdministratorSession && !wasOpen && IsFileDragButtonDown() && !desktopToggle.RestorePending)
+                    if (settings.EnableFileDragSwitching && !IsAdministratorSession && dragObservation == fileDragObservation &&
+                        !wasOpen && IsFileDragButtonDown() && !desktopToggle.RestorePending)
                         await ToggleScatterAsync(openingWithFileDrag: true, systemTabOrigin: origin);
                 }
                 else if (fileDrag == null) await ToggleScatterAsync(systemTabOrigin: origin);
@@ -557,18 +580,8 @@ namespace WindowScatter
                     if (input.Suppress)
                     {
                         bool primaryHeld = !input.AppExpose && input.Activate && !drag.IsPressed && IsFileDragButtonDown();
-                        bool enteringFileDrag = !IsAdministratorSession && primaryHeld && !scatterInteraction.IsOpen && overviewHotkeys?.NormalRegistered == true;
-                        if (enteringFileDrag)
-                        {
-                            // The physical gesture owns the drop target. Retire the normal opening's message ID first.
-                            contextualPrimary = true;
-                            if (!TryApplyOverviewHotkeys(settings.Hotkey, settings.AppExposeHotkey, out var error))
-                            {
-                                shortcutsSuspended = true;
-                                Dispatcher.BeginInvoke(new Action(() => ReportShortcutError(error)));
-                                return (IntPtr)1;
-                            }
-                        }
+                        if (primaryHeld && !scatterInteraction.IsOpen && overviewHotkeys?.NormalRegistered == true &&
+                            !ParkFileDragShortcut()) return (IntPtr)1;
                         bool maskDrag = !input.AppExpose && fileDrag is { Cancelled: false } ||
                             fileDrag == null && !scatterInteraction.IsOpen && !desktopToggle.RestorePending;
                         if (input.MaskMenus && (!primaryHeld && fileDrag == null ||
@@ -577,8 +590,6 @@ namespace WindowScatter
                             TryMaskWinTab();
                         if (input.Activate)
                             QueueShortcut(input, hadDesktopRequest, input.RestoreDesktop ? desktopRevisionAtPress : desktopToggle.Revision, primaryHeld);
-                        if (enteringFileDrag)
-                            Dispatcher.BeginInvoke(new Action(RefreshShortcutOwnership), DispatcherPriority.Background);
                         return (IntPtr)1;
                     }
                 }
@@ -612,7 +623,7 @@ namespace WindowScatter
                 scatterInteraction.SessionEnded -= InvalidateDesktopIcons;
                 InvalidateDesktopIcons();
                 ClearLayoutCalculators();
-                InvalidateDesktopWallpapers();
+                HideDesktopChrome();
                 if (desktopCardNotifications)
                     DesktopCardSurface.WTSUnRegisterSessionNotification(hostHandle);
                 scatterInteraction.TryBeginClose(null, out _);
@@ -817,6 +828,7 @@ namespace WindowScatter
             bool openingWithFileDrag = false, WindowActivationTarget? systemTabOrigin = null, DesktopSnapshot? continuedDesktop = null,
             IReadOnlyDictionary<Guid, int>? continuedScenes = null, WindowActivationTarget? continuedSelection = null)
         {
+            if (openingWithFileDrag && (IsAdministratorSession || !settings.EnableFileDragSwitching)) return;
             if (!CanActivateScatter()) return;
             isScatterActive = true;
             HideSearchForTransition();

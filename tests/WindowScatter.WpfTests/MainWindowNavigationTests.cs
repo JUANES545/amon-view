@@ -132,6 +132,31 @@ public class MainWindowNavigationTests
     });
 
     [Fact]
+    public void HidingDesktopCardsDropsTheLayoutAndOldTargetsBeforeAReopen() => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        var rail = app.FixtureDesktopStrip;
+        Guid[] ids = [Guid.NewGuid(), Guid.NewGuid()];
+        var before = new DesktopSnapshot(ids, ids[0], "first");
+        rail.Render(before, false, canMove: true, reorderDesktop: (_, _, _) => Task.CompletedTask);
+        rail.Position(rail.Layout(1600, 1000, 1.6, 13, 2, false, 0, 12));
+        rail.SetDropTarget(ids[1]);
+        var previous = (DesktopTile)rail.Cards.Children[1];
+        Assert.True(previous.IsDropTarget && rail.HasReorder);
+        app.WithdrawFixtureBand();
+        Assert.False(previous.IsDropTarget || rail.HasReorder || rail.ReorderBusy);
+        Assert.Empty(rail.Cards.Children.Cast<UIElement>());
+        Assert.Null(rail.Placement);
+        Assert.Equal(Visibility.Collapsed, rail.Visibility);
+        Assert.True(app.SessionOpen);
+        rail.Render(new DesktopSnapshot(ids, ids[1], "second"), false);
+        var current = (DesktopTile)rail.Cards.Children[1];
+        Assert.NotSame(previous, current);
+        Assert.True(current.Face.IsCurrent);
+        Assert.False(current.IsDropTarget);
+    });
+
+    [Fact]
     public void EmptyDestinationKeepsNavigationOpenWhenTheLastWindowLeaves() => RunSta(() =>
     {
         using var app = new MainWindow();
@@ -178,6 +203,57 @@ public class MainWindowNavigationTests
         Assert.Equal(armed, app.FileDragArmed);
         Assert.Equal(armed, app.FileDragRoutesDropEvents);
         if (other != null) Assert.True(other.FileDragRoutesDropEvents);
+    });
+
+    [Theory]
+    [InlineData("Win+W", 0x5B, 0x57)]
+    [InlineData("Alt+Tab", 0xA4, 0x09)]
+    [InlineData("Win+Tab", 0x5B, 0x09)]
+    public void DisabledFileSwitchingPassesTheEntireStrokeAndLeavesOrdinaryShortcutsAvailable(
+        string binding, int modifier, int key) => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        app.FileSwitching = false;
+        var bindings = new OverviewHotkeys((_, _) => false, _ => true, () => true);
+        Assert.True(bindings.TryInitialize(binding, out var error), error);
+        var input = new OverviewShortcutInput(new(), () => new(1, 2, 3), () => throw new InvalidOperationException());
+        input.Process(modifier, true, false, bindings);
+        bool held = true;
+        OverviewShortcutEvent Press(bool down) => input.Process(key, down, false, bindings,
+            canUseSystemTab: (_, _) => true, maskWinTab: () => !held,
+            hookAllowed: (_, _) => app.AllowsFixtureShortcut(held));
+        foreach (bool down in new[] { true, true, false })
+        {
+            var stroke = Press(down);
+            Assert.False(stroke.Suppress || stroke.Activate || stroke.MaskMenus);
+        }
+        held = false;
+        Assert.True(Press(true).Activate);
+        Assert.True(Press(false).Suppress);
+    });
+
+    [Fact]
+    public void DisablingFileSwitchingRejectsTheOldHoverAndDisarmsEveryDisplay() => RunSta(() =>
+    {
+        using var app = new MainWindow();
+        using var other = app.AddView(-1600, 0, 1600, 900, 1.25);
+        var target = other.AddThumb(20, 0, 0, 100, 100).Identity;
+        app.BeginFixtureFileDrag(2);
+        other.HoverFixtureFileDrag(target);
+        var hover = Assert.IsType<OverviewFileDrag.Hover>(app.FixtureDragHover);
+        app.FileSwitching = false;
+        Assert.Null(other.ConfirmFixtureDrag(hover, true, target));
+        app.ResetFixtureFileDrag();
+        app.BeginFixtureFileDrag(2);
+        Assert.False(app.FileDragArmed || app.FileDragRoutesDropEvents || other.FileDragRoutesDropEvents);
+        Assert.False(app.FileDragTimerRunning);
+        Assert.Null(app.FixtureDragHover);
+        Assert.False(app.BlocksFixtureThumbnailInput);
+        app.FileSwitching = true;
+        app.BeginFixtureFileDrag(2);
+        Assert.True(other.FileDragRoutesDropEvents);
+        Assert.Null(other.ConfirmFixtureDrag(hover, true, target));
+        app.ResetFixtureFileDrag();
     });
 
     [Fact]
@@ -1132,6 +1208,17 @@ namespace WindowScatter
         private (bool OverStrip, Guid? Target) VirtualDesktopAt(Win32Interop.POINT cursor) => default;
         private VirtualDesktopStrip? virtualDesktopStrip;
         internal VirtualDesktopStrip FixtureDesktopStrip => virtualDesktopStrip ??= new();
+        internal void WithdrawFixtureBand()
+        {
+            reserveDesktopBand = true;
+            attemptedDesktopBand = appliedDesktopBand = 220;
+            SearchPanel.MaxHeight = VirtualDesktopStrip.SearchMaxHeight;
+            ClearDesktopBand();
+            Assert.False(reserveDesktopBand);
+            Assert.Equal(WindowLayoutCalculator.ToolbarHeight, appliedDesktopBand);
+            Assert.Equal(WindowLayoutCalculator.ToolbarHeight, attemptedDesktopBand);
+            Assert.True(double.IsPositiveInfinity(SearchPanel.MaxHeight));
+        }
         private Action? inspectSearchLayout;
         private void LayoutVirtualDesktopStrip(double width) => inspectSearchLayout?.Invoke();
         internal void CloseFixtureForSearchTransition(Action inspect)
@@ -1214,6 +1301,9 @@ namespace WindowScatter
         private WindowClose windowClose => throw new NotSupportedException();
         internal bool FileDragArmed => fileDrag != null;
         internal bool FileDragRoutesDropEvents => chromeWindow.AllowDrop;
+        internal bool FileDragTimerRunning => fileDragReleaseCheck?.IsEnabled == true;
+        internal bool FileSwitching { set => settings.EnableFileDragSwitching = value; }
+        internal bool AllowsFixtureShortcut(bool held) => AllowsPrimaryShortcut(held);
         internal bool BlocksFixtureThumbnailInput => BlocksThumbnailInput;
 
         internal MainWindow(MainWindow? parent = null, int left = 0, int top = 0, int width = 1600, int height = 1000, double dpi = 1)

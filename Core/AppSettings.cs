@@ -13,11 +13,12 @@ namespace WindowScatter
         public double AnimationSpeed { get; set; } = 0.25;
         public string SelectionBorderColor { get; set; } = "White";
         public string OverviewMonitorScope { get; set; } = "All";
-        public bool EnableVirtualDesktopStrip { get; set; }
-        public bool ShowLiveDesktopCardPreviews { get; set; }
-        public bool ShowOtherDesktopPreviews { get; set; }
-        public bool ShowAssignedDesktopWallpapers { get; set; }
-        public bool InteractiveDesktopIcons { get; set; }
+        public bool EnableVirtualDesktopStrip { get; set; } = true;
+        public bool ShowLiveDesktopCardPreviews { get; set; } = true;
+        public bool ShowOtherDesktopPreviews { get; set; } = true;
+        public bool ShowAssignedDesktopWallpapers { get; set; } = true;
+        public bool InteractiveDesktopIcons { get; set; } = true;
+        public bool EnableFileDragSwitching { get; set; } = true;
         public bool ShowMinimizedWindows { get; set; } = true;
         public bool ShowMinimizedWindowsInOverview { get; set; } = true;
         public string ThumbnailSize { get; set; } = "Standard";
@@ -54,6 +55,20 @@ namespace WindowScatter
 
         internal AppSettings Copy() => (AppSettings)MemberwiseClone();
 
+        internal AppSettings ForAdministratorSession()
+        {
+            var session = Copy();
+            session.EnableVirtualDesktopStrip = false;
+            session.ShowLiveDesktopCardPreviews = false;
+            session.ShowOtherDesktopPreviews = false;
+            session.ShowAssignedDesktopWallpapers = false;
+            session.InteractiveDesktopIcons = false;
+            session.EnableFileDragSwitching = false;
+            session.InstallUpdatesAutomatically = false;
+            session.RunOnStartup = false;
+            return session;
+        }
+
         internal void CopyFrom(AppSettings source)
         {
             Hotkey = source.Hotkey;
@@ -69,6 +84,7 @@ namespace WindowScatter
             ShowOtherDesktopPreviews = source.ShowOtherDesktopPreviews;
             ShowAssignedDesktopWallpapers = source.ShowAssignedDesktopWallpapers;
             InteractiveDesktopIcons = source.InteractiveDesktopIcons;
+            EnableFileDragSwitching = source.EnableFileDragSwitching;
             ShowMinimizedWindows = source.ShowMinimizedWindows;
             ShowMinimizedWindowsInOverview = source.ShowMinimizedWindowsInOverview;
             ThumbnailSize = source.ThumbnailSize;

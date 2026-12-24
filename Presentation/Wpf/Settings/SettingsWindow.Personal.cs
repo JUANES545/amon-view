@@ -22,7 +22,8 @@ internal sealed partial class SettingsWindow
             Source = new Uri("/MissionView;component/Presentation/Wpf/Settings/PersonalEditors.xaml", UriKind.Relative)
         };
         foreach (var box in new[] { hotCorners, overviewMinimized, minimized, reduceAnimations,
-            desktopStrip, liveDesktopCardPreviews, otherDesktopPreviews, assignedDesktopWallpapers, interactiveDesktopIcons, startup })
+            desktopStrip, liveDesktopCardPreviews, otherDesktopPreviews, assignedDesktopWallpapers, interactiveDesktopIcons,
+            fileDragSwitching, startup })
             box.Template = (ControlTemplate)templates["PersonalCheck"];
         searchBox.Template = delay.Template = (ControlTemplate)templates["PersonalText"];
         dimming.Template = (ControlTemplate)templates["PersonalDimming"];
@@ -80,6 +81,7 @@ internal sealed partial class SettingsWindow
         Check(otherDesktopPreviews, p => p.ShowOtherDesktopPreviews, (p, v) => p.ShowOtherDesktopPreviews = v);
         Check(assignedDesktopWallpapers, p => p.ShowAssignedDesktopWallpapers, (p, v) => p.ShowAssignedDesktopWallpapers = v);
         Check(interactiveDesktopIcons, p => p.InteractiveDesktopIcons, (p, v) => p.InteractiveDesktopIcons = v);
+        Check(fileDragSwitching, p => p.EnableFileDragSwitching, (p, v) => p.EnableFileDragSwitching = v);
 #if AMON_PRODUCTION
         Check(startup, p => p.RunOnStartup, (p, v) => p.RunOnStartup = v);
 #else
@@ -161,7 +163,7 @@ internal sealed partial class SettingsWindow
         WithNativeSettingsPopup(() =>
         {
             int error = amon_settings_confirm_reset(new WindowInteropHelper(this).Handle,
-                "Reset all editable settings to their defaults?", "Reset settings", out int answer);
+                ResetPrompt, "Reset settings", out int answer);
             if (error != 0) ReportNativeSettingsError("open the reset confirmation", error);
             else confirmed = answer == 1;
         });
